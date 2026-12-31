@@ -4,6 +4,7 @@ import { isCommitRef, MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath, t
 import { HostError } from "../../core/shared.js";
 import { WorkspaceFeature } from "../../core/feature.js";
 import { git } from "../repository/git.js";
+import { archivedChatLink } from "../checkout/bot-archive.js";
 
 type PathApi = Pick<typeof path, "isAbsolute" | "join" | "normalize">;
 
@@ -47,7 +48,8 @@ export class ChatFilesFeature extends WorkspaceFeature {
     const found: Record<string, ExistingPath | null> = {};
     await Promise.all(
       [...new Set(input.paths)].map(async (p) => {
-        const abs = resolveMentioned(p, base);
+        const original = resolveMentioned(p, base);
+        const abs = base && original ? archivedChatLink(this.store, base, original) ?? original : original;
         const info = abs ? await stat(abs).catch(() => null) : null;
         const folder = /[\\/]$/.test(p.trim());
         found[p] = abs && info && (!folder || info.isDirectory()) ? { path: abs, dir: info.isDirectory() } : null;

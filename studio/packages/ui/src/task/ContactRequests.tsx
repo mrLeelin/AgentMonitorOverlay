@@ -6,7 +6,7 @@ import type { ModelProfile, ResponsibilityInbox, Session } from "@amo-studio/pro
 import type { TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
-import { ResponsibilityActor, ResponsibilityRequestCard } from "./ResponsibilityRequests.js";
+import { ResponsibilityRequestCard } from "./ResponsibilityRequests.js";
 
 type Props = { link: HostLink; botId?: string | null; session?: Session | null; profiles: readonly ModelProfile[];
   onOpen(taskId: string, sessionId?: string): void; disabled: boolean };
@@ -41,8 +41,8 @@ export function useContactCards({ link, botId, session, profiles, onOpen, disabl
     const pending: TranscriptDeliveryCard[] = work.map(({ root, node, action }) => {
       const raw = action.request.kind === "decision" ? action.request.decision : action.request.item;
       return { id: "rc:" + raw.id, at: raw.createdAt, requestFor: root.id, pending: true,
-        content: <section className="rc-contact" data-testid="contact-request" key={action.revision}>
-          <header><strong>{root.title}</strong>{root.id !== node.id && <ResponsibilityActor node={root} profiles={profiles}/>}</header>
+        content: <section className="rc-contact" data-testid="contact-request" data-own={root.id === node.id} key={action.revision}>
+          {root.id !== node.id && <header><strong>{root.title}</strong></header>}
           <ResponsibilityRequestCard {...{ link, action, scope, node, reload, onOpen, profiles }} onClose={reload}
             onOperation={(key, state, error) => setOps(previous => {
               const items = { ...(previous?.target === scope ? previous.items : {}) };
@@ -59,9 +59,9 @@ export function useContactCards({ link, botId, session, profiles, onOpen, disabl
       pending.push({ id: "rc:" + key, at: op.at, content: <button type="button" className="rc-chat-receipt" onClick={() => onOpen(op.taskId, op.sessionId)}>
         {op.error || "操作已批准，正在核对执行结果"} · 查看原会话</button> });
     }
-    for (const r of records) if (!live.has(r.id)) pending.push({ id: "rc:" + r.id, at: r.at,
+    for (const r of records) if (!live.has(r.id)) pending.push({ id: "rc:" + r.id, at: r.at, requestFor: r.rootId,
       content: <button type="button" className="rc-chat-receipt" data-testid="contact-receipt" onClick={() => onOpen(r.taskId, r.sessionId)}>
-        <ClipboardCheck size={15}/><span>{r.title}</span><b>{r.label} · {r.status}</b><small>{r.statusNow}</small><ArrowUpRight size={13}/>
+        <ClipboardCheck size={15}/><span className="rc-receipt-title">{r.title}</span><b>{r.label} · {r.status}{r.answer && " · " + r.answer}</b><small>{r.statusNow}</small><ArrowUpRight size={13}/>
       </button> });
     for (const { node } of issues) pending.push({ id: "rc-issue:" + node.id, at: node.updatedAt,
       content: <button type="button" className="rc-chat-receipt rc-issue" onClick={() => onOpen(node.id, node.sessionId)}>

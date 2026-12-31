@@ -4,6 +4,7 @@ import { openReview } from "../gitreview/open.js";
 import type { HostLink } from "../host/client.js";
 import { planeUnityArtifactUrl } from "../teamtasks/planeUnityArtifact.js";
 import { UnityPicture } from "../teamtasks/UnityPicture.js";
+import { worktreeKey, worktreeTitle, type WorktreeLocations } from "../worktrees/locations.js";
 
 /** A long-running task can have many revisions. Materialize path lists only for the expanded evidence. */
 export function DeliveryWorktrees({ result, tasks }: { result: TaskResult; tasks: readonly Task[] }) {
@@ -38,7 +39,7 @@ const evidenceLabels = {
   observations: ["逐帧观测 TSV", "observations.tsv"],
 } as const;
 
-export function DeliveryArtifacts({ link, result, run }: { link: HostLink; result: TaskResult; run?: PlaneUnityRun }) {
+export function DeliveryArtifacts({ link, result, run, locations }: { link: HostLink; result: TaskResult; run?: PlaneUnityRun; locations?: WorktreeLocations }) {
   const current = run?.resultId === result.id ? run : undefined;
   const hasFiles = !!current?.evidenceFiles?.length;
   const hasVerification = !!result.verification.trim();
@@ -52,7 +53,15 @@ export function DeliveryArtifacts({ link, result, run }: { link: HostLink; resul
       </a>)}
     </div>}
     {hasVerification && <div className="workflow-evidence-record">
-      <span className="dim">验证记录</span>
+      {result.worktrees?.map(tree => {
+        const path = locations?.get(worktreeKey(tree.cwd));
+        return path && <div key={tree.sessionId + tree.cwd} className="workflow-tree-location" title={worktreeTitle(tree.cwd, path)}>
+          <strong>工作树实际位置</strong>
+          <code>{path}</code>
+          <span className="dim">原记录中的 {tree.cwd.slice(0, 2)} 路径是同一目录的入口。</span>
+        </div>;
+      })}
+      <span className="dim">{locations?.size ? "验证记录原文" : "验证记录"}</span>
       <p className="workflow-text">{result.verification}</p>
     </div>}
   </section>;

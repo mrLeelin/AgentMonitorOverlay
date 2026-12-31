@@ -20,6 +20,9 @@ import { recordReferenceRead } from "../../store/communication.js";
 import { HostError, PENDING_DELIVERY_DECISION, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { recordResult } from "../../store/topic-memory.js";
 import { RESULTS_KEY, taskResults } from "../../store/task-results.js";
+import { botDeliverySource, isBotDelivery } from "../checkout/bot-delivery-state.js";
+import { applyLocalDelivery, LocalFileConflict, previewLocalApply } from "../checkout/local-apply.js";
+import { ArchiveChangedError, archiveBotTree, archivedDeliveryLinks, botArchiveDirectory, botTreeArchiveDigest } from "../checkout/bot-archive.js";
 import { newId, type Store } from "../../store/store.js";
 import { BOT_COMMISSION_PREFIX, COLLABORATION_NOTICE_PREFIX, DELIVERY_MODE_PREFIX, GROUP_COLLABORATION_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv-keys.js";
 import { CONTACT_KEY, recoverContacts } from "../../store/responsibility.js";
@@ -46,13 +49,14 @@ export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id;
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
 import { parsePracticeUses } from "../botdata/experience.js";
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId"> & PlayModeReportPlan & { lessons?: unknown; practiceUses?: unknown; testScope?: unknown; testVersion?: string; playModeFile?: string; playModeMethod?: string };
+export type SubmissionInput = Pick<TaskResult, "deliveryBody" | "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityEditorMethod" | "unityPlayModeTest" | "unityAdditionalTests" | "unityRequireFramework" | "unityReuse" | "unityReviewTaskId" | "reportOnly"> & PlayModeReportPlan & { lessons?: unknown; practiceUses?: unknown; testScope?: unknown; testVersion?: string; playModeFile?: string; playModeMethod?: string };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 export { RESULT_SECTIONS } from "./evidence.js";
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 const DELIVERY_TREE = { includeCompletedArchives: true };
-type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined>; files?: Map<string, Map<string, string>>; modelReview?: boolean };
+type PreparedAcceptance = { diffs?: PreparedDiffs; versions: Map<string, string | undefined>; files?: Map<string, Map<string, string>>; modelReview?: boolean; adoption?: TaskResult["botDelivery"]; localConflict?: true };
+type AutomaticOrderReview = { guard: () => void; documentId?: Id; verified?: TaskAcceptanceCheck[] };
 type SubmissionSnapshot = { path: string; read: () => TestSnapshot };
 
 function scopedEvidence(checks: readonly TaskAcceptanceCheck[]) {
@@ -490,8 +494,20 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   currentUserAcceptance(taskId: Id, resultId: Id): boolean {
+    return this.currentAcceptanceBy(taskId, resultId, "user");
+  }
+
+  currentPlaneAcceptance(taskId: Id, resultId: Id): boolean {
+    if (this.currentUserAcceptance(taskId, resultId)) return true;
+    const order = workOrder(this.store, taskId), result = this.results(taskId).at(-1);
+    return !!order?.approved && order.rootTaskId === taskId && result?.automaticReview?.jobId === order.jobId &&
+      result.automaticReview.planHash === order.planHash && result.planePlanHash === order.planHash &&
+      this.currentAcceptanceBy(taskId, resultId, "automation");
+  }
+
+  private currentAcceptanceBy(taskId: Id, resultId: Id, reviewer: "user" | "automation"): boolean {
     const task = this.store.getTask(taskId), result = this.results(taskId).at(-1);
-    if (!task || !result || result.id !== resultId || result.reviewedBy !== "user" || !this.acceptedInTree(task, result, resultId, this.store.listTasks())) return false;
+    if (!task || !result || result.id !== resultId || result.reviewedBy !== reviewer || !this.acceptedInTree(task, result, resultId, this.store.listTasks())) return false;
     if (!result.planePlanHash) return true;
     try {
       this.assertCurrentPlaneWorkers(task, result);
@@ -529,6 +545,38 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   private planeWorkerResultIds(rows: readonly TaskWorktreeEvidence[]): Id[] {
     return [...new Set(rows.flatMap((row) => row.resultId ?? []))].sort();
+  }
+
+  private assertOrderReportEvidence(task: Task, base: string, trees: readonly TaskWorktreeEvidence[], checks: readonly TaskAcceptanceCheck[]): void {
+    // A clean aggregate cannot hide worker edits reverted before the lead submitted the report.
+    if (!trees.length || trees.some(tree => tree.headCommit !== base || tree.baseCommit !== base ||
+        tree.workingTreeDirty !== false || tree.changedPaths?.length !== 0 || !tree.changeDigest || tree.integrations?.length))
+      throw new HostError("conflict", "核对报告要求所有执行卡和汇总工作树都在批准基准上且无改动。");
+    const sources = this.deliveryTree(task.id).descendants.map(t => this.results(t.id).at(-1));
+    const outstanding = sources.flatMap(r => r?.acceptanceChecks ?? []).filter(c => c.status !== "verified");
+    if (!outstanding.length || sources.some(r => r?.reviewedBy !== "manager") ||
+        outstanding.some(c => c.status !== "needs-human" || !checks.some(row => row.criterion === c.criterion && row.status === "needs-human")) ||
+        checks.some(c => c.deferTo || c.status !== "verified" && c.status !== "needs-human"))
+      throw new HostError("conflict", "核对报告须保留执行卡所有需人工验证的原始条件和 needs-human 状态。待共享运行或失败的项目不能改为报告交付。");
+  }
+
+  /** A human may submit a gap report to the board, never as a successful engineering review. */
+  assertCurrentOrderReport(taskId: Id, resultId: Id): TaskResult {
+    const task = this.requireTask(taskId), result = this.results(taskId).at(-1);
+    const order = workOrder(this.store, taskId), term = this.currentTerm?.(taskId);
+    if (!order?.approved || !order.sharedTree || !order.sharedCheckout || order.rootTaskId !== taskId || task.archivedAt ||
+        !task.lead || task.managerTaskId || !result?.reportOnly || !result.deliveryBody?.trim() || result.id !== resultId ||
+        result.managerTaskId !== null || result.planePlanHash !== order.planHash || result.reopened || result.reviewedBy ||
+        !(result.state === "submitted" && task.column === "review" || result.state === "manual" && task.column === "done" && result.manuallyCompletedAt) ||
+        !term || term.source.kind !== "plane" || term.source.jobId !== order.jobId || term.termId !== result.submittedByLead?.termId ||
+        term.generation !== result.submittedByLead.generation || !this.assertPlaneEvidence)
+      throw new HostError("conflict", "工单、主控或核对报告已变化，请刷新后查看最新交付。");
+    if (task.topicId) this.requireLiveTopic(task.topicId);
+    this.assertAcceptance(task, result, undefined, undefined, true);
+    this.f.sharedContext.assertAcceptable(taskId, result);
+    const workers = this.planeWorkerEvidence(task, order.planHash, true);
+    this.assertOrderReportEvidence(task, order.baseCommit, [...result.worktrees ?? [], ...workers], result.acceptanceChecks ?? []);
+    return result;
   }
 
   readReply(sessionId: Id, itemId: Id, offset = 0, limit = 6000, attached = false): { text: string; nextOffset: number | null; length: number } {
@@ -936,6 +984,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const filing = this.captureLocalSubmission(task, session, sourceKind);
     const owner = filing?.basis.scope ?? filingScope(task, session);
     const verify = await prepare(task, session);
+    const source = botDeliverySource(this.store, task, session);
+    const changes = source && await previewLocalApply(source);
+    const archiveDigest = source && await botTreeArchiveDigest(source.cwd, source.project, source.baseCommit).catch(() => undefined);
     if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
     let snapshot: SubmissionSnapshot | undefined;
     const scope = taskOwnership(this.store, task.id)?.testScope ?? parseTestScope(input.testScope);
@@ -949,9 +1000,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (this.host.stopping || !this.store.db.isOpen) throw new HostError("conflict", "Host 正在关闭，未提交交付。");
     }
     const current = this.results(task.id).at(-1);
-    if ((verify || snapshot) && (latest?.id !== current?.id || latest?.updatedAt !== current?.updatedAt))
+    if ((changes || verify || snapshot) && (latest?.id !== current?.id || latest?.updatedAt !== current?.updatedAt))
       throw new HostError("conflict", "计算差异期间交付记录已变化，请核对最新交付。");
-    return this.submit(sessionId, summaryIn, verificationIn, input, verify, sourceKind, { snapshot, owner, filing });
+    return this.submit(sessionId, summaryIn, verificationIn, input, verify, sourceKind, { snapshot, owner, filing,
+      botDelivery: changes && { status: "pending", digest: changes.digest, fileCount: changes.paths.length, archiveDigest } });
   }
 
   private testPaths(task: Task, path: string, checks: TaskAcceptanceCheck[], summary: unknown, verification: unknown) {
@@ -960,12 +1012,15 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput, verify = this.verifyWorktrees, sourceKind: "manual" | "agent" = "manual",
-    preparedSubmission?: { snapshot?: SubmissionSnapshot; owner: string; filing?: ReturnType<typeof captureSubmission> }): TaskResult {
+    preparedSubmission?: { snapshot?: SubmissionSnapshot; owner: string; filing?: ReturnType<typeof captureSubmission>; botDelivery?: TaskResult["botDelivery"] }): TaskResult {
     this.host.assertPlatformAvailable(null, sessionId);
     const { session, task } = this.own(sessionId, true);
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
     const term = this.managementSession(session, task);
     const summary = requiredText(summaryIn, "交付摘要");
+    const deliveryBody = input?.deliveryBody;
+    if (deliveryBody !== undefined && (typeof deliveryBody !== "string" || !deliveryBody.trim() || deliveryBody.length > 200_000))
+      throw new HostError("bad_request", "交付正文不能为空，且不能超过 200000 字符。");
     let verification = requiredText(verificationIn, "验证证据");
     const ownership = taskOwnership(this.store, task.id);
     const requested = parseTestScope(input?.testScope);
@@ -1044,7 +1099,20 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !unityEditorMethod && !acceptanceChecks.some(row => row.deferTo) &&
         !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
         this.verification.independent(plane.projectPath, plane.baseCommit, snapshot.changedPaths);
-      const sharedRuntime = hasCandidate && !independent;
+      // Legacy agents may still send reportOnly. Missing runtime evidence is a fact about the
+      // submission, not a choice of destination. Preserve normal Unity candidates and deferred runs.
+      const hasEntry = unityPlayModeTest !== undefined || unityEditorMethod !== undefined || input?.unityReviewTaskId !== undefined ||
+        input?.playModeFile !== undefined || input?.playModeMethod !== undefined || input?.playModePreview !== undefined || input?.playModeCheckCount !== undefined;
+      const reportOnly = input?.reportOnly === true || !!(hasCandidate && sharedRoot && deliveryBody && !hasEntry &&
+        acceptanceChecks.some(row => row.status === "needs-human") && !acceptanceChecks.some(row => row.deferTo) &&
+        children.some(child => child.acceptanceChecks?.some(row => row.status === "needs-human")));
+      if (reportOnly) {
+        if (!hasCandidate || !plane.approved || !sharedRoot || !currentTerm || currentTerm.source.kind !== "plane" || currentTerm.source.jobId !== plane.jobId ||
+            !workerIds?.length || !snapshot || !workers?.length || !deliveryBody?.trim() || hasEntry)
+          throw new HostError("bad_request", "仅当前共享工单的总主控可单独提交核对报告。请提供完整报告正文，不混用工程验收入口。");
+        this.assertOrderReportEvidence(current, plane.baseCommit, [snapshot, ...workers], acceptanceChecks);
+      }
+      const sharedRuntime = hasCandidate && !independent && !reportOnly;
       carryPendingChecks(acceptanceChecks, children, sharedRuntime);
       const botVerification = !!workerIds && sharedRuntime;
       if (unityEditorMethod !== undefined) {
@@ -1117,7 +1185,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
       const practiceUses = parsePracticeUses(this.store,current,sessionId,input?.practiceUses,acceptanceChecks);
-      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || previous.state === "delivered" && previous.sessionId === sessionId || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(evidenceChecks(previous.acceptanceChecks)) === JSON.stringify(evidenceChecks(acceptanceChecks)) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.practiceUses) === JSON.stringify(practiceUses) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
+      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || previous.state === "delivered" && previous.sessionId === sessionId || this.acceptedCurrent(current, previous, previous.id)) && !!previous.reportOnly === reportOnly && previous.summary === summary && previous.deliveryBody === deliveryBody && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(evidenceChecks(previous.acceptanceChecks)) === JSON.stringify(evidenceChecks(acceptanceChecks)) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.practiceUses) === JSON.stringify(practiceUses) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "delivered") throw new HostError("conflict", "这版已交付，请先重新开始任务再提交新版。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : previous.autoFinish ? "最终交付已提交，Studio 将在本轮结束后核对，无需重复提交。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
@@ -1141,6 +1209,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const routeKey = taskDispatchRoute(this.store, current.id);
       const attribution = { ...(practiceUses ? { practiceUses } : {}), ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
       const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityEditorMethod && { unityEditorMethod }), ...(unityPlayModeTest ? { unityPlayModeTest, ...(input?.playModeFile && { unityTestSource: input.playModeFile }), ...(unityRequireFramework && { unityRequireFramework }), ...(unityAdditionalTests && { unityAdditionalTests }), ...(unityReuse && { unityReuse }) } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      if (reportOnly) next.reportOnly = true;
+      if (deliveryBody !== undefined) next.deliveryBody = deliveryBody;
       if (previous?.state === "returned" && !plane && !worktrees?.some(row => row.changeDigest)) {
         const paths = taskOwnership(this.store, current.id)?.ownedPaths;
         const root = source.cwd || this.store.getWorkspace(current.workspaceId)?.path;
@@ -1169,6 +1239,11 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (acceptanceChecks.some(c => c.status === "failed")) this.escalateRecheck(next);
       }
       if (localLead) next.includedResultIds = included;
+      if (isBotDelivery(this.store, current.id)) {
+        if (!preparedSubmission?.botDelivery || !botDeliverySource(this.store, current, source) || plane || current.managerTaskId)
+          throw new HostError("conflict", "请通过原执行会话重新核对工作目录并提交。");
+        next.botDelivery = preparedSubmission.botDelivery;
+      }
       const policy = this.f.tasks.deliveryMode(current, currentTerm);
       if (policy && !plane && !isOrderOwnedTask(this.store, current.id)) {
         // Preserve the original turn even when another turn began while we were preparing worktree evidence.
@@ -1179,7 +1254,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           const open = openLeadOperations(this.store, [current, ...this.deliveryTree(current.id).descendants], preparedSubmission.filing?.positions);
           if (open.length) next.submissionBasis = { ...saved, operationIds: [...new Set([...saved.operationIds ?? [], ...open])] };
         }
-        if (policy.mode === "auto") next.autoFinish = filingMarker(saved);
+        if (policy.mode === "auto" && !next.botDelivery) next.autoFinish = filingMarker(saved);
       }
       if (unityReviewTaskId) next.unityReviewTaskId = unityReviewTaskId;
       if (assistantReportIds.length) next.assistantReportIds = assistantReportIds;
@@ -1338,6 +1413,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (task.topicId) this.requireLiveTopic(task.topicId);
       if (enabled === independentBotReview(task)) return task;
+      if (isBotDelivery(this.store, taskId)) throw new HostError("conflict", "独立开发的成果需要本人选择采用或放弃。");
       if (this.store.getKv(BOT_COMMISSION_PREFIX + taskId)?.value === "ordinary") {
         throw new HostError("conflict", "普通任务直接在会话中查看产出，移到完成即可。");
       }
@@ -1355,6 +1431,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   setDeliveryMode(taskId: Id, mode: unknown, pendingResultId?: unknown): Task {
     if (mode !== "delivery" && mode !== "strict" && mode !== "auto") throw new HostError("bad_request", "请选择交付完成或本人验收。");
+    if (mode !== "strict" && isBotDelivery(this.store, taskId)) throw new HostError("conflict", "独立开发的成果需要本人选择采用或放弃。");
     return this.host.transaction(() => {
       const task = this.requireTask(taskId);
       if (task.remote || task.botId || task.archivedAt || task.managerTaskId || isOrderOwnedTask(this.store, taskId))
@@ -1549,11 +1626,12 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   completeManually(taskId: Id, resultId: unknown, prepared?: PreparedAcceptance): Task {
     return this.host.transaction(() => {
       const task = this.requireTask(taskId);
-      if (this.f.tasks.deliveryMode(task)?.mode !== "delivery" || !this.humanReviewable(task)) {
+      const results = this.results(taskId), latest = results.at(-1);
+      const report = latest?.reportOnly && latest.id === resultId && workOrder(this.store, taskId)?.rootTaskId === taskId;
+      if ((!report && this.f.tasks.deliveryMode(task)?.mode !== "delivery") || !this.humanReviewable(task)) {
         throw new HostError("conflict", "当前任务需要正式验收，请在「交付与验收」中处理。");
       }
       if (task.topicId) this.requireLiveTopic(task.topicId);
-      const results = this.results(taskId), latest = results.at(-1);
       if (!latest || latest.id !== resultId || latest.managerTaskId !== null) throw new HostError("conflict", "交付版本已变化，请查看最新交付。");
       if (latest.state === "manual" && task.column === "done") return task;
       const reopened = reopenedCompletion(latest);
@@ -1595,10 +1673,147 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (task && latest?.id === resultId && latest.state === "submitted") return this.prepareReview(task, latest, personal);
   }
 
+  private readonly deciding = new Set<Id>();
+
+  /** A review from an old client, a model or a timer must never imply a local file write. */
+  async decideBotDelivery(taskId: Id, resultId: Id, decision: "adopt" | "discard", review: unknown, explanation?: string, continuationIds?: unknown, dependentIds?: unknown): Promise<TaskResult> {
+    this.host.assertPlatformAvailable(taskId);
+    const task = this.requireTask(taskId), report = this.results(taskId).at(-1);
+    const status = decision === "adopt" ? "adopted" : "discarded";
+    const stale = () => new HostError("conflict", "交付、负责人或工作位置已变化，请重新打开最新交付。");
+    if (!report?.botDelivery || report.id !== resultId || task.archivedAt || task.remote || task.managerTaskId ||
+        !this.humanReviewable(task) || isOrderOwnedTask(this.store, taskId) || workOrder(this.store, taskId)) throw stale();
+    if (task.column === "done" && report.botDelivery.status === status && !report.reopened) return report;
+    if (this.deciding.has(taskId)) throw new HostError("conflict", "正在处理这份交付，请稍候。");
+    const source = botDeliverySource(this.store, task, this.requireSession(report.sessionId));
+    if (!source || report.botDelivery.status !== "pending") throw stale();
+    const guard = () => {
+      if (this.host.stopping || !this.store.db.isOpen) throw stale();
+      const current = this.requireTask(taskId), latest = this.results(taskId).at(-1);
+      if (current.column !== "review" || current.archivedAt || current.managerTaskId || current.remote || !this.humanReviewable(current) ||
+          latest?.id !== report.id || latest.state !== "submitted" || latest.withdrawn || latest.reopened || latest.updatedAt !== report.updatedAt ||
+          latest.botDelivery?.status !== "pending" || latest.botDelivery.digest !== report.botDelivery?.digest ||
+          botDeliverySource(this.store, current, this.requireSession(report.sessionId))?.cwd !== source.cwd) throw stale();
+      if (current.topicId) this.requireLiveTopic(current.topicId);
+      this.assertReviewSettled(taskId);
+    };
+    this.deciding.add(taskId);
+    try {
+      guard();
+      const delivery: NonNullable<TaskResult["botDelivery"]> = { ...report.botDelivery, status };
+      // An unarchivable build stays in its checkout indefinitely. It must never be
+      // mistaken for a safe-to-delete delivery solely because Git knows the source.
+      if (delivery.archiveDigest) {
+        try {
+          await archiveBotTree(this.store, source.cwd, taskId, resultId, source.project, source.baseCommit, delivery.archiveDigest);
+          delivery.archiveDirectory = botArchiveDirectory(this.store, source.cwd);
+          if (delivery.archiveDirectory && !archivedDeliveryLinks(this.store, source.cwd, report)) {
+            delete delivery.archiveDirectory;
+          }
+        } catch (error) {
+          if (decision === "adopt" && error instanceof ArchiveChangedError) throw error;
+        }
+      }
+      if (!delivery.archiveDirectory) delivery.issue = "成果未能完整归档，已保留原工作目录，不会自动清理。";
+      guard();
+      if (decision === "discard") return this.host.transaction(() => {
+        const at = new Date().toISOString();
+        const discarded: TaskResult = { ...report, state: "manual", review: "已放弃本次交付，未写入原工程。",
+          botDelivery: delivery, manuallyCompletedAt: at, updatedAt: at };
+        this.saveResults(taskId, [...this.results(taskId).slice(0,-1), discarded]);
+        this.f.tasks.updateTask(taskId, { column: "done" });
+        return discarded;
+      });
+      const prepared = await this.prepareReview(task, report, true);
+      const check = () => {
+        guard();
+        this.assertDependentPreview(taskId, dependentIds ?? []);
+        if (!sameIds(this.continuations(taskId).map(row => row.id), Array.isArray(continuationIds) ? continuationIds : [])) throw stale();
+      };
+      check();
+      if (report.worktrees?.some(row => (row.workspaceId ?? this.store.getSession(row.sessionId)?.workspaceId) !== task.workspaceId || row.cwd !== source.cwd))
+        throw new HostError("conflict", "交付涉及多个项目，不能只采用其中一部分。请让负责人分项目交付。");
+      this.assertAcceptance(task, report, undefined, prepared, true);
+      this.f.sharedContext.assertAcceptable(taskId, report, explanation);
+      this.verification.assertFinal(task.id, report);
+      enforceRequired(task, report.acceptanceChecks ?? [], true, false);
+      assertReviewChecks(report.acceptanceChecks ?? [], taskOwnership(this.store, taskId)?.testScope, false);
+      let accepted!: TaskResult;
+      const finalize = () => {
+        check();
+        try {
+          accepted = this.reviewByUser(taskId, resultId, true, review, explanation, undefined, continuationIds, { ...prepared, adoption: delivery });
+        } catch (error) {
+          // Host notifications run after SQLite commits. A failing observer must not roll back
+          // local files after the acceptance has already become durable.
+          const persisted = this.results(taskId).at(-1);
+          if (persisted?.id !== resultId || persisted.state !== "accepted" || persisted.botDelivery?.status !== "adopted" ||
+              persisted.botDelivery.digest !== delivery.digest) throw error;
+          accepted = persisted;
+          this.log("本版已采用，交付通知待重新核对：" + resultId);
+        }
+      };
+      try {
+        await applyLocalDelivery({ ...source, digest: delivery.digest }, guard, finalize);
+      } catch (error) {
+        // Only an actual, rolled-back path conflict goes back to the original assignee.
+        // Changes to the authorization, a partial rollback or a stale delivery require human attention.
+        if (!(error instanceof LocalFileConflict)) throw error;
+        check();
+        const owner = this.returnSession(taskId, resultId, true);
+        if (owner?.id !== report.sessionId || owner.cwd !== source.cwd) throw error;
+        return this.reviewResult(task, null, resultId, false, error.message, undefined, undefined, undefined, { ...prepared, localConflict: true });
+      }
+      return accepted;
+    } finally { this.deciding.delete(taskId); }
+  }
+
   async reviewByUserAsync(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown, beforeCommit?: () => void): Promise<TaskResult> {
     const prepared = accept ? await this.prepareLatestReview(taskId, resultId, true) : undefined;
     beforeCommit?.();
     return this.reviewByUser(taskId, resultId, accept, reviewIn, contextExplanation, reviewImages, continuationIds, prepared);
+  }
+
+  /** Host-only order policy. Never expose the guard or the reviewer through the session or desktop review APIs. */
+  async acceptPlaneDelivery(taskId: Id, resultId: Id, guard: () => void): Promise<TaskResult> {
+    const task = this.requireTask(taskId), latest = this.results(taskId).at(-1);
+    if (latest?.reportOnly) throw new HostError("conflict", "核对报告保留了未实测项，不能自动验收。请由用户决定是否提交猩球审核。");
+    if (latest?.id !== resultId || latest.state !== "submitted" || !latest.planePlanHash || !task.lead || task.managerTaskId)
+      throw new HostError("conflict", "只有当前工单总主控提交的最新交付可以自动核验。");
+    const documentId = latest.planeBotVerification?.documentId;
+    const verified = documentId ? await this.verifiedChecks?.(taskId, resultId, documentId) : undefined;
+    const prepared = await this.prepareReview(task, latest);
+    return this.reviewResult(task, null, resultId, true, "Studio 自动核验通过，等待猩球发起人验收。", undefined, undefined, undefined, prepared, undefined, { guard, documentId, verified });
+  }
+
+  private automaticReceipt(task: Task, result: TaskResult, updatedAt: string, policy: AutomaticOrderReview): NonNullable<TaskResult["automaticReview"]> {
+    const order = workOrder(this.store, task.id), term = this.currentTerm?.(task.id);
+    if (!order?.approved || !order.usesWorktree || !order.sharedTree || order.rootTaskId !== task.id || result.planePlanHash !== order.planHash ||
+        !task.lead || !term || term.state !== "active" || term.termId !== result.submittedByLead?.termId || term.generation !== result.submittedByLead.generation ||
+        term.sessionId !== result.sessionId || result.userReview || result.reviewedBy || result.contextMismatch)
+      throw new HostError("conflict", "工单批准范围、主控或交付依据已变化，不能自动核验。");
+    if (this.continuations(task.id).length) throw new HostError("conflict", "工单关联了验收后续办的工作，请由本人核对后确认。");
+    const checks = result.acceptanceChecks ?? [];
+    const verified = (row: TaskAcceptanceCheck | undefined) => row?.status === "verified" && !!row.detail.trim();
+    // A shared runner may resolve a deferred check, but never override a failure or a request for a human.
+    const passed = checks.every((row, index) => {
+      if (!policy.documentId) return verified(row);
+      const proof = policy.verified?.[index];
+      return (verified(row) || row.status === "unverified" && !!row.deferTo) && proof?.criterion === row.criterion && verified(proof);
+    });
+    if (!checks.length || !passed || !result.verification.trim() || result.planeBotVerification?.documentId !== policy.documentId ||
+        result.planeBotVerification && (!policy.documentId || policy.verified?.length !== checks.length))
+      throw new HostError("conflict", "自动交付要求所有完成条件均有通过记录和核验说明。");
+    const workerResultIds = this.deliveryTree(task.id).descendants.map(child => {
+      const latest = this.results(child.id).at(-1);
+      if (!latest || latest.state !== "accepted" || latest.reviewedBy !== "manager" || !latest.acceptanceChecks?.length || !latest.verification.trim() ||
+          latest.acceptanceChecks.some((row, index) => !verified(row) && !(row.status === "unverified" && policy.documentId &&
+            checks.some(root => root.criterion === row.criterion && root.deferredFrom?.some(ref => ref.resultId === latest.id && ref.index === index)))))
+        throw new HostError("conflict", "下级交付须由直属主控验收且所有检查均已通过，才能自动交付。");
+      return latest.id;
+    }).sort();
+    policy.guard();
+    return { reviewedAt: updatedAt, jobId: order.jobId, planHash: order.planHash, leadTermId: term.termId, workerResultIds };
   }
 
   /** A second conversation on an independent card does not inherit its delivery by being the last active one. */
@@ -1783,14 +1998,15 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }, reviewImages?: TaskResult["reviewImages"], prepared?: PreparedAcceptance,
-    supplement?: { dependentIds: Id[]; continuationIds: Id[] }): TaskResult {
+    supplement?: { dependentIds: Id[]; continuationIds: Id[] }, automatic?: AutomaticOrderReview): TaskResult {
     this.host.assertPlatformAvailable(child.id);
     const state = accept ? "accepted" : "returned";
-    const reviewer = expectedManager ? "manager" : "user";
+    const reviewer = expectedManager ? "manager" : automatic || prepared?.localConflict ? "automation" : "user";
     let acceptedNow = false;
     const next = this.host.transaction(() => {
       // Acceptance is based on the requirement and ownership read inside the write transaction.
       const current = this.requireTask(child.id), currentManager = expectedManager ? this.requireTask(expectedManager) : current, currentResults = this.results(child.id), currentLatest = currentResults.at(-1);
+      if (accept && currentLatest?.reportOnly) throw new HostError("conflict", "核对报告仍有未测试项，不能作为游戏验收通过。请退回继续执行、仅本地结束或带未测说明提交猩球审核。");
       const reviewable = expectedManager ? currentManager.lead && !!managementRoot(id => this.store.getTask(id), current.id) : this.humanReviewable(current);
       if (current.archivedAt || current.remote || (current.managerTaskId ?? null) !== expectedManager || !reviewable || currentLatest?.id !== resultId || currentLatest.managerTaskId !== expectedManager) throw new HostError("conflict", "只能验收最新且归属仍有效的交付，请重新读取后验收。");
       if (current.topicId) this.requireLiveTopic(current.topicId);
@@ -1806,6 +2022,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (accept && !this.acceptedInTree(current, currentLatest, currentLatest.id, this.store.listTasks())) throw new HostError("conflict", "原验收的依据已经变化，请读取当前工作流。");
         return currentLatest;
       }
+      if (accept && currentLatest.botDelivery && (prepared?.adoption?.status !== "adopted" || prepared.adoption.digest !== currentLatest.botDelivery.digest))
+        throw new HostError("conflict", "请打开交付卡，选择「采用」后再将本版改动写入原工程。");
       if (supplement) {
         if (actor || !accept || expectedManager || currentLatest.state !== "delivered" || current.column !== "done" ||
             !this.f.tasks.deliveryMode(current) || !sameIds(supplement.dependentIds, leadDependents(this.store, current).map(r => r.taskId)) ||
@@ -1851,7 +2069,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (!expectedManager && accept) this.verification.assertFinal(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
       const updatedAt = new Date().toISOString();
-      const next: TaskResult = { ...currentLatest, ...(reviewImages && !accept && !expectedManager ? { reviewImages } : {}), state, review, reviewedBy: reviewer, ...(!expectedManager ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };
+      const automaticReview = automatic && this.automaticReceipt(current, currentLatest, updatedAt, automatic);
+      const next: TaskResult = { ...currentLatest, ...(reviewImages && !accept && !expectedManager ? { reviewImages } : {}), state, review, reviewedBy: reviewer, ...(automaticReview ? { automaticReview } : reviewer === "user" ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };
+      if (accept && prepared?.adoption) next.botDelivery = prepared.adoption;
       if (!accept && currentLatest.recheck) next.recheck = { ...currentLatest.recheck, stopped: "主控已手动处理原检查卡" };
       if (actor?.term) next.reviewedByBot = { id: actor.term.botId, name: actor.term.name, ...(actor.term.avatar ? { avatar: actor.term.avatar } : {}) };
       if (actor && accept && expectedManager && prepared?.modelReview) {
@@ -1859,7 +2079,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (turnItemId) next.previewReview = { sessionId: actor.sessionId, turnItemId, termId: actor.term?.termId };
       }
       this.saveResults(child.id, [...currentResults.slice(0, -1), next]);
-      this.deliveryReviewed?.(current, next);
+      // A policy check alone must not raise a Bot's review score or publish lessons before the requester reviews it.
+      if (!automatic) this.deliveryReviewed?.(current, next);
       // Done again: tasks that started on its earlier delivery go on from this one (2026-11-17, plans/done/task-dependencies.md).
       if (accept) this.f.sharedContext.refreshPrerequisites(child.id, next.id);
       const queuedReturn = !accept && !expectedManager && this.queuePlaneReturn?.(child.id, resultId);
@@ -1882,7 +2103,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       return next;
     });
     // After the commit: the acceptance stands even when writing the notes fails (they keep it in 待确认经验 themselves).
-    if (acceptedNow && next.lessons) {
+    if (acceptedNow && !automatic && next.lessons) {
       try { this.lessonsAccepted?.(this.requireTask(child.id), next); } catch (error) { this.log(`delivery lessons ${next.id}: ${String(error)}`); }
     }
     this.deliver();
@@ -3013,7 +3234,7 @@ function requiredText(value: unknown, label: string): string {
 
 export function resultHeader(result: TaskResult): TaskResultHeader {
   if (reopenedCompletion(result)) result = { ...result, reopened: true };
-  const { summary, verification, acceptanceChecks: _acceptanceChecks, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, planeBotVerification, ...metadata } = result;
+  const { summary, deliveryBody: _deliveryBody, verification, acceptanceChecks: _acceptanceChecks, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, planeBotVerification, ...metadata } = result;
   const { acceptanceChecks: _verifiedChecks, ...report } = planeBotVerification ?? {};
   const source = _acceptanceChecks?.find(row => row.testEvidence?.source)?.testEvidence?.source;
   return { ...metadata, ...(source ? { testSource: { version: source.version, changedCount: source.changedCount } } : {}), ...(planeBotVerification ? { planeBotVerification: report } : {}), ...(userReview ? { userReview: { state: userReview.state, reviewedAt: userReview.reviewedAt } } : {}), hasContextMismatch: !!contextMismatch, hasContextResolution: !!contextResolution, textLengths: { summary: summary.length, verification: verification.length, review: review?.length ?? 0, userReview: userReview?.review.length ?? 0 } };
@@ -3062,6 +3283,9 @@ function submissionNotice(title: string, result: TaskResult, rootHasPublishedCon
 function recheckNoticeId(checkId: Id, target: Id) { return "i-" + checkId + "-recheck-" + target; }
 
 function returnNotice(result: TaskResult): string {
+  if (result.botDelivery && result.reviewedBy === "automation" && result.state === "returned")
+    return "【采用时发现冲突，系统退回】\n" + noticeData({ taskId: result.taskId, resultId: result.id, reason: result.review }) +
+      "\n请在原分配的开发目录核对并复测，保留主工程的已有改动，不要直接写入主工程。若无法兼容，请向本人说明需要决定的差异。";
   if (result.recheck?.targetResultId) {
     const { sourceTaskId, sourceResultId, targetResultId } = result.recheck;
     return `【依据更新，原卡只读复验】\n${noticeData({ taskId: result.taskId, checkId: result.id, sourceTaskId, sourceResultId, targetResultId })}\n用 task_read_result 读取原检查报告和修复交付。核对实际版本，逐项沿用原 failed 的 criterion 原文并提交证据，无法核实请写 unverified。引用最新前置交付，勿修改原稿或另派卡。`;

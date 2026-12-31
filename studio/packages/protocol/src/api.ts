@@ -893,10 +893,10 @@ export interface HostRoutes
   /** Every live task still waiting for prerequisites: task id → their ids (the board, the task page, the canvas). */
   "GET /api/prerequisites": { req: void; res: Record<Id, Id[]> };
   "POST /api/tasks/:id/workflow/retry-notice": { req: { noticeId: Id }; res: { ok: true } };
-  "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "worktrees" | "unityPlayModeTest"> & ContextSubmissionInput; res: TaskResult };
+  "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "deliveryBody" | "verification" | "acceptanceChecks" | "worktrees" | "unityPlayModeTest"> & ContextSubmissionInput; res: TaskResult };
   "POST /api/tasks/:id/workflow/review": { req: { sessionId: Id; resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };
   /** Studio user only, guarded by the REST credential, never exposed as an AI tool. */
-  "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string; continuationIds?: Id[]; dependentIds?: Id[]; returnRevision?: string; attachments?: Id[] }; res: TaskResult };
+  "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; botDecision?: "adopt" | "discard"; review: string; contextExplanation?: string; continuationIds?: Id[]; dependentIds?: Id[]; returnRevision?: string; attachments?: Id[] }; res: TaskResult };
   "POST /api/tasks/:id/workflow/confirm-delivered": { req: { resultId: Id; review: string; contextExplanation?: string; continuationIds: Id[]; dependentIds: Id[] }; res: TaskResult };
   "GET /api/tasks/:id/context": { req: void; res: SharedContextView };
   "POST /api/shared-context/save": { req: ContextSaveInput & { sessionId: Id }; res: SharedContext };
@@ -1083,7 +1083,6 @@ export type HostEvent = { seq: number } & (
   | { type: "bot-files.changed"; botId: Id }
   | { type: "bot.notification"; botId: Id; botName: string; notice: "approval" | "completed" | "failed" }
   | { type: "bot-folders.changed" }
-  | { type: "bot-library.changed" }
   | { type: "bot-groups.changed" }
   | { type: "bot-group-posts.changed"; groupId: Id }
   | { type: "workspace.upserted"; workspace: Workspace }

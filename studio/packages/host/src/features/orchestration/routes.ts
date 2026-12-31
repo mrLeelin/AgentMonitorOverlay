@@ -3,6 +3,7 @@ import type { SubmissionInput } from "./service.js";
 import { HostError } from "../../core/shared.js";
 import { knownImageInput } from "../../runtime/deepseek/vision.js";
 import { route, obj, type Route } from "../../http/route.js";
+import { originalDeliveryReply } from "./delivery-body.js";
 
 export function orchestrationRoutes(service: HostService): Route[] {
   const own = (taskId: string, input: Record<string, unknown>) => {
@@ -33,6 +34,16 @@ export function orchestrationRoutes(service: HostService): Route[] {
         const checks = await service.orchestration.verifiedChecks?.(result.taskId, result.id, report.documentId);
         return checks ? { ...result, planeBotVerification: { ...report, acceptanceChecks: checks } } : result;
       }));
+      if (query.get("view") === "delivery") {
+        const task = service.requireTask(params.id!);
+        const replies: Record<string, string> = {};
+        for (const result of results) {
+          if (result.taskId !== task.id || task.remote || task.managerTaskId || result.submissionBasis?.workspaceId !== task.workspaceId) continue;
+          const text = originalDeliveryReply(service.store, result);
+          if (text) replies[result.id] = text;
+        }
+        if (Object.keys(replies).length) workflow.submissionReplies = replies;
+      }
       return { ...workflow, results, staleResultIds, rootReviewGate: service.orchestration.rootReviewGate(params.id!) };
     }),
     route("GET /api/tasks/:id/workflow/summary", ({ params, query }) => service.orchestration.workflowSummaryPage(params.id!, { parentTaskId: query.get("parentTaskId") ?? undefined, cursor: query.get("cursor") ?? undefined, limit: optionalInteger(query, "limit") }, {
@@ -68,6 +79,11 @@ export function orchestrationRoutes(service: HostService): Route[] {
           if (knownImageInput(target.model.options.model || profile.model || "") === false) throw new HostError("bad_request", "当前执行模型无法接收图片。");
           images = { workspaceId: service.requireTask(taskId).workspaceId, ids };
         }
+      }
+      if (input.botDecision !== undefined) {
+        if ((input.botDecision !== "adopt" && input.botDecision !== "discard") || input.accept !== (input.botDecision === "adopt") ||
+            input.returnRevision !== undefined || input.attachments !== undefined) throw new HostError("bad_request", "请明确选择采用或放弃本次交付。");
+        return service.orchestration.decideBotDelivery(taskId, resultId, input.botDecision, input.review, input.contextExplanation as string | undefined, input.continuationIds, input.dependentIds);
       }
       return service.orchestration.reviewByUserAsync(taskId, resultId, input.accept, input.review, input.contextExplanation as string | undefined, images, input.continuationIds, check);
     }),

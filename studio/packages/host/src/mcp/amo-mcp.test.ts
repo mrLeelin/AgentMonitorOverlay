@@ -563,13 +563,13 @@ describe("AMO MCP", () => {
     const client = await connect(MCP_TOKEN, token);
     const args = { requestId: "a".repeat(64), botId: "peer", text: "你在吗？" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_search", "plan_review"]);
       expect(await call(client, "bot_group_ask", args)).toMatchObject({ isError: true });
       const bot = service.bots.save({ name: "团队工具测试", purpose: "检查工具作用域", profileId: "p-ds", memory: "", enabled: true, workspaceId: null });
       const chat = await service.bots.home(bot.id);
       try {
         identities.bind(token, chat.id);
-        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review"]);
+        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_search", "plan_review"]);
         expect((await call(client, "bot_peers", {})).data).toEqual(expect.any(Array));
         service.bots.save({ ...bot, preferences: { allowPeerCollaboration: false, allowGroupAsk: true, inactiveDays: 7, notifications: { approval: false, completed: false, failed: false } } }, bot.id);
         expect((await call(client, "bot_peers", {})).content[0]?.text).toContain("开启主动协作");
@@ -578,7 +578,60 @@ describe("AMO MCP", () => {
     } finally { await client.close(); }
   });
 
-  it("starts work in the explicitly named authorized project without switching the home project", async () => {
+  it("searches and reads only this home bot's current hits through separate MCP requests",async()=>{
+    const make = async (name:string) => {
+      const bot = service.bots.save({name,purpose:"核对",profileId:"p-ds",memory:"简短回答。",enabled:true,workspaceId:null});
+      const home = await service.bots.home(bot.id);
+      const client = await connect(MCP_TOKEN,identities.tokenFor(home.id,true));
+      const ask = (id:string,fromPerson=true)=>store.appendItem({id,sessionId:home.id,type:"user",text:"查一下初次入场的经验。",fromPerson,createdAt:new Date().toISOString()});
+      return {bot,home,client,ask};
+    };
+    const a = await make("个人记忆甲"), b = await make("个人记忆乙");
+    const text = "前情".repeat(580) + "入场使用黄铜色。" + "细节".repeat(660);
+    const name = "动画.md";
+    service.bots.saveNote(a.bot.id,name,{text,expected:null});
+    const search = () => call(a.client,"memory_search",{query:"入场"});
+    try {
+      expect((await search()).isError).toBe(true);
+      a.ask("direct-memory-first");
+      b.ask("direct-memory-other");
+      const result = await search();
+      expect(result.data.hits).toHaveLength(1);
+      const [hit] = result.data.hits;
+      expect(hit.source).toBe(name);
+      expect(hit.preview).toContain("黄铜色");
+      expect(hit.preview.length).toBeLessThanOrEqual(100);
+      expect((await call(b.client,"memory_search",{query:"入场"})).data.hits).toEqual([]);
+      expect((await call(b.client,"memory_read",{id:hit.id})).isError).toBe(true);
+      const page = await call(a.client,"memory_read",{id:hit.id});
+      expect(page.data.text).toContain("黄铜色");
+      expect(page.data.text.length).toBeLessThanOrEqual(600);
+      const next = await call(a.client,"memory_read",{id:hit.id,offset:page.data.nextOffset});
+      expect(next.data.offset).toBe(page.data.offset + page.data.text.length);
+      expect(next.data.text).toBe(text.slice(next.data.offset,next.data.offset+600));
+      service.bots.saveNote(a.bot.id,name,{expected:text,text:"入场改用深蓝色。"});
+      expect((await call(a.client,"memory_read",{id:hit.id})).isError).toBe(true);
+      const changed = (await search()).data.hits[0];
+      expect(changed.preview).toContain("深蓝色");
+      a.ask("direct-memory-next");
+      expect((await call(a.client,"memory_read",{id:changed.id})).isError).toBe(true);
+      a.ask("memory-forwarded",false);
+      expect((await search()).isError).toBe(true);
+    } finally {
+      for (const {client,home} of [a,b]) {
+        await client.close();
+        await service.tasks.archiveTask(home.taskId!);
+      }
+    }
+  });
+
+  it("starts work in a checkout of the explicitly named authorized project without switching the home project", async () => {
+    const cwd = join(root, "beta");
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=AMO", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, windowsHide: true });
+    git("init", "-qb", "main");
+    writeFileSync(join(cwd, "scope.txt"), "beta");
+    git("add", "scope.txt");
+    git("commit", "-qm", "base");
     const preferences = { workProjectIds: [importTask.workspaceId, configTask.workspaceId], directWork: true, allowGroupAsk: true, inactiveDays: 7, notifications: { approval: false, completed: false, failed: false } };
     const bot = service.bots.save({ name: "项目助理", purpose: "整理发布说明", profileId: "p-ds", workspaceId: importTask.workspaceId, memory: "", enabled: true, preferences });
     const chat = await service.bots.home(bot.id);
@@ -608,7 +661,10 @@ describe("AMO MCP", () => {
       expect(created.data).toMatchObject({ repeated: false });
       expect(store.getTask(created.data.taskId)).toMatchObject({ workspaceId: configTask.workspaceId, holderBot: { id: bot.id }, description: request });
       expect(store.listSessions({ taskId: created.data.taskId })).toMatchObject([{ workspaceId: configTask.workspaceId, profileId: bot.profileId, options: { permission: bot.permission } }]);
-      expect(servers.fakes.get(bot.profileId)!.calls.filter(c => c.method === "thread/start").at(-1)?.params).toMatchObject({ cwd: join(root, "beta") });
+      const checkout = store.listSessions({ taskId: created.data.taskId })[0]!.cwd!;
+      expect(checkout).not.toBe(cwd);
+      expect(readFileSync(join(checkout, "scope.txt"), "utf8")).toBe("beta");
+      expect(servers.fakes.get(bot.profileId)!.calls.filter(c => c.method === "thread/start").at(-1)?.params).toMatchObject({ cwd: checkout });
       expect((await start(request)).data).toEqual({ taskId: created.data.taskId, repeated: true });
       expect(service.bots.bot(bot.id).workspaceId).toBe(importTask.workspaceId);
       expect(store.getSession(chat.id)?.workspaceId).toBe(importTask.workspaceId);
@@ -648,7 +704,7 @@ describe("AMO MCP", () => {
       change.request = "导入任务进度怎么样了？";
       store.appendItem({ ...home, id: "ask-work", text: change.request, fromPerson: true });
       expect((await call(client, "bot_work_start", change)).isError).toBe(true);
-      change.request = "请独立制作一份导入说明";
+      change.request = "请独立制作一份导入说明，仅读取文件";
       change.title = "制作导入说明";
       store.appendItem({ ...home, id: "assign-work", text: change.request, fromPerson: true });
       expect((await call(client, "bot_work_start", { ...change, request: "另一条要求" })).isError).toBe(true);
@@ -674,7 +730,7 @@ describe("AMO MCP", () => {
     const submit = vi.spyOn(service.teamTasks.planeFeedback, "submit").mockResolvedValue("root");
     const args = { jobId: "job", resultId: "result", request: "再看王工的反馈" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "plan_review", "team_bot_feedback", "team_bot_orders"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_search", "plan_review", "team_bot_feedback", "team_bot_orders"]);
       expect((await call(client, "team_bot_orders")).data).toEqual([]);
       const item = { sessionId: chat.id, type: "user" as const, createdAt: new Date().toISOString(), text: args.request };
       store.appendItem({ ...item, id: "relay-feedback", raw: { runtime: "codex", method: "user/inbox" } });

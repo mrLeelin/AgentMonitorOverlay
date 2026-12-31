@@ -6,6 +6,12 @@ import { deliveryTimeline, type TranscriptDeliveryCard } from "./deliveryTimelin
 import { Transcript } from "./Transcript.js";
 import { buildTranscript } from "./turns.js";
 
+it("places an intervening report before a later standalone bot assignment", () => {
+  const segments = buildTranscript([...round(10), { type: "notice", level: "info", id: "bot-assignment:task-later", seq: 20, sessionId: "s", createdAt: time(20), message: "新的任务" }], false);
+  expect(segments).toHaveLength(2);
+  expect(deliveryTimeline(segments, [card("version", 15)], false).get(0)?.[0]?.id).toBe("version");
+});
+
 const time = (sec: number) => new Date(sec * 1000).toISOString();
 const card = (id: string, sec: number, turnItemId?: string): TranscriptDeliveryCard => ({
   id, at: time(sec), ...(turnItemId ? { turnItemId } : {}), content: id,
@@ -49,4 +55,12 @@ it("defers unloaded deliveries until their history page is available", () => {
   expect(full.get(-1)?.[0]?.id).toBe("before");
   expect(full.get(0)?.[0]?.id).toBe("older");
   expect(deliveryTimeline([], cards, false).get(-1)).toEqual(cards);
+});
+
+it("keeps an unattached pending request at the visible end even when the source is pages away", () => {
+  const segments = buildTranscript(Array.from({ length: 520 }, (_, i) => round(10 + 5 * i)).flat(), false);
+  const request = { ...card("question", 1), requestFor: "original", pending: true };
+  const receipt = { ...card("receipt", 1), requestFor: "original" };
+  const slots = deliveryTimeline(segments, [request, receipt], true);
+  expect([...slots]).toEqual([[segments.length - 1, [request]]]);
 });

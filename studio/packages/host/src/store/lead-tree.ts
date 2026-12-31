@@ -8,7 +8,7 @@ import type { Store } from "./store.js";
 const LEAD_TREE_KEY = "taskplans.lead-tree:";
 
 type LeadTreePolicy = "tree" | "project";
-type PolicyRecord = { enabledAt?: string; homeInPlace?: boolean; inPlace?: boolean; since?: string };
+type PolicyRecord = { enabledAt?: string; homeInPlace?: boolean; inPlace?: boolean; since?: string; inherited?: { taskId: Id; workspaceId: Id } };
 
 function record(store: Store, rootId: Id): PolicyRecord | null {
   const value = store.getKv(LEAD_TREE_KEY + rootId)?.value;
@@ -25,8 +25,14 @@ function policy(store: Store, rootId: Id): LeadTreePolicy | null {
  * homeInPlace: the lead's own project had no commit at its appointment (not a Git repository yet, or the folder only on
  * this machine), so that project stays in the project folder for good; its other projects still get trees.
  */
-export function enableLeadTree(store: Store, rootId: Id, homeInPlace = false): void {
-  if (!store.getKv(LEAD_TREE_KEY + rootId)) store.setKv(LEAD_TREE_KEY + rootId, JSON.stringify({ enabledAt: new Date().toISOString(), ...(homeInPlace ? { homeInPlace: true } : {}) }));
+export function enableLeadTree(store: Store, rootId: Id, homeInPlace = false, inherited?: PolicyRecord["inherited"]): void {
+  if (!store.getKv(LEAD_TREE_KEY + rootId)) store.setKv(LEAD_TREE_KEY + rootId, JSON.stringify({ enabledAt: new Date().toISOString(), ...(homeInPlace ? { homeInPlace: true } : {}), inherited }));
+}
+
+/** A relay borrows the original checkout. Repeated relays use one sparse scope and one reclamation owner. */
+export function leadTreeOwner(store: Store, rootId: Id, workspaceId: Id): Id {
+  const inherited = record(store, rootId)?.inherited;
+  return inherited?.workspaceId === workspaceId ? inherited.taskId : rootId;
 }
 
 export function leadHomeInPlace(store: Store, rootId: Id): boolean {

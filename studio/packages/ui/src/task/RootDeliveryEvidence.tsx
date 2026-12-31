@@ -11,9 +11,13 @@ import { effortLabel } from "../lib/choices.js";
 import { Markdown } from "../lib/markdown.js";
 import { FileLinks, viewFile } from "../files/FileLinks.js";
 import { showToast } from "../lib/toast.js";
+import { useWorktreeLocations } from "../worktrees/locations.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import type { RootDeliveryHook } from "./RootDeliveryReview.js";
 import { RootDeliveryArtifacts } from "./RootDeliveryArtifacts.js";
+import { CopyDelivery, DeliveryReading } from "./DeliveryReading.js";
+import { deliveryText } from "./deliveryComparison.js";
+import { Outcomes } from "../bots/Outcomes.js";
 import { deliveryChildRows, resultChecks } from "./rootDeliveryReviewState.js";
 
 export interface DeliveryIdentity {
@@ -25,7 +29,8 @@ export function DeliveryMarkdown({ link, result, source, workspace }: { link: Ho
   // A report can be opened from a different task or from the board. Resolve paths against its own submission.
   const tree = result.worktrees?.find(t => t.taskId === result.taskId && t.sessionId === result.sessionId);
   const workspaceId = tree?.workspaceId ?? result.submissionBasis?.workspaceId ?? result.autoFinish?.workspaceId ?? workspace ?? null;
-  return <FileLinks key={result.id} link={link} workspaceId={workspaceId} sessionId={result.sessionId} cwd={tree?.cwd}
+  const locations = useWorktreeLocations(link, workspaceId, !result.botDelivery?.archiveDirectory && /-amo-checkout-/i.test(source) ? result.worktrees : undefined);
+  return <FileLinks key={result.id} link={link} workspaceId={workspaceId} sessionId={result.sessionId} worktreeLocations={locations} cwd={result.botDelivery?.archiveDirectory ?? tree?.cwd}
     onPreview={target => viewFile(target, workspaceId, result.sessionId)} onError={text => showToast({ text })}>
     <Markdown source={source} />
   </FileLinks>;
@@ -57,15 +62,17 @@ function ReviewRecord({ result, link, identity }: { result: TaskResult; link: Ho
   const reviewer = human ? undefined : result.reviewedByBot;
   if (!human && !result.reviewedBy && !result.review && !result.manuallyCompletedAt) return null;
   const accepted = human ? human.state === "accepted" : result.state === "accepted";
+  const discarded = result.botDelivery?.status === "discarded";
   const reviewerRole = human || result.reviewedBy === "user" ? "用户" : result.reviewedBy === "manager" || reviewer ? "直属主控" : undefined;
   const at = human?.reviewedAt;
   return <div className="root-review-record">
+    {!human && result.reviewedBy === "automation" && <strong>Studio 自动核验通过</strong>}
     {reviewerRole && <div className="root-review-author">
-      <strong>{accepted ? "确认人" : result.reopened ? "原审核人" : "退回人"} · {reviewerRole}</strong>
+      <strong>{discarded ? "放弃人" : accepted ? "确认人" : result.reopened ? "原审核人" : "退回人"} · {reviewerRole}</strong>
       {reviewer && <BotName botId={reviewer.id} name={reviewer.name} avatar={reviewer.avatar ?? identity.bots.find(bot => bot.id === reviewer.id)?.avatar} />}
       {at && <time dateTime={at}>{new Date(at).toLocaleString("zh-CN")}</time>}
     </div>}
-    {result.manuallyCompletedAt && <div>手动完成记录 · {new Date(result.manuallyCompletedAt).toLocaleString("zh-CN")}</div>}
+    {result.manuallyCompletedAt && <div>{discarded ? "放弃交付" : "手动完成记录"} · {new Date(result.manuallyCompletedAt).toLocaleString("zh-CN")}</div>}
     {(human?.review || result.review) && <Markdown source={human?.review || result.review || ""} />}
     {!!result.reviewImages?.ids.length && <div className="root-review-images">
       {result.reviewImages.ids.map((id, index) => {
@@ -90,6 +97,13 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
   onOpenTask(id: string): void;
 }) {
   const checks = resultChecks(result);
+  const owner = tasks.find(t => t.id === result.taskId);
+  const selectionTools = owner?.commissionedWork && !owner.lead && !owner.managerTaskId && <div className="dc-outcomes">
+    <Outcomes key={result.id} link={link} taskId={result.taskId} resultId={result.id}/>
+  </div>;
+  const { source, label } = deliveryText(result, delivery.workflow);
+  const body = label !== "交付摘要" ? source : undefined;
+  const separateSummary = body && body.trim() !== result.summary.trim();
   const children = current ? deliveryChildRows(delivery) : [];
   const frozenIds = result.includedResultIds ?? [...new Set(result.worktrees?.flatMap(tree => tree.resultId ? [tree.resultId] : []))];
   const frozen = current ? [] : frozenIds.map(id => {
@@ -116,11 +130,27 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
         <button type="button" className="link-btn" onClick={() => onOpenTask(task.id)}>查看检查来源</button>
       </div>;
     })}
+    <DeliveryReading source={source}>
+    <section className="root-review-body" data-delivery-section={body ? "交付正文" : "交付摘要"} data-testid={body ? "delivery-body" : undefined}>
+      <div className="root-review-body-heading">
+        <h3>{body ? "交付正文" : "交付摘要"}</h3>
+        {body && !result.deliveryBody && <small>来自本版提交前的原任务回复</small>}
+        <CopyDelivery text={source} />
+      </div>
+      <div className="delivery-document"><DeliveryMarkdown link={link} result={result} source={source} workspace={owner?.workspaceId} /></div>
+      {separateSummary && <details className="root-review-abstract" data-delivery-section="交付摘要">
+        <summary>查看交付摘要</summary>
+        <DeliveryMarkdown link={link} result={result} source={result.summary} workspace={owner?.workspaceId} />
+      </details>}
+    </section>
     <div className="root-review-summary-grid">
-      <div className="root-review-card">
-        <h3>交付摘要</h3>
-        <DeliveryMarkdown link={link} result={result} source={result.summary} workspace={tasks.find(t => t.id === result.taskId)?.workspaceId} />
+      <div className="root-review-card" data-delivery-section="产出与记录">
+        <h3>本版产出与记录</h3>
         <RootDeliveryArtifacts key={result.id} link={link} result={result} />
+        {selectionTools && result.botDelivery ? <details className="root-review-abstract" key={result.id}>
+          <summary>选稿与复用</summary>
+          {selectionTools}
+        </details> : selectionTools}
         <ReviewRecord result={result} link={link} identity={identity} />
         {!!result.participatingBots?.length && <div className="root-review-author">参与机器人 {result.participatingBots.map(member => <BotName key={member.id} botId={member.id} name={member.name} avatar={identity.bots.find(bot => bot.id === member.id)?.avatar} />)}</div>}
         {riskCount > 0 && <div className="root-review-risk">
@@ -129,20 +159,21 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
         </div>}
       </div>
       <div className="root-review-summary-side">
-        {checks?.length ? <div className="root-review-card"><AcceptanceChecks checks={checks} collapsible /></div> : null}
+        {checks?.length ? <div className="root-review-card" data-delivery-section="核验结果"><AcceptanceChecks checks={checks} collapsible /></div> : null}
         <button type="button" className="root-review-jump" onClick={onSource}>查看代码与交付依据 <span aria-hidden="true">›</span></button>
         {riskCount === 0 && !!result.verification && <button type="button" className="root-review-jump" onClick={onDiagnostics}>查看验证记录 <span aria-hidden="true">›</span></button>}
       </div>
     </div>
-    {children.length > 0 && <details className="root-review-card root-review-children" data-testid="root-delivery-children">
+    {children.length > 0 && <details className="root-review-card root-review-children" data-delivery-section={`下辖任务交付 · ${children.length}`} data-testid="root-delivery-children">
       <summary>下辖任务交付 · {children.filter(child => !child.blocker).length} / {children.length} 已由直属主控验收</summary>
       {children.map(({ task, result, blocker, version, originalVersion }) => <details className="root-review-child" data-blocked={!!blocker} key={task.id}>
         <summary>{task.title || "未命名任务"} <span>{version && `第 ${version} 版 · `}{blocker || "直属主控已验收"}</span></summary>
         {originalVersion && <p className="side-note">总交付引用第 {originalVersion} 版。</p>}
         {result && <>
-          <p className="side-note"><time dateTime={result.createdAt}>{new Date(result.createdAt).toLocaleString("zh-CN")}</time> 提交 · 记录 <code>{result.id}</code></p>
+          <details className="side-note"><summary><time dateTime={result.createdAt}>{new Date(result.createdAt).toLocaleString("zh-CN")}</time> 提交 · 查看记录编号</summary><code>{result.id}</code></details>
           <DeliveryAuthor result={result} identity={identity} />
           <DeliveryMarkdown link={link} result={result} source={result.summary} workspace={task.workspaceId} />
+          {result.deliveryBody && result.deliveryBody !== result.summary && <DeliveryMarkdown link={link} result={result} source={result.deliveryBody} workspace={task.workspaceId} />}
           {result.verification && <details><summary>验证记录</summary><DeliveryMarkdown link={link} result={result} source={result.verification} workspace={task.workspaceId} /></details>}
           <AcceptanceChecks checks={resultChecks(result)} collapsible />
           <ReviewRecord result={result} link={link} identity={identity} />
@@ -150,26 +181,28 @@ export function DeliveryMain({ result, delivery, current, blockers, link, identi
         <button type="button" className="link-btn" onClick={() => onOpenTask(task.id)}>查看原任务</button>
       </details>)}
     </details>}
-    {frozen.length > 0 && <details className="root-review-card root-review-children">
+    {frozen.length > 0 && <details className="root-review-card root-review-children" data-delivery-section={`下级交付 · ${frozen.length}`}>
       <summary>本版引用的下级交付 · {frozen.length} 项</summary>
       {frozen.map(({ id, saved, title, version }) => <details className="root-review-child" key={id}>
         <summary>{title || "下级交付"}{version ? ` · 第 ${version} 版` : ""}</summary>
-        <p className="side-note">交付记录 <code>{id}</code></p>
+        <details className="side-note"><summary>查看记录编号</summary><code>{id}</code></details>
         {saved ? <>
           <DeliveryAuthor result={saved} identity={identity} />
           <DeliveryMarkdown link={link} result={saved} source={saved.summary} workspace={tasks.find(t => t.id === saved.taskId)?.workspaceId} />
+          {saved.deliveryBody && saved.deliveryBody !== saved.summary && <DeliveryMarkdown link={link} result={saved} source={saved.deliveryBody} workspace={tasks.find(t => t.id === saved.taskId)?.workspaceId} />}
           <AcceptanceChecks checks={resultChecks(saved)} collapsible />
           <ReviewRecord result={saved} link={link} identity={identity} />
         </> : <p className="side-note">暂无法读取该下级交付的详细记录。</p>}
       </details>)}
     </details>}
+    </DeliveryReading>
   </section>;
 }
 
 export function DeliverySource({ result, delivery, current, tasks }: { result: TaskResult; delivery: RootDeliveryHook; current: boolean; tasks: readonly Task[] }) {
   const binding = current ? delivery.contextView?.binding : undefined;
   const mismatch = current ? delivery.mismatch : result.contextMismatch;
-  return <section data-review-pane="source" className="root-review-pane">
+  return <section className="root-review-pane">
     <section className="root-review-card">
       <h3>交付依据</h3>
       <p>{new Date(result.createdAt).toLocaleString("zh-CN")} 提交 · {result.worktrees?.length ? "已记录 " + result.worktrees.length + " 处工作目录" : "本版未提供工作目录和文件变更记录"}</p>

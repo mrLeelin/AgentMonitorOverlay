@@ -5,6 +5,7 @@ import { EXECUTION_LABELS, EXECUTION_MODES, TASK_EXECUTION_CHOICES, botCanSeePro
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
 import { isWorkOrderTask } from "./work-order.js";
+import { currentOrderChat } from "./work-order-identity.js";
 import { taskExecutionPermission } from "./task-execution-permission.js";
 import { TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 import { TASK_WORKTREE_PREFIX, taskWorktreeOwner } from "./task-worktree.js";
@@ -147,9 +148,12 @@ function botMode(store: Store, id: Id): ExecutionMode | undefined {
   return sessionExecutionMode({ permission: bot.permission });
 }
 
-/** The current home owns its grant. A patrol opens a separate chat, so only its
- * Host-created work item can use that grant, never later messages in that chat. */
-function hasFullBotGrant(store: Store, task: Task, session: Session, workItemId?: Id) {
+// null explicitly previews the next desktop message. A missing runtime item never proves desktop input.
+type WorkItem = Id | null;
+
+/** A ticket chat shares the Bot task with its home but runs in the ticket's project.
+ * Patrols may only use the grant for the Host-created request itself. */
+function hasFullBotGrant(store: Store, task: Task, session: Session, workItemId?: WorkItem) {
   if (!task.botId || task.lead || task.managerTaskId || task.holderBot || task.remote || task.archivedAt ||
       session.taskId !== task.id || session.kind !== "main" || session.parentId || session.startedBy || session.botLeadTerm ||
       session.archivedAt || session.pendingHandoff || session.writer !== "workbench" || session.runtime === "remote" ||
@@ -163,6 +167,14 @@ function hasFullBotGrant(store: Store, task: Task, session: Session, workItemId?
   if (bot.enabled !== true || bot.deletedAt || bot.profileId !== session.profileId ||
       bot.executionMode !== "full" || bot.permission !== permission) return false;
   if (owner.home_session_id === session.id) return true;
+  if (currentOrderChat(store, session, task.botId)) {
+    const workspace = store.getWorkspace(session.workspaceId);
+    if (!workspace || !botCanSeeProject({ id: task.botId, preferences: bot.preferences }, workspace)) return false;
+    if (workItemId === null) return true;
+    const item = workItemId && store.getItem(workItemId);
+    return !!item && item.type === "user" && item.sessionId === session.id && item.messagePurpose === "work" &&
+      !!item.fromPerson && !!item.desktopInput && !item.queuedFromDevice && !item.replacesItemId && !item.relayFromSessionId && !item.botLetter;
+  }
   if (!workItemId?.startsWith("bot-request:") || bot.preferences?.autonomousWork === false || session.cwd) return false;
   const workspace = store.getWorkspace(session.workspaceId);
   if (!workspace || workspace.archivedAt || (bot.workspaceId
@@ -174,7 +186,7 @@ function hasFullBotGrant(store: Store, task: Task, session: Session, workItemId?
       AND json_extract(data, '$.status') = 'queued'`).get(workItemId.slice("bot-request:".length), task.botId, session.id);
 }
 
-function initialRule(store: Store, task: Task, session?: Session, workItemId?: Id) {
+function initialRule(store: Store, task: Task, session?: Session, workItemId?: WorkItem) {
   const saved = store.getKv(initialKey(task.id))?.value;
   if (!saved) return projectExecutionRule(store, task.workspaceId);
   // A chat reloads its own native profile after checking the thread. Do not apply a new
@@ -310,7 +322,7 @@ export function readTaskExecutionRecord(store: Store, taskId: Id | null): TaskEx
 
 /** Single source of truth for a task's effective execution permission (2026-12-28).
  * Ancestor read-only locks all descendants; writable exceptions cover only the project default and auto-expire on scope change or re-tightening. */
-function localTaskExecution(store: Store, taskId: Id | null, session?: Session, workItemId?: Id): EffectiveTaskExecution {
+function localTaskExecution(store: Store, taskId: Id | null, session?: Session, workItemId?: WorkItem): EffectiveTaskExecution {
   const task = taskId ? store.getTask(taskId) : undefined;
   if (!task) return { choice: "inherit", isException: false, needsReconfirm: false, includeChildren: false };
   const proj = initialRule(store, task, session, workItemId);
@@ -505,7 +517,7 @@ function sourceCeiling(store: Store, task: Task): { mode?: ExecutionMode; lock?:
   return { mode };
 }
 
-export function effectiveTaskExecution(store: Store, taskId: Id | null, session?: Session, workItemId?: Id): EffectiveTaskExecution {
+export function effectiveTaskExecution(store: Store, taskId: Id | null, session?: Session, workItemId?: WorkItem): EffectiveTaskExecution {
   const base = localTaskExecution(store, taskId, session, workItemId);
   const task = taskId && store.getTask(taskId);
   if (!task || base.lockedByAncestor) return base;

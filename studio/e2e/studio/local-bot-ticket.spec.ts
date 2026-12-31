@@ -185,6 +185,7 @@ test("Bot slash, draft conversion, original messages and excerpts keep the commi
   await chat.fill(observation);
   await chat.press("Enter");
   const message = page.getByTestId("msg-user").filter({ hasText: observation });
+  await expect(page.locator(".msg-agent:not([data-streaming])").filter({ hasText: observation })).toBeVisible();
   await message.locator("xpath=ancestor::*[contains(@class,'msg-user-row')]").screenshot({ path: "screenshots/studio/bot-chat-message.png" });
   await message.getByText(observation).click({ button: "right" });
   await page.getByRole("menuitem", { name: "用这段内容创建任务" }).click();

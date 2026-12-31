@@ -91,6 +91,7 @@ test("continued chat leaves the original delivery in place and the capsule opens
     await expect.poll(async () => (await lastTurn(studio, session.id))?.state).toBe("completed");
     const summary = "[离线 HTML 计算器](./calculator.html) 已支持平方根，负数会提示输入范围。";
     await expect(page.getByTestId("delivery-inbox-trigger")).toHaveText("尚未提交");
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveAttribute("data-tone", "empty");
     const result = await studio.api<TaskResult>("POST", "/api/tasks/" + task.id + "/workflow/submit", {
       sessionId: session.id, summary, verification: "计算结果和错误提示符合预期。",
       acceptanceChecks: ["正数开平方", "零值", "负数提示"].map(criterion => ({ criterion, status: "verified", detail: "已核对" })),
@@ -98,7 +99,8 @@ test("continued chat leaves the original delivery in place and the capsule opens
     const entry = page.getByTestId("thread-head").getByTestId("delivery-inbox-trigger");
     const reportCard = page.getByTestId("thread").getByTestId("delivery-chat-card");
     await expect(reportCard).toHaveAttribute("data-result-id", result.id);
-    await expect(reportCard.locator("a.file-link").first()).toHaveAttribute("data-path", /calculator\.html$/);
+    await expect(reportCard.locator("a.file-link")).toHaveCount(0);
+    await expect(reportCard.locator(".dc-open")).toBeVisible();
     await expect(entry).toContainText("待验收");
     await expect(page.getByTestId("responsibility-open")).not.toContainText("待处理");
     const follow = "这份文件离线也能用吗？";
@@ -117,8 +119,10 @@ test("continued chat leaves the original delivery in place and the capsule opens
     await entry.click();
     const dialog = page.getByTestId("root-delivery-review-dialog");
     await expect(dialog).toContainText("负数会提示输入范围");
+    await expect(dialog.locator("a.file-link").first()).toHaveAttribute("data-path", /calculator\.html$/);
     await dialog.getByRole("button", { name: "确认完成" }).click();
-    await expect(entry).toHaveText("交付记录");
+    await expect(entry).toHaveText("交付记录（1）");
+    await expect(entry).toHaveAttribute("data-tone", "seen");
     await expect(reportCard).toContainText("已验收");
     await expect(reportCard.getByText("退回修改")).toHaveCount(0);
     await entry.click();

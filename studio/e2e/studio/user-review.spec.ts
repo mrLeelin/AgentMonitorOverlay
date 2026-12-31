@@ -46,7 +46,12 @@ test("local lead uses the team review dialog, including board drops and read-onl
   const modal = page.getByTestId("root-delivery-review-dialog");
   await expect(modal).toContainText(report.summary);
   await expect(modal.getByRole("button", { name: /交付模式|严格验收|手动完成/ })).toHaveCount(0);
-  await expect(modal.getByRole("tab")).toHaveCount(3);
+  await expect(modal.getByRole("tab")).toHaveCount(4);
+  await expect(modal.getByRole("tab",{name:/版本对照/})).toBeDisabled();
+  const sections = modal.getByRole("navigation", {name:"交付章节"});
+  await expect(sections.getByText("核验结果")).toBeVisible();
+  await sections.getByText(/下辖任务交付/).click();
+  await expect(modal.getByTestId("root-delivery-children")).toHaveAttribute("open","");
   await expect(modal.getByText(worker.task.title, { exact: false }).first()).toBeAttached();
   expect(report.includedResultIds).toEqual([child.id]);
   await screenshot(app, "studio", "local-delivery-report", page);
@@ -69,6 +74,8 @@ test("local lead uses the team review dialog, including board drops and read-onl
   await expect(card).toContainText("任务已重开");
   await card.getByText("查看上次交付").click();
   await expect(modal).toContainText("任务已重开");
+  await sections.getByText(/下级交付/).click();
+  await expect(modal.locator(".root-review-children > .root-review-child > summary").first()).toBeVisible();
   await expect(modal.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
   await screenshot(app, "studio", "local-delivery-reopened", page);
   await modal.getByRole("button", { name: "关闭", exact: true }).click();
@@ -235,7 +242,7 @@ test("managed domain leads still return to their direct manager and expose no hu
   expect((await studio.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === child.task.id)?.column).toBe("done");
 });
 
-test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick return and two-column modal", async () => {
+test("root delivery notice, compact/rail fallbacks, worker cross-notice, compact timeline and two-column review", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("root-delivery-scheme-a") });
@@ -303,13 +310,13 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   await expect(page.getByTestId("thread-head").getByTestId("worker-jump-root-review")).toHaveAttribute("title", /聊天和传话不影响验收/);
   await screenshot(app, "studio", "root-delivery-worker-notice-dark", page);
 
-  // Jump to the root's review. Inline return actions stay with the submitted message.
+  // Jump to the root's review. Return actions live in the shared panel.
   await page.getByTestId("worker-jump-root-review").click();
   await expect(page.getByTestId("root-delivery-review-dialog")).toContainText(v1.summary);
   await page.keyboard.press("Escape");
   await expectDeliveryCard();
-  await page.getByTestId("root-delivery-quick-return").click();
-  await expect(page.getByTestId("root-delivery-quick-reject")).toBeVisible();
+  const openReview = page.getByTestId("delivery-chat-card").locator(".dc-open");
+  await expect(openReview).toBeVisible();
   await page.getByTestId("task-hub-compact").click();
   await expect(page.getByTestId("task-hub-compact-review")).toBeVisible();
   await expectDeliveryCard();
@@ -320,17 +327,12 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   await page.getByTestId("sidebar-expand").click();
   await page.getByTestId("task-hub-compact").click();
 
-  // 3. Empty confirm guides the user instead of failing silently; valid reason returns the delivery inline.
-  const quickReturn = page.getByTestId("root-delivery-quick-return");
-  await page.getByTestId("root-delivery-quick-reason").press("Escape");
-  await expect(quickReturn).toBeFocused();
-  await expectDeliveryCard();
-  await quickReturn.click();
-  await page.getByTestId("root-delivery-quick-confirm").click();
-  await expect(page.getByTestId("root-delivery-quick-reject")).toContainText("请先填写修改原因");
+  // 3. Open the exact version from the compact card and return it from the panel.
+  await openReview.click();
+  await page.getByRole("button", { name: "继续修改", exact: true }).click();
   const returnReason = "第 7 关小怪波次降速 20%，重新验证。";
-  await page.getByTestId("root-delivery-quick-reason").fill(returnReason);
-  await page.getByTestId("root-delivery-quick-confirm").click();
+  await page.getByTestId("root-delivery-modal-reason").fill(returnReason);
+  await page.getByTestId("root-delivery-modal-return").click();
   await expect(page.getByTestId("root-delivery-notice")).toHaveCount(0);
   await expect.poll(async () => (await workflow()).results.find((r) => r.id === v1.id)?.state).toBe("returned");
   expect(await column()).toBe("doing");
@@ -361,11 +363,11 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   await expect(page.getByTestId("root-delivery-review-dialog")).toContainText(v1.summary);
   await expect(page.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("delivery-chat-card")).toContainText(v2.summary);
+  await expect(page.getByTestId("delivery-chat-card")).toHaveAttribute("data-result-id", v2.id);
   // Closing history restores its place. Return to the current card before checking the resize behavior.
   const bottom = page.getByRole("button", { name: "回到底部" });
   if (await bottom.isVisible()) await bottom.click();
-  await expect(page.getByTestId("root-delivery-quick-return")).toBeInViewport();
+  await expect(openReview).toBeInViewport();
   await expect(page.locator(".toast-close")).toHaveCount(0, { timeout: 12000 });
   for (const theme of ["dark", "light"]) {
     await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
@@ -375,10 +377,9 @@ test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick r
   const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
   await page.setViewportSize({ width: 960, height: viewport.height });
   await expectDeliveryCard();
-  await expect(page.getByTestId("root-delivery-quick-return")).toBeInViewport();
-  await expect(page.getByTestId("root-delivery-open-modal")).toBeInViewport();
+  await expect(openReview).toBeInViewport();
   await page.setViewportSize(viewport);
-  await page.getByTestId("root-delivery-open-modal").click();
+  await openReview.click();
   const dialog = page.getByTestId("root-delivery-review-dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("tab", { name: /诊断与日志/ }).click();

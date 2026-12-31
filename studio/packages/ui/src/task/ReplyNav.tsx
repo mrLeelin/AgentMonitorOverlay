@@ -65,11 +65,16 @@ function samePosition(a: ReplyPosition, b: ReplyPosition): boolean {
   return true;
 }
 
+const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 export function flash(el: HTMLElement): void {
+  clearTimeout(flashTimers.get(el));
   el.classList.remove("md-flash");
   void el.offsetWidth; // restart the animation
   el.classList.add("md-flash");
-  setTimeout(() => el.classList.remove("md-flash"), 1600);
+  flashTimers.set(el, setTimeout(() => {
+    el.classList.remove("md-flash");
+    flashTimers.delete(el);
+  }, 1600));
 }
 
 export function ReplyNav({

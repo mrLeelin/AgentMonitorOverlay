@@ -71,6 +71,7 @@ export async function followUp(host: ResponsibilityHost, kind: string, id: strin
   store.setKv(key, JSON.stringify([...receipts, { operationId, stamp, sessionId }]));
   const sent = await host.sessions.sendMessage(sessionId, text.trim(), attachments, [], { purpose: reopen ? "reopen" : "work", fromPerson: true, responsibilityFollowUp, beforeDispatch: validate });
   const queued = sent.mode === "queue";
+  if (kind==="bot" && !responsibilityFollowUp.chatReply) host.bots.work.recordAddition(id,rootId,text.trim());
   const current = read();
   const receipt = current.find(r => r.operationId === operationId);
   if (receipt) {

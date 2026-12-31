@@ -448,6 +448,14 @@
 }
 .thread-reply-tools .bot-review-popover { width: min(410px, 100cqw - 28px); }
 .thread-col:has(> .bot-chat-islands) .thread-reply-tools:has(.bot-review-capsule) ~ .thread { padding-top: 48px; scroll-padding-top: 48px; }
+@container (max-width: 520px) {
+  /* Keep the floating Review control out of the scroll area while a question needs a reply. */
+  .thread-col:has(> .bot-chat-islands) .thread-reply-tools:has(.bot-review-capsule) ~ .thread:has(.rc-contact) {
+    margin-top: 44px;
+    padding-top: 4px;
+    scroll-padding-top: 4px;
+  }
+}
 /* Vertical timeline reply navigator (2026-12-26): resting tick bars on the left gutter, fisheye magnification + preview card on hover. */
 .reply-nav {
   position: absolute; left: 10px; top: 50%; transform: translateY(-50%); z-index: 8;

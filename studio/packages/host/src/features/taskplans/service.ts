@@ -19,7 +19,8 @@ import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, requestedPaths, TaskPlanWorktrees } from "./worktrees.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
-import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
+import { keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeOwner, usesLeadTree } from "../../store/lead-tree.js";
+import { isBotDelivery } from "../checkout/bot-delivery-state.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { saveAssignment, setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
@@ -539,6 +540,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     // lead that turned the tree off keeps everyone in the project folder.
     const policyRoot = manager && !plane ? leadPolicyRoot(this.store, manager.id) : null;
     const leadRoot = policyRoot && usesLeadTree(this.store, policyRoot.id) ? policyRoot : null;
+    if (leadRoot && isBotDelivery(this.store, leadTreeOwner(this.store, leadRoot.id, leadRoot.workspaceId)) &&
+        kept.some(card => card.workspaceId !== leadRoot.workspaceId))
+      throw new HostError("conflict", "这次交付只写回一个项目。请将其他项目的修改单独交办。");
     const leadBases = new Map<Id, string>();
     if (policyRoot) for (const t of kept) {
       // execution kind "project" (the default) stays accepted: older lead prompts send it, and it means the tree here.

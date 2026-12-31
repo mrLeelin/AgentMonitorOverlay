@@ -198,6 +198,8 @@
 .workflow-evidence-chip:hover { border-color: var(--border-strong); color: var(--text); background: var(--chip); }
 .workflow-evidence-chip-icon { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .workflow-evidence-record { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--divider); }
+.workflow-tree-location { display: grid; gap: 4px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.workflow-tree-location code { font: 12px/1.5 var(--font-code); white-space: normal; user-select: text; }
 .workflow-evidence-record .workflow-text { margin-bottom: 0; }
 .workflow-evidence-record > summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-cap); font-weight: 500; }
 .workflow-evidence-record > summary:hover { color: var(--text); }

@@ -101,8 +101,9 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     const curTurn = prev?.turnId ? turns.get(prev.turnId) : undefined;
     const ended = !!curTurn && curTurn.state !== "running";
     const orphan = !tid && isWork(item) && (ended || (!!prev?.orphan && prev.items.at(-1)?.type === "agent" && (item.type === "reasoning" || item.type === "agent")));
+    // A dispatch notice has its own timestamp, even when it follows a completed model turn.
     const fresh =
-      !cur ||
+      !cur || item.id.startsWith("bot-assignment:") || !!prev?.items.at(-1)?.id.startsWith("bot-assignment:") ||
       orphan ||
       (item.type === "user" && cur.items.some((i) => i.type !== "user") && (!tid || tid !== cur.turnId)) ||
       (!!tid && !!cur.turnId && tid !== cur.turnId) ||

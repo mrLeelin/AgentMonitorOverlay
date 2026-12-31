@@ -19,7 +19,7 @@ test("returns the reviewed independent version with one image to its original se
     const endpoint = "/api/tasks/" + taskId + "/workflow";
     await studio.api("PATCH", endpoint + "/delivery-mode", { mode: "strict" });
     const submit = (summary: string, labels: string[]) => studio.api<TaskResult>("POST", endpoint + "/submit", {
-      sessionId: owner.id, summary, verification: "按入口列表核对了 " + labels.length + " 项。",
+      sessionId: owner.id, summary, deliveryBody: "## 本版入口清单\n\n" + labels.map(l => "- 已检查" + l).join("\n"), verification: "按入口列表核对了 " + labels.length + " 项。",
       acceptanceChecks: labels.map(criterion => ({ criterion, status: "verified", detail: criterion + "与清单一致。" })),
     });
     const first = await submit("**工具栏**位置已核对。", ["入口位置"]);
@@ -37,8 +37,10 @@ test("returns the reviewed independent version with one image to its original se
     await expect(card).toContainText("已验证 1 / 1 项");
     await expect(card).toContainText("待验收");
     const image = await screenshot(app, "studio", "rc-1230/return-v1", page);
-    await card.getByTestId("root-delivery-quick-return").click();
-    const target = card.getByTestId("delivery-return-target");
+    await card.getByRole("button", { name: /查看交付/ }).click();
+    const detail = page.getByTestId("root-delivery-review-dialog");
+    await detail.getByRole("button", { name: "继续修改" }).click();
+    const target = detail.getByTestId("delivery-return-target");
     await expect(target).toContainText("第 1 版退回原执行卡");
     await expect(target).toContainText(bot.name);
     await expect(target.locator(".bot-avatar")).toHaveCount(1);
@@ -46,14 +48,14 @@ test("returns the reviewed independent version with one image to its original se
     await expect(target.getByTestId("task-models")).toContainText("思考");
     await expect(target.locator(".task-model-name")).toHaveText("mock-model");
     await expect(target.locator(".task-model-effort")).toContainText("默认");
-    await card.getByTestId("delivery-return-images").setInputFiles(image);
-    await expect(card.getByTestId("attach-thumb")).toHaveAttribute("data-state", "ready");
+    await detail.getByTestId("delivery-return-images").setInputFiles(image);
+    await expect(detail.getByTestId("attach-thumb")).toHaveAttribute("data-state", "ready");
     const reason = "请按图补充入口名称的核对结果。";
-    await card.getByTestId("root-delivery-quick-reason").fill(reason);
+    await detail.getByTestId("root-delivery-modal-reason").fill(reason);
     const workTurns = async () => (await items(studio, owner.id)).filter(i => i.type === "turn" && i.state === "completed").length;
     const before = await workTurns();
     await screenshot(app, "studio", "rc-1230/return-independent", page);
-    await card.getByTestId("root-delivery-quick-confirm").click();
+    await detail.getByTestId("root-delivery-modal-return").click();
     const returned = await resultIn(studio, taskId, "returned", 15000);
     expect(returned.reviewImages?.ids).toHaveLength(1);
     const received = async (id: string) => (await items(studio, id)).filter(i => i.type === "user" && i.text.includes(reason));
@@ -76,8 +78,9 @@ test("returns the reviewed independent version with one image to its original se
     await expect(page.locator(".toast-close")).toHaveCount(0, { timeout: 10000 });
     await screenshot(app, "studio", "rc-1230/return-v2", page);
     await history.click();
-    const detail = page.getByTestId("root-delivery-review-dialog");
     await expect(detail).toContainText("历史交付 · 只读");
+    await expect(detail.getByTestId("delivery-body")).toContainText("已检查入口位置");
+    await expect(detail.getByTestId("delivery-body")).not.toContainText("已检查入口名称");
     await expect(detail).toContainText(reason);
     const thumb = detail.locator(".root-review-images img");
     await expect(thumb).toHaveCount(1);
@@ -85,11 +88,16 @@ test("returns the reviewed independent version with one image to its original se
     await expect(detail.getByTestId("root-delivery-modal-accept")).toHaveCount(0);
     await screenshot(app, "studio", "rc-1230/return-history", page);
     await detail.getByRole("button", { name: "查看最新版本" }).click();
+    await expect(detail.getByTestId("delivery-body")).toContainText("已检查入口名称");
     await expect(detail).toContainText(second.summary);
     await expect(detail.locator(".root-review-images img")).toHaveCount(0);
     await detail.getByTestId("root-delivery-modal-accept").click();
     await expect(card).toContainText("已验收");
     await expect(page.getByTestId("delivery-inbox-trigger")).not.toContainText("待验收");
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveAttribute("data-tone", "seen");
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveText("交付记录（1）");
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveCSS("color", await card.locator(".dc-symbol").evaluate(el => getComputedStyle(el).color));
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveAttribute("title", /1 项任务，共 2 版，0 项未读/);
     await expect(page.locator(".bot-nav-work")).toContainText("验收通过");
     await expect(page.locator(".bot-workspace-identity-status")).not.toContainText("待验收");
     await expect(page.locator(".toast-close")).toHaveCount(0, { timeout: 10000 });

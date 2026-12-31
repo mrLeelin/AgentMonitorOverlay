@@ -111,6 +111,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     else if (chatOnly) lines.push("- 这是独立普通任务，直接在原会话回复成果和验证情况，由用户查看后移到完成。不要调用 task_submit_result。");
     else if (!root && (independentBotWork(f.task) || f.task.personalReview)) lines.push("- 这是独立交付任务。按最初要求逐项核对，用 task_submit_result 提交结果、验证证据和逐项检查，后续由 Studio 按本人设置处理。不要自己通过或改成已完成。");
     const plane = root ? workOrder(service.store, root.id) : undefined;
+    if (!chatOnly && !plane && (root || independentBotWork(f.task) || f.task.personalReview))
+      lines.push("- 交付报告、分析或文档等文字成果时，task_submit_result 的 deliveryBody 填完整 Markdown 正文，保留章节、表格和文件链接，summary 只写摘要。不要仅在聊天中给出正文。");
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
       const report = reportingRole(f);

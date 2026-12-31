@@ -17,7 +17,7 @@ import { deliveryTimeline, type TranscriptDeliveryCard } from "./deliveryTimelin
 import { DelegationRow } from "./DelegatedSessions.js";
 import { LeadOperationCard } from "./LeadOperationCard.js";
 import { LeadPatchCard } from "./LeadPatchCard.js";
-import { TurnWork, WorkThread } from "../bots/WorkThread.js";
+import { AttachedRequests, TurnWork, WorkThread } from "../bots/WorkThread.js";
 import { createTranscriptBuilder, foldable, formatDuration, formatTokens, outputSpeed, previousPlan, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { ReadingRelay } from "../devices/ReadingRelay.js";
@@ -107,8 +107,6 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
   const buildTranscript = useMemo(createTranscriptBuilder, []);
   const segments = useMemo(() => buildTranscript(items, sessionRunning), [buildTranscript, items, sessionRunning]);
   const paged = !!earlier;
-  const reports = useMemo(() => deliveryTimeline(segments, deliveryCards, paged), [segments, deliveryCards, paged]);
-  const cardsAt = (index: number) => reports.get(index)?.map(card => <RowBoundary key={card.id} what="交付记录">{card.content}</RowBoundary>);
   // Turns the person unfolded or folded, against how finished turns start: folded, except in 详细 (2026-11-04, the
   // user: the replies in between and the work's headings are what is read there) — 完全展开 does not fold at all.
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
@@ -129,11 +127,45 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
   const [from, setFrom] = useState<{ session: string | undefined; view: TranscriptView; key: string | null } | null>(null);
   const settled = !!from && from.session === session?.id && from.view === view;
   const startAt = (index: number) => segments[index]?.key ?? null;
+  // A late-loaded older page can precede a lone dispatch notice. Keep a complete
+  // first window open, without resetting a window the person already expanded.
   const fromKey = settled ? from.key : startAt(windowStart(segments, unfoldedWork, segments.length, undefined, keepTurn));
-  const start = fromKey === null ? 0 : Math.max(0, segments.findIndex((s) => s.key === fromKey));
+  const start = fromKey === null ? 0 : Math.min(Math.max(0, segments.findIndex((s) => s.key === fromKey)), windowStart(segments, unfoldedWork));
+  const currentWork = useContext(WorkThread);
+  const { reports, attached } = useMemo(() => {
+    const attached = new Map<string, React.ReactNode[]>();
+    const roots = new Set<string>();
+    if (currentWork && deliveryCards?.some(card => card.requestFor)) {
+      // If the commissioning turn is paged out, leave the actionable item on the timeline.
+      const visible = new Set(segments.slice(start).flatMap(seg => [...seg.inputs, ...seg.tail])
+        .filter(i => i.sessionId === currentWork.sessionId && (i.type === "user" || i.id.startsWith("bot-assignment:"))).map(i => i.id));
+      for (const work of currentWork.cards) if (work.sourceSessionId === currentWork.sessionId && work.sourceItemId && visible.has(work.sourceItemId)) roots.add(work.taskId);
+    }
+    const detached = deliveryCards?.filter(card => {
+      if (!card.requestFor || !roots.has(card.requestFor)) return true;
+      const entries = attached.get(card.requestFor) ?? [];
+      entries.push(<RowBoundary key={card.id} what="任务处理记录">{card.content}</RowBoundary>);
+      attached.set(card.requestFor, entries);
+      return false;
+    });
+    return { attached, reports: deliveryTimeline(segments, detached, paged) };
+  }, [segments, deliveryCards, paged, currentWork, start]);
+  const cardsAt = (index: number) => reports.get(index)?.map(card => <RowBoundary key={card.id} what="交付记录">{card.content}</RowBoundary>);
   useEffect(() => {
     if (!settled && segments.length) setFrom({ session: session?.id, view, key: fromKey });
   }, [settled, segments.length, session?.id, view, fromKey]);
+
+  useEffect(() => {
+    const target = deliveryCards?.find(card => card.reveal);
+    if (!target || earlier?.loading || earlier?.error) return;
+    for (const [index, cards] of reports) {
+      if (!cards.includes(target)) continue;
+      if (start > 0 && index < start) setFrom({ session: session?.id, view, key: segments[Math.max(0, index - 1)]!.key });
+      return;
+    }
+    // A report returned to a different chat is placed by time. Load until its slot is known.
+    earlier?.load(() => {}, target.turnItemId);
+  }, [deliveryCards, reports, earlier, segments, start, session?.id, view]);
 
   // 显示更早的: the turn that was first stays where it was on screen (the browser does not anchor at the very top).
   const earlierRef = useRef<HTMLButtonElement>(null);
@@ -207,7 +239,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
   const runningTurn = last?.running ? last.turn : null;
 
   return (
-    <DeliveryContext.Provider value={delivery}>
+    <DeliveryContext.Provider value={delivery}><AttachedRequests.Provider value={attached}>
       {session&&<ReadingRelay session={session.id} reveal={REVEAL_ITEM_EVENT}/>}
       {(start > 0 || earlier) && (
         <button ref={earlierRef} type="button" className="turn-earlier" data-testid="turn-earlier" onClick={showEarlier} disabled={earlier?.loading} title={earlier?.error}>
@@ -242,7 +274,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
           awaiting={session?.status === "awaiting-answer" ? "等你回答" : session?.status === "awaiting-approval" ? "等待你的确认" : null}
         />
       )}
-    </DeliveryContext.Provider>
+    </AttachedRequests.Provider></DeliveryContext.Provider>
   );
 }
 
@@ -286,7 +318,7 @@ const TurnView = memo(function TurnView({
   onJump(id: string): void;
 }) {
   // Bot 开专题提案 (2026-12-11): a Bot chat shows the cards filed in this turn under its reply.
-  const { turnAction, collaborations } = useContext(BotConversation);
+  const { turnAction, collaborations, rows: botReplies } = useContext(BotConversation);
   const work = useContext(WorkThread);
   const replyMenu = useRef<ReplyContextMenu>(null);
   const canFold = foldable(seg) && view !== "verbose";
@@ -303,9 +335,15 @@ const TurnView = memo(function TurnView({
     if (!next.delete(key)) next.add(key);
     return next;
   });
-  const processes = !folded && view !== "verbose" ? seg.rows.filter(row => row.kind === "group") : [];
+  const compact = view === "compact" || view === "standard";
+  // Bot consultations already have actionable receipts. Retain the underlying
+  // diagnostics in detailed views and keep failed or running calls visible.
+  const displayRows = compact && !folded && !plannedWork && (botReplies.length || collaborations?.size) ? seg.rows.filter(row =>
+    row.kind !== "group" || !row.members.every(m => m.type === "tool" && m.status === "completed" &&
+      (botReplies.length && /(?:^|[._])bot_(?:contact|ask)$/.test(m.name) || collaborations?.size && /(?:^|[._])bot_collaborate$/.test(m.name)))) : seg.rows;
+  const processes = !folded && view !== "verbose" ? displayRows.filter(row => row.kind === "group") : [];
   const hideProcesses = processes.length > 1 && processFolded;
-  const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && (row.item.type === "delegation" || latest && row.plan)) : seg.rows;
+  const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && (row.item.type === "delegation" || latest && row.plan)) : displayRows;
   return (
     <section className="turn" data-testid="turn" data-key={seg.key} data-recent={recent || undefined} data-running={seg.running || undefined} data-folded={folded || undefined}>
       {seg.inputs.map((item) => (item.type === "user" ? <UserBubble key={item.id} item={item} /> : null))}
@@ -491,7 +529,8 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   const recipients = letter?.kind === "mention" ? [letter, ...(letter.others ?? [])] : [];
   const botNames = new Map(roster.filter((b) => recipients.some((r) => r.botId === b.id)).map((b) => [b.name, b]));
   const heading = letter && letter.kind !== "mention" ? letter.heading : undefined;
-  const { text, names, commit, blocks } = splitMentionRefs(letter && letter.kind !== "mention" ? letter.text : withRefs);
+  const contextNotice = !item.fromPerson && item.id.startsWith("i-context-") && sent.startsWith("[AMO_SHARED_CONTEXT:");
+  const { text, names, commit, blocks } = splitMentionRefs(contextNotice ? "共同需求已更新，请按最新版本核对任务。" : letter && letter.kind !== "mention" ? letter.text : withRefs);
   const mentionNames = [...names.keys(), ...botNames.keys()];
   // 只使用当前会话实际发现的技能，消息文本不能自行指定要打开的路径。
   function renderText(part: string) {
@@ -559,7 +598,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
             {inline.parts}
           </span>
         )}
-        {!revision && item.communication?.original && <OriginalMessage body={item.communication.original} />}
+        {contextNotice ? <OriginalMessage body={sent}/> : !revision && item.communication?.original && <OriginalMessage body={item.communication.original} />}
         <MessageFiles files={inline.files} />
         {blocks && (
           <span className={commit ? "msg-role-update quick-commit" : "msg-role-update"} title={blocks} data-testid="msg-mention-brief">

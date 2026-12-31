@@ -14,6 +14,7 @@ import { IconFileSolid, IconFolderSolid } from "../attach/icons.js";
 import { IconCopy } from "../chat/icons.js";
 import { botSurface } from "../bots/botSurface.js";
 import { commitMaterial } from "../chat/materials.js";
+import { worktreeKey, worktreeTitle, type WorktreeLocations } from "../worktrees/locations.js";
 
 // Files named in the conversation become links (stage 12, S12-C). Stage 13: a click opens the file in the viewer
 // window (查看器; a change of this turn still opens in the quick look beside the conversation), Ctrl+click opens VS
@@ -42,6 +43,7 @@ interface FileLinksValue {
   workspaceId: string | null;
   sessionId: string | null;
   cwd?: string | undefined;
+  worktreeLocations?: WorktreeLocations;
   vscode: boolean;
   /** A click: the viewer, the quick look for this turn's changes, or Explorer for a directory. */
   open(target: PreviewTarget): void;
@@ -122,6 +124,7 @@ export function FileLinks({
   workspaceId,
   sessionId = null,
   cwd,
+  worktreeLocations,
   onPreview,
   onError,
   remoteTask,
@@ -134,6 +137,8 @@ export function FileLinks({
   sessionId?: string | null;
   /** An isolated checkout: even fuzzy path matches stay in this checkout. */
   cwd?: string | undefined;
+  /** Only directory references verified against this delivery's execution sessions. */
+  worktreeLocations?: WorktreeLocations;
   onPreview(target: PreviewTarget): void;
   onError?(text: string): void;
   /**
@@ -174,8 +179,8 @@ export function FileLinks({
     else viewFile(t, workspaceId, sessionId);
   }, [reveal, onPreview, workspaceId, sessionId]);
   const value = useMemo<FileLinksValue>(
-    () => ({ link, workspaceId, sessionId, cwd, vscode, open, preview: onPreview, editor, menu: (e, target) => setMenu({ x: e.clientX, y: e.clientY, target }) }),
-    [link, workspaceId, sessionId, cwd, vscode, open, onPreview, editor],
+    () => ({ link, workspaceId, sessionId, cwd, worktreeLocations, vscode, open, preview: onPreview, editor, menu: (e, target) => setMenu({ x: e.clientX, y: e.clientY, target }) }),
+    [link, workspaceId, sessionId, cwd, worktreeLocations, vscode, open, onPreview, editor],
   );
 
   const t = menu?.target;
@@ -265,6 +270,7 @@ export function FileLinks({
  */
 export function FileLink({
   path,
+  directoryEntry,
   line,
   endLine,
   column,
@@ -280,6 +286,7 @@ export function FileLink({
   children,
 }: {
   path: string;
+  directoryEntry?: string;
   line?: number | undefined;
   /** The last line of a range (`a.cs:12-20`): the viewer marks them all. */
   endLine?: number | undefined;
@@ -323,7 +330,7 @@ export function FileLink({
     "data-file-link": "",
     "data-path": found.path,
     ...(effectiveRefKind ? { "data-ref-kind": effectiveRefKind, "data-ref-tag": effectiveRefKind === "folder" ? "目录" : "文件" } : {}),
-    title: `${where}\n${openHint} · 右键更多`,
+    title: `${directoryEntry ? worktreeTitle(directoryEntry, where) : where}\n${openHint} · 右键更多`,
     onClick: open,
     onContextMenu: (e: MouseEvent) => {
       e.preventDefault();
@@ -396,9 +403,11 @@ function MentionLink({ kind, target, children, fallback }: MarkdownFileLinkProps
   }
   const mention = kind === "link" ? parseLinkTarget(target) : parseInlinePath(target);
   if (!mention) return <>{fallback}</>;
+  const physical = mention.line ? undefined : ctx?.worktreeLocations?.get(worktreeKey(mention.path));
+  const pathLabel = kind !== "link" || typeof children === "string" && worktreeKey(children) === worktreeKey(mention.path);
   return (
-    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={!mention.line} offerCopy={kind === "link"} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
-      {children}
+    <FileLink path={physical ?? mention.path} directoryEntry={physical ? mention.path : undefined} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={!mention.line} offerCopy={kind === "link"} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
+      {physical && pathLabel ? kind === "code" ? <code className="md-code">{physical}</code> : physical : children}
     </FileLink>
   );
 }

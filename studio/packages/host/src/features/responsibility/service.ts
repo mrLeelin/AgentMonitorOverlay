@@ -227,8 +227,11 @@ export class ResponsibilitySnapshot {
       const direct = scope !== "group" || this.host.config.featureOn("botGroupWork") && !this.groups.get(id)?.hasPolicy && (!task.lead || task.column !== "doing");
       if (!badge && !i && !order && !broken && !blocked && direct && task.column !== "todo" && latest?.state !== "submitted" &&
           (!holder || this.canSee(holder.id, [this.projects.get(task.workspaceId)]))) {
-        const mains = all.filter(s => !s.parentId && !s.startedBy && s.kind === "main" && s.writer === "workbench" && s.workspaceId === task.workspaceId);
-        const receiver = mains.length === 1 && (!task.lead || this.host.orchestration.teamSession(task.id) === mains[0]?.id) ? mains[0] : undefined;
+        const mains = all.filter(s => !s.archivedAt && !s.parentId && !s.startedBy && s.kind === "main" && s.writer === "workbench" && s.workspaceId === task.workspaceId);
+        // A completed delivery identifies its author. Never substitute a different live session if that author retired.
+        const delivered = task.column === "done" && latest && !latest.withdrawn && !latest.reopened;
+        const target = task.lead ? this.host.orchestration.teamSession(task.id) : delivered ? source : undefined;
+        const receiver = target ? mains.find(s => s.id === target) : !task.lead && !delivered && mains.length === 1 ? mains[0] : undefined;
         // A paused inbox keeps its original recipient. The inbox/runtime decide when a persisted message can run.
         if (receiver && (receiver.id === this.queuedSessionId || ["idle", "completed", "running"].includes(receiver.status) && !this.host.sessions.inbox.isPaused(receiver.id))) {
           const reopen = task.column === "done" || task.column === "review";

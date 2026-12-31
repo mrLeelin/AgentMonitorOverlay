@@ -54,8 +54,8 @@ export function ResponsibilityRequestCard({ link, scope, action, node, profiles,
   return <article className="rc-request">
     <div className="rc-sender">
       <ResponsibilityActor node={action.model ? { ...node, model: action.model } : node} profiles={profiles}/>
-      <span>{node.project} / {node.title}</span>
-      <button type="button" className="link-btn" onClick={() => onOpen(taskId, sessionId)}>原会话</button>
+      <span className="rc-request-source" title={node.title}>{node.project} / {node.title}</span>
+      <button type="button" className="link-btn" onClick={() => onOpen(taskId, sessionId)}>查看原会话</button>
     </div>
     {request.kind === "approval" && <>
       <ApprovalCard item={request.item} busy={busy} onApprove={(_, decision) => submit({ kind: "approval", decision })}/>
@@ -70,7 +70,7 @@ export function ResponsibilityRequestCard({ link, scope, action, node, profiles,
         <button className="btn-ghost small" type="button" disabled={busy || !feedback.trim()} onClick={() => submit({ kind: "question", reply: { action: "revise", feedback: feedback.trim() } })}>退回修改</button>
         <button className="btn-primary small" type="button" disabled={busy || !!feedback.trim() || !request.item.plan} onClick={() => submit({ kind: "question", reply: { action: "approve" } })}>同意计划并开工</button>
       </div>
-    </div> : <QuestionCard link={link} sessionId={sessionId} item={request.item} onClose={onClose}
+    </div> : <QuestionCard inlineTask link={link} sessionId={sessionId} item={request.item} onClose={onClose}
       onReply={async reply => { try { await send({ kind: "question", reply }); return null; } catch (e) { return e instanceof Error ? e.message : "请核对原会话。"; } }} />)}
     {request.kind === "decision" && <DecisionPrompt link={link} onClose={onClose} onAnswer={answer => send({ kind: "decision", answer })}
       decision={{ ...request.decision, state: "open", taskId, answer: null, answeredAt: null }} />}

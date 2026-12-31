@@ -1,4 +1,5 @@
 import { cardPermission } from "../botdata/data.js";
+import { isBotDelivery } from "../checkout/bot-delivery-state.js";
 import { collectInFlightWrites, taskExecutionView, codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
 import { executionModeRank, executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode, storedAnswers } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
@@ -466,6 +467,11 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     })
       .finally(() => this.interrupting.delete(sessionId));
     this.interrupting.set(sessionId, stopped);
+    // Between turns the runtime has nothing to interrupt and may publish no session event at all.
+    if (session.kind === "main" && session.taskId && !busy(session)) {
+      const task = this.store.getTask(session.taskId);
+      if (task && (session.botLeadTerm || task.managerTaskId)) this.publish({ type: "task.upserted", task });
+    }
     return stopped;
   }
 
@@ -1322,6 +1328,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     }
     const task = this.requireTask(taskId);
     if (from.archivedAt || task.archivedAt || task.lead || hasLeadAppointment(this.store, taskId)) throw new HostError("read_only", "当前会话不能新建执行工作树。");
+    if (isBotDelivery(this.store, taskId)) throw new HostError("conflict", "机器人开发任务须沿用原工作目录。");
     const refusal = this.ownCheckoutRefusal(taskId, true);
     if (refusal) throw new HostError("conflict", refusal);
     if (from.runtime === "remote" || task.remote) {

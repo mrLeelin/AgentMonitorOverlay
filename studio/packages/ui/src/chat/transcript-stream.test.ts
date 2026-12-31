@@ -47,7 +47,11 @@ it("shows recent messages before a slow read, without crossing Hosts or replayin
   const cache = createRecentHistory(), link = { url: "local", token: "test" };
   const pages = { size: 4, read: async () => [], recent: cache, link };
   const slow = deferredItems(), snapshots: (readonly SessionItem[])[] = [];
-  const open = (read: () => Promise<readonly SessionItem[]>) => subscribeSessionItems(sessionId, read, rows => snapshots.push(rows), vi.fn(), pages);
+  const ready: boolean[] = [];
+  const open = (read: () => Promise<readonly SessionItem[]>) => subscribeSessionItems(sessionId, read, (rows, _, loaded) => {
+    snapshots.push(rows);
+    ready.push(loaded);
+  }, vi.fn(), pages);
   const close = open(async () => [answer]);
   await Promise.resolve();
   close();
@@ -55,12 +59,14 @@ it("shows recent messages before a slow read, without crossing Hosts or replayin
   expect(cache.get({ ...link, token: "other" }, sessionId, 4)).toBeUndefined();
   snapshots.length = 0;
   const back = open(() => slow.promise);
+  expect(ready.at(-1)).toBe(false);
   expect(snapshots[0]?.[0]).toMatchObject({ markdown: "Start continued" });
   emitHostEvent(delta(answer.id, " live"));
   emitHostEvent(durable({ ...answer, id: "other" }));
   expect(snapshots.at(-1)?.[0]).toMatchObject({ markdown: "Start continued live" });
   slow.resolve([answer]);
   await Promise.resolve();
+  expect(ready.at(-1)).toBe(true);
   expect(snapshots.at(-1)?.[0]).toMatchObject({ markdown: "Start continued live" });
   back();
   emitHostEvent({ type: "items.reloaded", sessionId, seq: 2 });

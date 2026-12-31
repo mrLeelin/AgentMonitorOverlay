@@ -101,13 +101,15 @@ export class SessionInbox extends Feature<"sharedContext"> {
   private readonly refused = new Set<Id>();
 
   private pauses(): Set<Id> {
-    if (!this.paused) {
-      try {
-        const value: unknown = JSON.parse(this.store.getKv(PAUSED_KEY)?.value ?? "[]");
-        this.paused = new Set(Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : []);
-      } catch { this.paused = new Set(); }
-    }
-    return this.paused;
+    if (this.paused) return this.paused;
+    let paused: Set<Id>;
+    try {
+      const value: unknown = JSON.parse(this.store.getKv(PAUSED_KEY)?.value ?? "[]");
+      paused = new Set(Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : []);
+    } catch { paused = new Set(); }
+    // A control transaction may still roll back. Do not cache a provisional resume.
+    if (!this.store.db.isTransaction) this.paused = paused;
+    return paused;
   }
   // Pending in-memory decisions must not survive a pause followed by a quick resume.
   private readonly pauseVersions = new Map<Id, number>();
@@ -130,8 +132,9 @@ export class SessionInbox extends Feature<"sharedContext"> {
     if (systemReason) this.store.setKv(SYSTEM_PAUSE + sessionId, systemReason);
     else this.store.deleteKv(SYSTEM_PAUSE + sessionId);
     this.pauseVersions.set(sessionId, this.pauseVersion(sessionId) + 1);
-    this.pauses().add(sessionId);
-    this.store.setKv(PAUSED_KEY, JSON.stringify([...this.pauses()]));
+    const paused = new Set(this.pauses()).add(sessionId);
+    this.store.setKv(PAUSED_KEY, JSON.stringify([...paused]));
+    this.paused = this.store.db.isTransaction ? null : paused;
     if (systemReason) {
       this.told.add(sessionId);
       return;
@@ -142,18 +145,24 @@ export class SessionInbox extends Feature<"sharedContext"> {
 
   /** The person wrote again: what is held goes in now, with their message (queued or steered as theirs would be). */
   resume(sessionId: Id): void {
-    if (!this.pauses().delete(sessionId)) return;
+    const paused = this.pauses();
+    if (!paused.has(sessionId)) return;
     this.store.deleteKv(SYSTEM_PAUSE + sessionId);
-    this.store.setKv(PAUSED_KEY, JSON.stringify([...this.pauses()]));
+    this.store.setKv(PAUSED_KEY, JSON.stringify([...paused].filter(id => id !== sessionId)));
+    this.paused = null;
     this.told.delete(sessionId);
-    void this.flush(sessionId, true).catch(() => undefined);
+    const deliver = () => { void this.flush(sessionId, true).catch(() => undefined); };
+    // Dispatch only after the lead state and its control receipt have committed. flush rechecks the pause.
+    if (this.store.db.isTransaction) queueMicrotask(deliver);
+    else deliver();
   }
 
   private tellPaused(sessionId: Id): void {
     const s = this.store.getSession(sessionId);
     if (!s || this.told.has(sessionId)) return;
     this.told.add(sessionId);
-    const message = "你停下了这个会话：排队的消息会等你恢复会话后再送。想现在送某一条，可以点它旁边的「立即发送」。";
+    const message = s.botLeadTerm ? "主控已暂停。点击输入框上方的「恢复主控」后，排队的消息会自动发送。"
+      : "你停下了这个会话：排队的消息会等你恢复会话后再送。想现在送某一条，可以点它旁边的「立即发送」。";
     this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "info", message }, "inbox/paused")) });
   }
 
@@ -194,6 +203,13 @@ export class SessionInbox extends Feature<"sharedContext"> {
     await this.flush(sessionId);
     const now = this.store.getItem(item.id);
     return { delivered: now?.type === "user" && (now.delivery === undefined || now.delivery === "waiting"), waiting: this.held(sessionId).length };
+  }
+
+  /** The control transaction owns the resume receipt and the message. resume() flushes after commit. */
+  stageOrderResume(session: Session, next: { messageId: Id; text: string }) {
+    this.stage(session, next.text, undefined, next.messageId, {
+      purpose: "work", afterTurn: true, queuedSkillText: "", communication: { kind: "continuation" },
+    });
   }
 
   /** Commit the link and held message together. The group work handler flushes only after commit. */

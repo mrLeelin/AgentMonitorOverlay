@@ -65,6 +65,8 @@ export interface TaskResultLessons {
 
 /** A submitted delivery is separate from a session ending and from a manager accepting it. */
 export interface TaskResult {
+  /** Host-owned local delivery. Only an explicit decision can write to the original project. */
+  botDelivery?: { status: "pending" | "adopted" | "discarded"; digest: string; fileCount: number; archiveDigest?: string; archiveDirectory?: string; issue?: string };
   /** Latest delivered report from each same-card assistant when the executor submitted. No reply text is copied. */
   assistantReportIds?: Id[];
   /** Local lead only. Frozen, sorted set of the accepted descendants' result ids at submission. */
@@ -87,6 +89,8 @@ export interface TaskResult {
   sessionId: Id;
   managerTaskId: Id | null;
   summary: string;
+  /** Complete Markdown explicitly submitted for this version. */
+  deliveryBody?: string;
   verification: string;
   acceptanceChecks?: TaskAcceptanceCheck[];
   /** Exact PlayMode test selected for automatic shared Unity verification of this delivery. */
@@ -99,6 +103,8 @@ export interface TaskResult {
   unityReuse?: import("./team-board.js").UnityReuse;
   /** Host froze a complete delivery outside the nested editor project. Older results retain their original route. */
   independentVerification?: true;
+  /** An unchanged work order submitted for human review of a report, with outstanding checks preserved. */
+  reportOnly?: true;
   /** Captured by the Host from the actual submitting session. */
   submittedByLead?: BotLeadAttribution;
   /** Bot holding the card when it was submitted (lead term or executor record); never changes after a handover. Absent before 2026-12. */
@@ -144,8 +150,10 @@ export interface TaskResult {
   /** Closing formal review invalidates the submission without a reviewer's request for changes. */
   withdrawn?: true;
   review?: string;
-  /** Explicit reviewer of this result; absent on historical records. A root's final review belongs to the user. */
-  reviewedBy?: "user" | "manager";
+  /** Automatic order checks do not count as the user's decision. */
+  reviewedBy?: "user" | "manager" | "automation";
+  /** Retained on reopen, just like userReview, without claiming a human accepted this result. */
+  automaticReview?: { reviewedAt: Timestamp; jobId: Id; planHash: string; leadTermId: Id; workerResultIds: Id[] };
   /** Recorded only by Host when the direct manager actually read and accepted this version during its worker's preview. */
   previewReview?: { sessionId: Id; turnItemId: Id; termId?: Id };
   /** Original human decision, retained if subsequent work invalidates this result. Never inferred from board moves. */
@@ -183,6 +191,8 @@ export interface DispatchHistory {
 }
 
 export interface TaskWorkflow {
+  /** Local display only. Replies do not replace submissions or verification evidence. */
+  submissionReplies?: Record<Id, string>;
   /** The live task badge requests only the current result per card, retaining the root version number. */
   rootResultCount?: number;
   /** The current desktop workflow. A published update in an ongoing work turn is never acceptance evidence. */
@@ -204,7 +214,7 @@ export interface TaskWorkflow {
   deliveryNotices?: Array<{ id: Id; taskId: Id; state: "waiting" | "delivered" | "expired" | "failed"; detail: string; replacesNoticeId?: Id }>;
 }
 
-export interface TaskResultHeader extends Omit<TaskResult, "summary" | "verification" | "acceptanceChecks" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
+export interface TaskResultHeader extends Omit<TaskResult, "summary" | "deliveryBody" | "verification" | "acceptanceChecks" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
   userReview?: Omit<NonNullable<TaskResult["userReview"]>, "review">;
   /** Host-recorded worktree version for scoped local checks. The full evidence retains the paths. */
   testSource?: { version: string; changedCount: number };

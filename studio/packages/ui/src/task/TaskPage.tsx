@@ -30,7 +30,7 @@ import { BotAvatar } from "../bots/BotAvatar.js";
 import { BotReviewCapsule } from "../bots/BotChangesView.js";
 import { HolderTag, LeadHolderTag, RouteDeclineMark } from "./HolderTag.js";
 import { executionHolder } from "./holder.js";
-import { useBots } from "../bots/roster.js";
+import { botChatKind, useBots } from "../bots/roster.js";
 import { BotTopicProposalCards } from "../bots/BotTopicProposalCards.js";
 import { flash } from "./ReplyNav.js";
 import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
@@ -120,6 +120,7 @@ interface TaskPageProps {
   /** This task's checklist (from a pack template). */
   checklist?: readonly ChecklistItem[];
   initialSessionId?: string;
+  initialDeliveryId?: string;
   /** Opened at a bookmarked passage of `initialSessionId` (书签): scrolled to and flashed once its reply is there. */
   passage?: Passage;
   /** 后退 back to this page: where `initialSessionId`'s conversation had been read. */
@@ -138,7 +139,7 @@ interface TaskPageProps {
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, onBack, onOpenTask, onOpenBot, onOpenContact, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, initialDeliveryId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, onBack, onOpenTask, onOpenBot, onOpenContact, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
   const bots = useBots(link, !task.remote);
   const ownerBot = bots.find((bot) => bot.taskId === task.id);
   // The Bot holding this execution card (Bot 持卡 step 2b, 2026-12-11): holderBot, which on a lead card is its term,
@@ -210,7 +211,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const botsEnabled = settings?.botsEnabled !== false;
   const conversationBot = executor ? executorBot : ownerBot;
   const botBlock = (task.botId || ownerBot || executor) && (!botsEnabled ? "Bots 已关闭" : !conversationBot ? "Bot 配置不可用" : !conversationBot.enabled ? "这个 Bot 已停用" : undefined);
-  const { items, earlier, error: historyError } = useSessionItems(link, session?.id ?? null, HISTORY_PAGE_SIZE, true,
+  const { items, earlier, ready: historyReady, error: historyError } = useSessionItems(link, session?.id ?? null, HISTORY_PAGE_SIZE, true,
     session?.id === initialSessionId ? passage?.itemId ?? restoreScroll?.key : undefined);
   useEffect(() => { if (historyError) showError(historyError); }, [historyError]);
   const annotations = useAnnotations(link, session?.id ?? null);
@@ -730,6 +731,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const worktreeBar = session?.cwd && !copy ? <WorktreeBar key={session.id + session.cwd} link={link} session={session} /> : null;
   const jobId = session && planeTicketChatJobId(session.id);
   const timeline = useDeliveryTimeline({ link, tasks, profiles, kind: task.botId ? "bot" : "task", id: task.botId || task.id,
+    initialDeliveryId, historyReady, historyError: historyError || earlier?.error, onSelectSession: target => {
+      if (!own.some(s => s.id === target)) return false;
+      setSelected(target);
+      return true;
+    },
     reviewing: deliveryReviewOpen || reviewingFromChain,
     disabled: !!(copy || task.archivedAt || task.remote || jobId || planeBotJob || task.managerTaskId),
     sessionId: session?.id, home: session?.id === ownerBot?.homeSessionId, onOpen: openTask });
@@ -739,7 +745,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const chatCards = useMemo(() => requestsAtContact.length ? [...timeline.cards, ...requestsAtContact] : timeline.cards, [timeline.cards, requestsAtContact]);
   const responsibility = !copy && !task.archivedAt && !task.remote && <>
     <ResponsibilityHub sessionId={session?.id} link={link} tasks={tasks} profiles={profiles} directory={botsEnabled ? directory : undefined} onOpen={openTask} onContact={onOpenContact} onReviewing={setReviewingFromChain}
-      deliveryInbox={timeline.available || !!workerRoot} key={(jobId || task.botId || task.id) + "/" + session?.id} kind={jobId ? "order" : task.botId ? "bot" : "task"} id={jobId || task.botId || task.id} />
+      deliveries={timeline.rows} deliveryInbox={timeline.available || !!workerRoot} key={(jobId || task.botId || task.id) + "/" + session?.id} kind={jobId ? "order" : task.botId ? "bot" : "task"} id={jobId || task.botId || task.id} />
     {timeline.inbox}
     {workerRoot && <button type="button" className="delivery-trigger" data-pending="true" data-testid="worker-jump-root-review"
       title="去总主控处理 · 聊天和传话不影响验收" onClick={() => { markJumpToRootDelivery(workerRoot.id); openTask(workerRoot.id); }}>总交付待验收</button>}
@@ -770,7 +776,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           showTaskHistory={botsEnabled && task.lead && !task.managerTaskId && !task.remote && !task.archivedAt && tasks.some(t => t.managerTaskId === task.id && !t.lead && !t.archivedAt && !t.remote)}
           workspaceName={workspaces.find(w => w.id === task.workspaceId)?.name}
           profiles={profiles}
-          onOpenTask={(id) => openTask(id)}
+          onOpenTask={openTask}
           onClose={() => setDeliveryReviewOpen(false)}
         />
       )}
@@ -867,8 +873,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       <div className="task-body">
         <div className="thread-col" ref={conversation}>
           {!session && responsibility && <div className="thread-head thread-head-islands"><div className="thread-island thread-island-left"><span className="thread-title">{task.title}</span></div><div className="thread-island thread-island-right">{responsibility}</div></div>}
-          {chatBot ? (
-            <BotChatHeader bot={chatBot} label={session?.id === chatBot.homeSessionId ? "主聊天" : "临时聊天"}
+          {chatBot && session ? (
+            <BotChatHeader bot={chatBot} label={botChatKind(session, chatBot.homeSessionId)}
               sessionId={session?.id} ticketTitle={ticketChatTitle || undefined} status={session?.status} archived={!!session?.archivedAt}
               model={sessionBadge && <TaskModelPill model={sessionBadge} />}>
               {responsibility}
@@ -999,7 +1005,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
               composerNotice={<>
                 {teamTasksEnabled && botsEnabled && ownerBot && !copy &&
-                  <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />}
+                  <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={openTask} />}
                 {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
               </>}
             />

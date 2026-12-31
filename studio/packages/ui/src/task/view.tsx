@@ -26,6 +26,7 @@ export const taskView: ViewDef<"task"> = {
         checklist={data.checklist.filter((i) => i.taskId === task.id)}
         {...(view.sessionId ? { initialSessionId: view.sessionId } : {})}
         {...(view.passage ? { passage: view.passage } : {})}
+        initialDeliveryId={view.deliveryId}
         {...(view.scroll !== undefined ? { restoreScroll: view.scroll } : {})}
         justCreated={!!view.created}
         inBotWorkspace={botsEnabled && !!view.botWorkspace}

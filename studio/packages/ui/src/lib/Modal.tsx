@@ -12,6 +12,11 @@ import { createPortal } from "react-dom";
 /** The dialogs open now, the last on top. */
 const stack: Array<{ close(): void; layer: HTMLElement | null }> = [];
 
+/** 工作台从浮窗跳转时，从上到下请求关闭已有弹窗，沿用各自的忙碌保护。 */
+export function closeModalsForNavigation() {
+  for (const modal of [...stack].reverse()) modal.close();
+}
+
 export function Modal({
   label,
   labelledBy,

@@ -1,0 +1,35 @@
+.delivery-contributors-open, .contributors-modal header strong, .contributors-modal header button, .contributors-body .link-btn {
+  display: inline-flex; gap: 6px; align-items: center;
+}
+.modal.contributors-modal {
+  display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr);
+  gap: 0; width: min(980px,94vw); height: min(640px,88vh); padding: 0; overflow: hidden;
+  color: var(--text); background: var(--panel); border-radius: var(--r-l);
+}
+.contributors-modal > header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  background: var(--bg-header); padding: 14px 20px; border-bottom: 1px solid var(--border);
+}
+.contributors-modal header strong { font-size: var(--fs-title); margin-right: auto; }
+.contributors-modal header span { color: var(--text-dim); font-size: var(--fs-cap); }
+.contributors-modal header svg { color: var(--primary); }
+.contributors-body { display: grid; min-height: 0; grid-template-columns: minmax(220px,31%) minmax(0,1fr); }
+.contributors-body nav { padding: 14px; background: var(--bg-nav); border-right: 1px solid var(--border); overflow: auto; }
+.contributors-body nav button {
+  display: grid; width: 100%; text-align: left; line-height: 1.6; font: inherit; gap: 8px; cursor: pointer;
+  color: var(--text); background: var(--panel); padding: 13px; border-radius: var(--r-m); border: 1px solid var(--border); margin-bottom: 8px; overflow-wrap: anywhere;
+}
+.contributors-body nav :is(time,span) { color: var(--text-dim); font-size: var(--fs-cap); }
+.contributors-body nav svg { color: var(--running-text); vertical-align: middle; }
+.contributors-body nav button:hover { background: var(--chip); }
+.contributors-body nav button[aria-current] { background: var(--tint); border-color: var(--primary); }
+.contributors-body article { padding: 22px 26px; overflow: auto; overflow-wrap: anywhere; }
+.contributors-body article h3 { margin: 0 0 12px; font-size: var(--fs-title); }
+.contributors-body article > * + * { margin-top: 16px; }
+.contributors-body details summary { cursor: pointer; }
+@media(max-width:720px) {
+  .contributors-body { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+  .contributors-body nav { display: flex; gap: 9px; padding: 9px; border: 0; max-height: 22vh; }
+  .contributors-body nav button { flex: none; width: min(245px,80vw); margin: 0; }
+  .contributors-body article { padding: 15px; }
+}

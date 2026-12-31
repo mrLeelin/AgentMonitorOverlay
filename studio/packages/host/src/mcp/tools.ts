@@ -55,7 +55,7 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   const leadTask = !!session && !!(session.botLeadTerm || session.taskId && service.store.getTask(session.taskId)?.lead);
   const lead = leadCatalog(service, caller);
   const tools = installedFeatures(service).filter((f) => !off.has(f.name) && (!bot || f.name === "bots")).flatMap(f => featureTools(f, ctx))
-    .filter((t) => t.name === "bot_suggestion_status" ? canReview : t.name === "bot_collaborate" || t.name === "bot_library_read" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
+    .filter((t) => t.name === "bot_suggestion_status" ? canReview : t.name === "bot_collaborate" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
     // The turn checklist also belongs to Bot conversations, independent of the task-management tools.
     .concat(off.has("sessions") ? [] : planTools(service, caller, discovery === "plan"))
     .concat(!off.has("sessions") && canReview ? [reviewTool(service, caller)] : [])

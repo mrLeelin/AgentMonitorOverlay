@@ -65,7 +65,7 @@ export interface ResponsibilityInteraction {
 }
 export interface ResponsibilityInbox {
   work: { root: ResponsibilityNode; node: ResponsibilityNode; action: ResponsibilityAction }[];
-  records: (ResponsibilityReceipt & { title: string; statusNow: string })[];
+  records: (ResponsibilityReceipt & { rootId: Id; answer?: string; title: string; statusNow: string })[];
   issues: { rootId: Id; node: ResponsibilityNode }[];
 }
 export interface ResponsibilityBadge {
@@ -78,6 +78,7 @@ export interface ResponsibilityBadge {
 }
 /** Local display projection only. Opening any version still loads the original task workflow. */
 export interface DeliveryTimelineEntry {
+  botDelivery?: TaskResult["botDelivery"];
   id: Id;
   taskId: Id;
   sessionId: Id;

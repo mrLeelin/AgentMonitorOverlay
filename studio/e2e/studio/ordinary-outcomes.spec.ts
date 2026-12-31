@@ -1,10 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
-import type { OutcomePreview, OutcomeVersion, Session, SessionItem, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import type { BotWorkBoard, OutcomePreview, OutcomeVersion, Session, SessionItem, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
+import { project as fixtureProject } from "../support/bot-lead-local.js";
 
-test("new bot requires explicit separate permission, then ordinary work resumes on every message after completion", async () => {
+test("new bot requires explicit separate permission and resumes work after completion with commissioned review turned off", async () => {
   const studio = await launchStudio();
   const { app, page } = studio;
   try {
@@ -46,7 +47,12 @@ test("new bot requires explicit separate permission, then ordinary work resumes 
     await expect.poll(async () => (await tasks()).length).toBe(1);
     const original = (await tasks())[0]!;
     expect(original.holderBot?.id).toBe(bot.id);
-    expect(original.finalDelivery).toBeUndefined();
+    expect(original.finalDelivery).toEqual({ mode: "auto" });
+    // 新建独立任务默认需要正式交付。后半段验证关闭交付后的普通会话，明确切换这张测试卡。
+    await studio.api("PATCH", `/api/tasks/${original.id}/workflow/commissioned-review`, { enabled: false });
+    const ordinary = (await tasks())[0]!;
+    expect(ordinary.commissionedReviewDisabled).toBe(true);
+    expect(ordinary.finalDelivery).toBeUndefined();
     await expect(input).toHaveText("");
     await input.fill("请修复结算图标");
     await expect(page.locator(".bot-home-work-hint")).toContainText("发送后创建任务，由它独立执行");
@@ -100,7 +106,7 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
   const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "正在核对界面。".repeat(100), chunks: 200, delayMs: 230 }) });
   const { app, page } = studio;
   try {
-    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("ShopStudio") });
+    const ws = await fixtureProject(studio, "ShopStudio");
     const bot = await studio.api<StudioBot>("POST", "/api/bots", {
       name: "商城开发助手", purpose: "开发商城并修复问题", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
     });
@@ -127,13 +133,75 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
     await input.fill("把界面改漂亮点");
     await input.press("Enter");
     const dialog = page.getByRole("dialog", { name: "继续哪个任务？" });
-    await expect(dialog.getByRole("combobox")).toHaveValue("");
-    await expect(dialog.getByRole("option")).toHaveCount(3);
+    await expect(dialog.getByRole("searchbox", { name: "搜索原任务" })).toHaveValue("");
+    const choices = dialog.getByRole("group", { name: "原任务" });
+    await expect(choices.getByRole("button", { pressed: false })).toHaveCount(2);
+    await expect(choices.getByRole("button", { pressed: true })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "发送到原任务" })).toHaveCount(0);
     await expect(page.locator(".toast")).toHaveCount(0, { timeout: 20_000 });
     await screenshot(app, "studio", "bot-home-select-original", page);
     await dialog.getByRole("button", { name: "取消" }).click();
     await expect(input).toHaveText("把界面改漂亮点");
     expect(await cards()).toHaveLength(2);
+  } finally { await studio.close(); }
+});
+
+test("chat work card distinguishes unconfirmed delivery from a running session and fits a narrow column", async () => {
+  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "核对目录。".repeat(200), chunks: 200, delayMs: 230 }) });
+  const { page, app } = studio;
+  try {
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("AmoStudio") });
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", {
+      name: "项目助手", purpose: "整理项目文档", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
+    });
+    const path = "/api/bots/" + bot.id;
+    await studio.api("POST", path + "/home", {});
+    // 仅模拟首条要求的送达状态，原文和执行会话仍由隔离 Host 提供。
+    let checked = false;
+    await page.route(url => url.pathname === path + "/work", async route => {
+      const response = await route.fetch();
+      const board: BotWorkBoard = await response.json();
+      for (const card of board.cards) if (!checked && card.commission) card.commission.state = "unknown";
+      await route.fulfill({ response, json: board });
+    });
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    const input = page.getByRole("textbox", { name: "输入消息", exact: true });
+    const request = "在 AmoStudio 项目里，整理一份项目目录结构说明，仅读取文件。";
+    await input.fill(request);
+    await input.press("Enter");
+    await page.getByRole("button", { name: "创建并开始" }).click();
+    const card = page.locator(".turn-work-card");
+    const action = (name: string) => card.getByRole("button", { name, exact: true });
+    const status = card.locator(".turn-work-status");
+    await expect(action("停止执行")).toBeVisible();
+    await expect(status).toHaveText("状态待核对");
+    await expect(status).toHaveAttribute("data-tone", "waiting");
+    await screenshot(app, "studio", "chat-work-context", page);
+    await card.screenshot({ path: "screenshots/studio/chat-work-check.png" });
+    await action("查看原委托").click();
+    await expect(card.locator(".commission-original > div")).toContainText(request);
+    await action("收起原委托").click();
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await card.evaluate(el => { el.style.maxWidth = "320px"; });
+    const overflow = () => card.evaluate(el => el.scrollWidth - el.clientWidth);
+    expect(await overflow()).toBe(0);
+    expect(await card.locator(".employee-actions").evaluate(el => new Set(Array.from(el.querySelectorAll("button"), b => b.offsetTop)).size)).toBe(2);
+    await card.screenshot({ path: "screenshots/studio/chat-work-narrow.png" });
+    await action("停止执行").click();
+    await expect(card).toContainText("保留任务");
+    expect(await overflow()).toBe(0);
+    await action("取消").click();
+    await card.evaluate(el => { el.style.removeProperty("max-width"); });
+    checked = true;
+    const retry = page.waitForRequest("**" + path + "/work/retry");
+    await action("核对送达情况").click();
+    expect((await retry).postDataJSON()).toMatchObject({ checkOnly: true });
+    await expect(status).toHaveText("执行中");
+    await expect(status).toHaveAttribute("data-tone", "running");
+    await expect(page.locator(".toast")).toHaveCount(0, { timeout: 15_000 });
+    await card.screenshot({ path: "screenshots/studio/chat-work-running.png" });
+    await action("查看任务").click();
+    await expect(page.getByTestId("task-title")).toContainText("项目目录结构");
   } finally { await studio.close(); }
 });
 

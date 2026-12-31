@@ -154,7 +154,7 @@ it("runs the top lead and every card it dispatches in one checkout, with no inte
 
   await expect(service.taskPlans.propose(leadSession.id, { summary: "不能另指定目录", tasks: [{ title: "实现", execution: { kind: "worktree", baseCommit: base } }] })).rejects.toThrow(/不要另指定工作树/);
   // kind "project" is what older lead prompts send: the card still works in the tree.
-  const plan = await service.taskPlans.propose(leadSession.id, { summary: "先实现再验证", tasks: [{ key: "a", title: "实现", execution: { kind: "project" } }, { key: "b", title: "验证", dependsOn: ["a"] }] });
+  const plan = await service.taskPlans.propose(leadSession.id, { summary: "先实现再验证", tasks: [{ key: "a", title: "实现", permission: "workspace-write", execution: { kind: "project" } }, { key: "b", title: "验证", dependsOn: ["a"] }] });
   const [first, second] = plan.created!.map((row) => row.taskId) as [string, string];
   const source = store.listSessions({ taskId: first })[0]!;
   expect(source.cwd).toBe(tree.cwd);
@@ -647,7 +647,7 @@ it("gives a new local top lead its tree when it is created, its session starts t
   await expect(service.taskPlans.propose(inPlace.id, { summary: "不能另建", tasks: [{ title: "实现", execution: { kind: "worktree", baseCommit: base } }] })).rejects.toThrow(/选择了不用工作树/);
   expect(() => service.taskPlans.worktrees.assign(store.createTask({ title: "直接分配", workspaceId: alpha.id, topicId: topic.id, managerTaskId: plain.id }), base, [])).toThrow(/选择了不用工作树/);
   // Nor does a branch of a card working in the project folder.
-  const inPlacePlan = await service.taskPlans.propose(inPlace.id, { summary: "原目录派一张", tasks: [{ title: "原目录卡", requiredPaths: ["missing.txt"] }] });
+  const inPlacePlan = await service.taskPlans.propose(inPlace.id, { summary: "原目录派一张", tasks: [{ title: "原目录卡", permission: "workspace-write", requiredPaths: ["missing.txt"] }] });
   expect(service.taskPlans.dispatchWarnings(inPlacePlan).join(" ")).toContain("missing.txt");
   expect(git(alpha.path, "config", "--bool", "--default", "false", "--get", "core.sparseCheckout")).toBe("false");
   const inPlaceCard = store.listSessions({ taskId: inPlacePlan.created![0]!.taskId })[0]!;
@@ -729,16 +729,19 @@ it("records the tree with a Bot appointment or a plain task's upgrade to top lea
   expect(usesLeadTree(store, appoint("任命不用树", false).taskId)).toBe(false);
 
   const plain = store.createTask({ title: "普通转主控", workspaceId: alpha.id, topicId: topic.id });
-  // It ran as an execution card in a checkout of its own: that stays as evidence, the new top lead reads in its shared tree.
+  // Promoting a running task must keep both its uncommitted input and its existing registration.
   service.taskPlans.worktrees.assign(plain, git(alpha.path, "rev-parse", "HEAD"), []);
   const own = (await service.taskPlans.worktrees.prepare(plain.id))!;
+  writeFileSync(join(own.cwd, "draft.txt"), "keep this draft");
   service.botLeads.appoint({ operationId: "升级", intent: "upgrade", taskId: plain.id, expectedTerm: null, botId: bot.id, source: { kind: "manual" }, summary: "接着带队" });
   await service.botLeads.flush();
   expect(usesLeadTree(store, plain.id)).toBe(true);
   const term = service.botLeads.currentTerm(plain.id)!;
   await vi.waitFor(() => expect(term.sessionId && store.getSession(term.sessionId)?.cwd).toBeTruthy());
   const tree = (await service.taskPlans.worktrees.prepare(plain.id))!;
-  expect(tree.cwd).not.toBe(own.cwd);
+  expect(tree.cwd).toBe(own.cwd);
+  expect(readFileSync(join(tree.cwd, "draft.txt"), "utf8")).toBe("keep this draft");
+  expect(service.taskPlans.worktrees.managedCheckouts().filter(entry => entry.cwd === own.cwd)).toHaveLength(1);
   expect(store.getSession(service.botLeads.currentTerm(plain.id)!.sessionId!)?.cwd).toBe(tree.cwd);
 
   const under = store.createTask({ title: "下级转主控", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });

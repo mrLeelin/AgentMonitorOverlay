@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock3, GitFork, ListChecks, Users } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock3, GitFork, ListChecks, ListTree, Users } from "lucide-react";
 import type { ResponsibilityBot } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { Markdown } from "../lib/markdown.js";
+import { ResponsibilityMap } from "./ResponsibilityMap.js";
 import type { Branch, responsibilityBranches } from "./responsibilityProjection.js";
 
 type Tree = ReturnType<typeof responsibilityBranches>;
@@ -12,34 +13,66 @@ function Identity({ bot }: { bot: ResponsibilityBot }) {
 const kind = (row: Branch) => row.work ? row.work.nodes[0]?.lead ? "主控任务" : "独立执行卡"
   : row.request ? row.request.workId ? "@ 交办" : "@ 咨询" : row.type === "group" ? "群组" : "机器人";
 
-export function ResponsibilityBranches({ tree, selected, select }: { tree: Tree; selected?: string; select(id: string): void }) {
+export type BranchSelection = { tree: Tree; selected: string; select(id: string): void };
+export function ResponsibilityBranches({ tree, selected, select, mode }: BranchSelection & { mode: "tree" | "strip" | "map" }) {
   const [folded, setFolded] = useState(new Set<string>());
+  const nav = useRef<HTMLElement>(null);
+  const path = new Set<string>();
+  for (let id: string | undefined = selected; id && !path.has(id); id = tree.rows.get(id)?.parent) path.add(id);
+  function choose(id: string) {
+    // 横条展现所有工作，切回树或关系图时要能看见刚选中的分支。
+    if (mode === "strip" && folded.size) {
+      const next = new Set(folded);
+      for (let p = tree.rows.get(id)?.parent; p; p = tree.rows.get(p)?.parent) next.delete(p);
+      setFolded(next);
+    }
+    select(id);
+  }
+  useLayoutEffect(() => {
+    if (mode === "map") return;
+    const root = nav.current!;
+    const reveal = () => {
+      const port = root.parentElement!;
+      const item = root.querySelector<HTMLElement>('[data-selected="true"]');
+      if (!item || !port.clientWidth) return;
+      const a = item.getBoundingClientRect(), b = port.getBoundingClientRect();
+      if (a.left < b.left || a.right > b.right) port.scrollLeft += (a.left + a.right - b.left - b.right) / 2;
+      if (mode === "tree" && a.top < b.top + 46) port.scrollTop += a.top - b.top - 46;
+      else if (a.bottom > b.bottom) port.scrollTop += a.bottom - b.bottom + 9;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(root.parentElement!);
+    return () => observer.disconnect();
+  }, [selected, folded, mode]);
   const parents = [...tree.children.keys()].filter((id): id is string => !!id);
   const visible = (parent?: string, level = 0): React.ReactNode => tree.children.get(parent)?.map(row => {
     const hasChildren = tree.children.has(row.id);
     const hidden = folded.has(row.id);
     const Icon = row.type === "group" ? Users : row.work?.nodes[0]?.lead ? GitFork : ListChecks;
     const done = /已(完成|回复|验收|交付)/u.test(row.status ?? "");
-    const blocked = /待你|等你|需关注|失败|待补验/u.test(row.status ?? "");
+    const blocked = /待你|等你|需关注|失败|待补验|等待补验/u.test(row.status ?? "");
     const Status = done ? CheckCircle2 : blocked ? CircleAlert : Clock3;
-    return <li key={row.id}>
+    return <li key={row.id} data-path={path.has(row.id)} data-open={hasChildren && !hidden}
+      style={mode === "tree" ? { paddingLeft: level === 0 ? 0 : level <= 3 ? 17 : 5 } : undefined}>
       <div className="rc-branch-row" data-testid={row.work ? "responsibility-root" : "responsibility-" + row.type}
-        data-selected={row.id === selected} style={{ paddingInlineStart: Math.min(4, level) * 14 }}>
+        data-selected={row.id === selected} data-kind={row.type}>
         {hasChildren ? <button type="button" className="rc-fold" aria-label={(hidden ? "展开" : "收起") + row.title} aria-expanded={!hidden} onClick={() => {
           const next = new Set(folded); hidden ? next.delete(row.id) : next.add(row.id); setFolded(next);
-        }}>{hidden ? <ChevronRight size={14}/> : <ChevronDown size={14}/>}</button> : <i/>}
-        <button type="button" className="rc-branch-item" title={row.title} aria-current={selected === row.id} onClick={() => select(row.id)}>
-          {row.bot ? <BotAvatar botId={row.bot.id} name={row.bot.name} avatar={row.bot.avatar} size={21}/> : <Icon size={16}/>}
-          <span><small>{kind(row)}</small><b>{row.title}</b>{row.request && <small title={row.request.text} className="rc-branch-question">{row.request.text}</small>}</span>
+        }}>{hidden ? <ChevronRight size={14}/> : <ChevronDown size={14}/>}</button> : null}
+        <button type="button" className="rc-branch-item" title={row.title} aria-current={selected === row.id} onClick={() => choose(row.id)}>
+          {row.bot ? <BotAvatar botId={null} name={row.bot.name} avatar={row.bot.avatar} size={26}/> : <span className="rc-branch-icon"><Icon size={18}/></span>}
+          <span className="rc-caption"><b>{row.title}</b><small>{kind(row)}</small>{row.request && <small title={row.request.text} className="rc-branch-question">{row.request.text}</small>}</span>
           {row.status && <small className="rc-branch-status" data-tone={blocked ? "warn" : done ? "done" : "normal"}><Status size={12}/>{row.status}</small>}
         </button>
       </div>
-      {hasChildren && !hidden && <ol>{visible(row.id, level + 1)}</ol>}
+      {hasChildren && (!hidden || mode === "strip") && <ol>{visible(row.id, level + 1)}</ol>}
     </li>;
   });
-  return <nav className="rc-branches" aria-label="交办的工作">
-    <header><strong>负责与分工</strong>{!!parents.length && <button type="button" className="link-btn" onClick={() => setFolded(new Set(folded.size ? [] : parents))}>{folded.size ? "全部展开" : "全部收起"}</button>}</header>
-    <ol>{visible()}</ol>
+  const toggle = !!parents.length && <button type="button" className="rc-all" onClick={() => setFolded(new Set(folded.size ? [] : parents))}>{folded.size ? "全部展开" : "全部收起"}</button>;
+  return <nav className={mode === "tree" ? "rc-side-tree" : "rc-branches"} ref={nav} aria-label="交办的工作">
+    {mode === "tree" ? <header><ListTree size={16}/><strong>负责与分工</strong>{toggle}</header> : mode === "map" && toggle}
+    {mode === "map" ? <ResponsibilityMap selected={selected}>{visible()}</ResponsibilityMap> : <ol>{visible()}</ol>}
   </nav>;
 }
 

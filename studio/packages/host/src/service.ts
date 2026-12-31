@@ -309,7 +309,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       const worktree = sessionWorktreeInstructions(store, input.taskId, input.cwd, !!input.managedPeer);
       return { prompt: [worktree, skills?.prompt].filter(Boolean).join("\n\n"), unavailable: skills?.unavailable ?? [] };
     });
-    router.setBotContextResolver((sessionId) => this.bots.botTurnContext(sessionId));
+    router.setBotContextResolver((sessionId, itemIds, directText) => this.bots.botTurnContext(sessionId, itemIds, directText));
     router.setMessageContext({
       task: (id) => this.sharedContext.taskContext(id),
       session: (id) => this.sharedContext.sessionContext(id),

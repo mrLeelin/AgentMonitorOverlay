@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,6 +135,9 @@ it.each(["bot", "group"])("a moved card cannot bring a previous project's pendin
 });
 
 it("recovers an original personal assignment before a first chat but not a deleted group's single assignment or an incomplete receipt", async () => {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: project.path, windowsHide: true });
+  git("init", "-qb", "main");
+  git("commit", "--allow-empty", "-qm", "Fixture");
   const work = host.bots.work;
   const assign = async (title: string) => {
     const data = { operationId: randomUUID(), title, text: "整理资料", attachments: [], workspaceId: project.id };
@@ -142,7 +146,7 @@ it("recovers an original personal assignment before a first chat but not a delet
   const one = await assign("个人委托");
   const incomplete = await assign("缺少来源");
   await host.bots.post(group, { id: "post", text: "核对", targetIds: [] });
-  const draft = { operationId: randomUUID(), sources: [{ postId: "post" }], text: "核对", workspaceId: project.id,
+  const draft = { operationId: randomUUID(), sources: [{ postId: "post" }], text: "只读核对", workspaceId: project.id,
     target: { action: "execute", title: "团队委托", botId: bot.id } };
   const team = new GroupWork(host, group);
   const { taskId: fromGroup } = await team.submit({ ...draft, revision: team.preview(draft).revision });

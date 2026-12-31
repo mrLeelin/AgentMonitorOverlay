@@ -15,6 +15,7 @@ interface CardProps {
   sessionId: string;
   item: QuestionItem;
   onReply?: (body: QuestionReply) => Promise<string | null>;
+  inlineTask?: boolean;
   /** Hides the card; the session keeps waiting. */
   onClose(): void;
 }
@@ -92,7 +93,7 @@ function CardHead({ eyebrow, title, minimized, onMinimize, onClose, busy, intera
 // ---- questions --------------------------------------------------------------------------------------------------
 
 /** Shared question UI: runtime questions and AMO decisions keep their own answer transport. */
-export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, allowSkip = true, interaction = "blocking", origin, detail }: Omit<CardProps, "item"> & {
+export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, inlineTask, allowSkip = true, interaction = "blocking", origin, detail }: Omit<CardProps, "item"> & {
   item: Pick<QuestionItem, "id" | "questions">;
   eyebrow: string;
   onReply?: (body: QuestionReply) => Promise<string | null>;
@@ -112,11 +113,16 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
   const card = useRef<HTMLElement>(null);
   const q = questions[flow.index];
   const draft = flow.drafts[flow.index];
+  const deferAnswer = () => {
+    card.current?.querySelector<HTMLButtonElement>(".qc-head-actions button[aria-expanded]")?.focus();
+    setMinimized(true);
+  };
 
-  // The card holds the keys while it is open: focus it so Enter / Escape / 1-9 work at once.
+  // An incoming inline request must not capture keystrokes intended for the main composer.
   useEffect(() => {
+    if (inlineTask) return;
     if (!card.current?.contains(document.activeElement)) card.current?.querySelector<HTMLElement>(".qc-other textarea, .qc-other input, .qc-option")?.focus();
-  }, [flow.index]);
+  }, [flow.index, inlineTask]);
 
   if (!q || !draft) return null;
   const last = flow.index === questions.length - 1;
@@ -135,8 +141,10 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
     const inText = (e.target as HTMLElement).matches("textarea, input");
     if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
-    } else if (e.key === "Enter" && !e.shiftKey && !busy && !(e.target as HTMLElement).closest("a")) {
+      if (inlineTask) { e.stopPropagation(); deferAnswer(); }
+      else onClose();
+    } else if (minimized) return;
+    else if (e.key === "Enter" && !e.shiftKey && !busy && !(e.target as HTMLElement).closest("a, button")) {
       e.preventDefault();
       run(advance(flow, questions));
     } else if (!inText && /^[1-9]$/.test(e.key) && !busy) {
@@ -157,7 +165,7 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
         title={q.question}
         minimized={minimized}
         onMinimize={() => setMinimized((v) => !v)}
-        onClose={onClose}
+        onClose={inlineTask ? deferAnswer : onClose}
         busy={busy}
       />
       {!minimized && (
@@ -241,7 +249,8 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
             <span className="qc-error" role="status">
               {error}
             </span>
-            {allowSkip && <button type="button" className="btn-ghost small dim" disabled={busy} title="告诉 agent 你不回答，它会接着做" onClick={() => void send({ action: "dismiss" })}>
+            {inlineTask && <button type="button" className="btn-ghost small dim" disabled={busy} onClick={deferAnswer}>稍后回答</button>}
+            {allowSkip && !inlineTask && <button type="button" className="btn-ghost small dim" disabled={busy} title="告诉 agent 你不回答，它会接着做" onClick={() => void send({ action: "dismiss" })}>
               不回答
             </button>}
             {allowSkip && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => run(skipAndMaybeSubmit(flow, questions))}>

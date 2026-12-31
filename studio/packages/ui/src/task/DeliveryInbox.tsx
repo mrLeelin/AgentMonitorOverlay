@@ -1,29 +1,42 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, CheckCircle2, ChevronDown, ClipboardCheck, History, X } from "lucide-react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefCallback } from "react";
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, GitCompareArrows, History, Inbox, Search, X } from "lucide-react";
 import type { DeliveryTimelineEntry as Entry, ModelProfile, Task } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
-import { Outcomes } from "../bots/Outcomes.js";
+import { BotChatActions } from "../bots/BotChatHeader.js";
 import type { TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 import { FileLinks, viewFile } from "../files/FileLinks.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Markdown } from "../lib/markdown.js";
 import { Modal } from "../lib/Modal.js";
-import { dismissToast, showToast } from "../lib/toast.js";
+import { dismissToast, showError, showToast } from "../lib/toast.js";
+import { scrollToBox } from "../review/highlights.js";
+import { flash } from "./ReplyNav.js";
 import { RootDeliveryArtifacts } from "./RootDeliveryArtifacts.js";
 import { showDeliveryReviews } from "./responsibilityNavigation.js";
 import { RootDeliveryNotice, RootDeliveryReviewDialog, useRootDelivery } from "./RootDeliveryReview.js";
+import { seenIds, seenKey } from "./deliverySeen.js";
 import "./delivery-inbox.css";
 
 type Props = {
   link: HostLink; kind: "bot" | "group" | "task"; id: string;
   tasks: readonly Task[]; profiles: readonly ModelProfile[]; onOpen(id: string, sessionId?: string): void;
   sessionId?: string; home?: boolean; disabled?: boolean; reviewing?: boolean;
+  initialDeliveryId?: string; historyReady?: boolean; historyError?: string | null;
+  onSelectSession?(sessionId: string): boolean;
 };
 const EMPTY: Entry[] = [];
+const unavailable = "无法定位这张交付卡，请从交付记录查看详情。";
+function deliveryLocation(row: Entry, { kind, id, sessionId, home }: Props) {
+  // Only a task's own report belongs to its submitting session. A returned report belongs in the commissioning chat.
+  const own = kind === "task" && row.taskId === id;
+  const target = own ? row.sessionId : row.contactSessionId;
+  return { target, here: kind === "group" || (target ? target === sessionId : !!home), turnItemId: own ? row.turnItemId : undefined };
+}
 const needsReview = (r: Entry) => r.latest && !!(r.pendingReview || r.supplement);
 const history = (r: Entry) => !r.latest || !!r.reopened || !!r.withdrawn;
 const status = (r: Entry) => r.withdrawn ? "已撤回" : r.reopened ? "重开前的交付" : r.checking ? "核对交付中" :
+  r.botDelivery?.status === "discarded" ? "已放弃" : r.botDelivery?.status === "adopted" ? "已采用" :
   r.supplement ? "等待补验" : r.pendingReview ? "待验收" : r.state === "delivered" ? "已交付" :
   r.state === "returned" ? "已退回修改" : r.state === "accepted" ? "已验收" : r.state === "manual" ? "手动完成" : "已提交";
 const tone = (r: Entry) => needsReview(r) ? "pending" : r.state === "returned" ? "returned" :
@@ -33,10 +46,10 @@ function Author({ row }: { row: Entry }) {
   return row.bot ? <span className="dc-author"><BotAvatar botId={row.bot.id} name={row.bot.name} avatar={row.bot.avatar} size={18}/>{row.bot.name}</span> : null;
 }
 
-function Report({ row, task, props, close }: { row: Entry; task: Task; props: Props; close(): void }) {
+export function DeliveryReport({ row, task, props, close, compare }: { row: Pick<Entry, "id" | "project">; task: Task; props: Pick<Props, "link" | "tasks" | "profiles" | "onOpen">; close(): void; compare?: boolean }) {
   const delivery = useRootDelivery(props.link, task, props.tasks, true, true);
   return <RootDeliveryReviewDialog link={props.link} task={task} tasks={props.tasks} profiles={props.profiles}
-    workspaceName={row.project} delivery={delivery} initialResultId={row.id} onOpenTask={props.onOpen} onClose={close}/>;
+    workspaceName={row.project} delivery={delivery} initialResultId={row.id} initialCompare={compare} onOpenTask={props.onOpen} onClose={close}/>;
 }
 
 // Long chats can contain many independent deliveries. Fetch attachments only near the viewport.
@@ -54,19 +67,37 @@ function CardAttachments({ row, link }: { row: Entry; link: HostLink }) {
   return visible ? <RootDeliveryArtifacts result={row} link={link}/> : <div ref={anchor}/>;
 }
 
-function DeliveryCard({ row, link, kind, open, reload, hidden, task, profiles }: {
-  task?: Task; profiles: readonly ModelProfile[];
-  row: Entry; link: HostLink; kind: Props["kind"]; open(row: Entry): void; reload(): void; hidden: boolean;
+function DeliveryCard({ row, link, kind, open, reload, hidden, profiles, locateRef }: {
+  locateRef?: RefCallback<HTMLElement>;
+  profiles: readonly ModelProfile[];
+  row: Entry; link: HostLink; kind: Props["kind"]; open(row: Entry, compare?: boolean): void; reload(): void; hidden: boolean;
 }) {
   const view = () => open(row);
-  if (history(row)) return <button className="dc-history" type="button" data-testid="delivery-chat-history" onClick={view}>
+  const compare = row.latest && row.version > 1 && <button type="button" className="dc-compare" onClick={() => open(row,true)}><GitCompareArrows size={15} aria-hidden="true"/>版本对照</button>;
+  if (history(row)) return <button ref={locateRef} className="dc-history" type="button" data-testid="delivery-chat-history" data-result-id={row.id} onClick={view}>
     <History size={14}/><span>{row.title}</span>第 {row.version} 版 · {status(row)}<b>查看历史</b></button>;
+  if (kind !== "group") return <article ref={locateRef} className="dc-compact" data-testid="delivery-chat-card" data-result-id={row.id} data-pending={needsReview(row)}>
+    <div className="dc-byline"><ClipboardCheck size={16} aria-hidden="true"/><span>{row.project}</span><span>第 {row.version} 版</span>
+      <span className="root-delivery-pill" data-tone={tone(row)}>{status(row)}</span></div>
+    <button type="button" className="dc-open" aria-haspopup="dialog" onClick={view}>
+      <span className="dc-info">
+        <strong title={row.title}>{row.title}</strong>
+        {row.summary && row.summary !== row.title && <span className="dc-excerpt">{row.summary.replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/\*\*|`/g,"")}</span>}
+      </span>
+    </button>
+    <div className="dc-facts"><Author row={row}/><time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString("zh-CN")}>{new Date(row.createdAt).toLocaleTimeString("zh-CN", { hour:"2-digit", minute:"2-digit", hour12:false })}</time>
+      <span className="dc-check" data-complete={!!row.total && row.verified === row.total}>
+        {!!row.total && row.verified === row.total && <CheckCircle2 size={14}/>}{row.total ? `已验证 ${row.verified} / ${row.total} 项` : "未列出检查项"}
+      </span>
+    </div>
+    <div className="dc-card-footer">{compare}<button type="button" aria-haspopup="dialog" className="btn-primary small dc-view" onClick={view}>{row.supplement ? "补验本版交付" : "查看交付"}<ChevronRight size={15} aria-hidden="true"/></button></div>
+  </article>;
   const ws = row.workspaceId ?? null;
-  return <article className="delivery-chat-card" data-testid="delivery-chat-card" data-result-id={row.id} data-pending={needsReview(row)}>
+  return <article ref={locateRef} className="delivery-chat-card" data-testid="delivery-chat-card" data-result-id={row.id} data-pending={needsReview(row)}>
     <header><ClipboardCheck size={16}/><strong>{kind === "group" ? "群内交付" : "任务交付"}</strong>
       <span>第 {row.version} 版</span><Author row={row}/><span className="root-delivery-pill" data-tone={tone(row)}>{status(row)}</span></header>
     <div className="dc-body"><strong>{row.title}</strong>
-      <FileLinks link={link} workspaceId={ws} sessionId={row.sessionId} cwd={row.cwd}
+      <FileLinks link={link} workspaceId={ws} sessionId={row.sessionId} cwd={row.botDelivery?.archiveDirectory ?? row.cwd}
         onPreview={target => viewFile(target, ws, row.sessionId)} onError={text => showToast({ text })}>
         <Markdown source={row.summary}/>
       </FileLinks>
@@ -75,7 +106,7 @@ function DeliveryCard({ row, link, kind, open, reload, hidden, task, profiles }:
     <footer><span className="dc-check" data-complete={!!row.total && row.verified === row.total}>
       {!!row.total && row.verified === row.total && <CheckCircle2 size={14}/>}
       {row.total ? "已验证 " + row.verified + " / " + row.total + " 项" : "未列出检查项"}</span>
-      {kind === "bot" && task?.commissionedWork && !task.lead && <Outcomes link={link} taskId={row.taskId} resultId={row.id}/>}
+      {compare}
       {row.pendingReview && row.latest ? <RootDeliveryNotice link={link} resultId={row.id} taskId={row.taskId} profiles={profiles} version={row.version}
         onChanged={reload} hidden={hidden} onOpenModal={view}/> :
         <button className={row.supplement ? "btn-primary small" : "btn-ghost small"} type="button" onClick={view}>{row.supplement ? "补验本版交付" : "查看交付"}</button>}
@@ -86,8 +117,10 @@ function DeliveryCard({ row, link, kind, open, reload, hidden, task, profiles }:
 
 export function useDeliveryTimeline(props: Props) {
   const { link, kind, id, disabled, sessionId, home, tasks } = props;
+  const botChat = useContext(BotChatActions);
+  const [jump, setJump] = useState(() => props.initialDeliveryId ? { resultId: props.initialDeliveryId, sessionId } : undefined);
   const scope = useMemo(() => ({ kind, id }), [kind, id, link, disabled, sessionId]);
-  const [selected, select] = useState<{ scope: typeof scope; result?: string }>();
+  const [selected, select] = useState<{ scope: typeof scope; result?: string; compare?: boolean }>();
   const [data, , reload] = useLiveResource<{ scope: typeof scope; rows: Entry[]; failed?: boolean } | null>({
     initial: null, reset: true,
     load: disabled ? null : () => call(link, "GET /api/responsibility/:kind/:id/deliveries", { kind, id })
@@ -109,16 +142,61 @@ export function useDeliveryTimeline(props: Props) {
     }
     if (visible.size) return showDeliveryReviews(visible);
   }, [rows, active, kind, sessionId]);
-  const open = useCallback((r: Entry) => select({ scope, result: r.id }), [scope]);
+  const open = useCallback((r: Entry, compare = false) => select({ scope, result: r.id, compare }), [scope]);
   const close = () => { select(undefined); reload(); };
+  const locate = (row: Entry) => {
+    const { target, here } = deliveryLocation(row, props);
+    if (!here) {
+      if (kind === "bot" && botChat) {
+        if (botChat.openDelivery(row.id, target)) select(undefined);
+        else showError(unavailable);
+        return;
+      }
+      if (!target || !props.onSelectSession?.(target)) return showError(unavailable);
+    }
+    select(undefined);
+    setJump({ resultId: row.id, sessionId: here ? sessionId : target });
+  };
+  // Wait for the exact card to mount, including after paging. Let the dialog restore focus first.
+  const locateRef = useCallback<RefCallback<HTMLElement>>(el => {
+    if (!el) return;
+    const frame = requestAnimationFrame(() => {
+      scrollToBox(el, () => el.getBoundingClientRect());
+      flash(el);
+      setJump(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const revealId = jump && jump.sessionId === sessionId && props.historyReady !== false && !props.historyError ? jump.resultId : undefined;
   const cards = useMemo<TranscriptDeliveryCard[]>(() => rows.flatMap(row => {
-    const own = kind === "task" && row.taskId === id;
-    if (kind !== "group" && (own ? row.sessionId !== sessionId : row.contactSessionId ? row.contactSessionId !== sessionId : !home)) return [];
-    return [{ id: row.id, at: row.createdAt, turnItemId: own ? row.turnItemId : undefined,
-      content: <DeliveryCard key={row.id} row={row} task={tasks.find(t => t.id === row.taskId)} profiles={props.profiles} link={link} kind={kind} open={open} reload={reload} hidden={!!active || !!props.reviewing}/> }];
-  }), [rows, kind, id, sessionId, home, link, open, reload, active, props.reviewing, props.profiles, tasks]);
+    const { here, turnItemId } = deliveryLocation(row, props);
+    if (!here) return [];
+    const reveal = row.id === revealId;
+    return [{ id: row.id, at: row.createdAt, turnItemId, reveal,
+      content: <DeliveryCard key={row.id} row={row} profiles={props.profiles} link={link} kind={kind} open={open} reload={reload}
+        locateRef={reveal ? locateRef : undefined} hidden={!!active || !!props.reviewing}/> }];
+  }), [rows, kind, id, sessionId, home, link, open, reload, active, props.reviewing, props.profiles, revealId, locateRef]);
+  useEffect(() => {
+    if (!jump) return;
+    if (jump.sessionId !== sessionId || disabled) return setJump(undefined);
+    if (props.historyError || data?.scope === scope && !cards.some(card => card.id === jump.resultId)) {
+      setJump(undefined);
+      showError(unavailable);
+    }
+  }, [jump, sessionId, disabled, props.historyError, data, scope, cards]);
   const current = rows.filter(r => r.latest).reverse().sort((a,b) => Number(needsReview(b)) - Number(needsReview(a)));
   const pending = current.filter(needsReview);
+  const [seen, setSeen] = useState(seenIds);
+  useEffect(() => {
+    const refresh = () => setSeen(seenIds());
+    const sync = (e: StorageEvent) => { if (e.key === seenKey || e.key === null) refresh(); };
+    window.addEventListener(seenKey, refresh);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener(seenKey, refresh); window.removeEventListener("storage", sync); };
+  }, []);
+  const unread = current.filter(row => !history(row) && !seen.includes(row.id));
+  const indicator = !current.length ? "empty" : current.some(r => r.withdrawn || r.state === "returned" || r.supplement) ? "error" :
+    pending.length ? "pending" : unread.length ? "new" : "seen";
   const picked = rows.find(r => r.id === active?.result);
   const task = picked && tasks.find(t => t.id === picked.taskId && !t.archivedAt && !t.remote);
   const single = kind === "task" && current.length === 1 ? current[0] : undefined;
@@ -126,23 +204,50 @@ export function useDeliveryTimeline(props: Props) {
   const label = pending.length ? single ? single.supplement ? "等待补验" : "待验收 · 第 " + single.version + " 版" : "待验收 " + pending.length :
     current.some(r => r.checking) ? "核对交付中" : single && single.state === "returned" ? status(single) :
     kind === "task" && !rows.length ? "尚未提交" : "交付记录";
+  const description = label + " · " + current.length + " 项任务，共 " + rows.length + " 版，" + unread.length + " 项未读";
   const inbox = disabled ? null : failed ? <button type="button" className="link-btn" onClick={reload}>重新读取交付</button> : <>
     {enabled && data?.scope === scope && <button type="button" data-testid="delivery-inbox-trigger" className="delivery-trigger" data-pending={!!pending.length}
-      title={label + " · 聊天和传话不影响验收"} aria-haspopup="dialog" onClick={() => single ? open(single) : select({ scope })}>
-      <ClipboardCheck size={14}/><span>{label}</span>{!single && <ChevronDown size={12}/>}
+      data-tone={indicator} title={description} aria-label={description} aria-haspopup="dialog" onClick={() => single ? open(single) : select({ scope })}>
+      <ClipboardCheck size={14} aria-hidden="true"/><span>{label}</span>{kind !== "group" && !!current.length && label === "交付记录" && <b>（{current.length}）</b>}{kind !== "group" && !!unread.length && <i aria-label={unread.length + " 项未读"}/>}{!single && <ChevronDown size={12}/>}
     </button>}
-    {active && (picked && task ? <Report key={picked.id} row={picked} task={task} props={props} close={close}/> :
+    {active && (picked && task ? <DeliveryReport key={picked.id} row={picked} task={task} props={props} close={close} compare={active.compare}/> :
       <Modal portal label="交付记录" className="delivery-inbox" testId="delivery-inbox-dialog" onClose={close}>
-        <header><strong>交付记录</strong><span>{pending.length} 项待验收</span>
+        <header><Inbox size={18} aria-hidden="true"/><strong>交付记录</strong><span>{pending.length} 项待验收</span>
           <button type="button" className="btn-ghost small" aria-label="关闭交付记录" onClick={close}><X size={16}/></button></header>
         {active.result && <p role="alert">这份交付的入口或任务已变化，请回原任务核对。</p>}
         {!active.result && !current.length && <p className="side-note">尚未提交交付。提交后可以在此查看成果和各版验收记录。</p>}
-        {current.map(row => <button type="button" key={row.id} className="dc-item" data-testid="delivery-inbox-item" onClick={() => open(row)}>
-          <span><strong>{row.title}</strong><small><Author row={row}/>{row.project} · 第 {row.version} 版</small></span>
-          <span className="root-delivery-pill" data-tone={tone(row)}>{status(row)}</span><ArrowUpRight size={15}/>
-        </button>)}
+        {!!current.length && <DeliveryList rows={current} unread={unread} open={open} locate={locate}/>}
       </Modal>)}
   </>;
-  return { cards, inbox, available: !!rows.length, pendingCount: pending.length,
+  return { cards, inbox, rows, available: !!rows.length, pendingCount: pending.length,
     acceptedCount: current.filter(r => r.state === "accepted" && !history(r)).length };
+}
+
+function DeliveryList({ rows, unread, open, locate }: { rows: Entry[]; unread: Entry[]; open(row: Entry): void; locate(row: Entry): void }) {
+  const [text, search] = useState("");
+  const [filter, choose] = useState("全部");
+  const query = text.trim().toLocaleLowerCase();
+  const matches = rows.filter(row => (filter === "全部" || (filter === "待验收" ? needsReview(row) : unread.includes(row))) &&
+    [row.title,row.project,row.bot?.name].some(value => value?.toLocaleLowerCase().includes(query)));
+  return <>
+    <label className="dc-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索交付" placeholder="搜索任务、项目或提交人" value={text} onChange={e => search(e.target.value)}/></label>
+    <div className="dc-filters" role="group" aria-label="筛选交付">{["全部","待验收","未读"].map(label =>
+      <button key={label} type="button" aria-pressed={filter === label} onClick={() => choose(label)}>{label}</button>)}<span role="status">{matches.length} 项</span></div>
+    <div className="dc-list">
+        {!matches.length && <p className="side-note">没有符合条件的交付。</p>}
+        {matches.map(row => <div key={row.id} className="dc-row">
+          <button type="button" className="dc-item" data-testid="delivery-inbox-item" onClick={() => open(row)}>
+            <span><small>{row.project} · 第 {row.version} 版 <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString("zh-CN")}</time></small>
+              <strong>{unread.includes(row) && "● "}{row.title}</strong>
+              <small><Author row={row}/>{row.total > 0 && `已验证 ${row.verified} / ${row.total} 项`}</small></span>
+            <span className="root-delivery-pill" data-tone={tone(row)}>{status(row)}</span>
+          </button>
+          <button type="button" className="dc-locate" data-testid="delivery-inbox-locate" title="在聊天中定位交付卡"
+            aria-label={"在聊天中定位交付卡 · " + row.title + " · 第 " + row.version + " 版"} onClick={() => locate(row)}>
+            <ArrowUpRight size={16} aria-hidden="true"/>
+          </button>
+        </div>)}
+    </div>
+    <div className="dc-list-hint">点击标题查看交付，点击右侧箭头回到聊天。</div>
+  </>;
 }

@@ -17,6 +17,16 @@ export function orderWorkerWorkspaceId(store: Store, taskId: Id): Id | undefined
 
 export const ORDER_CHAT_INSTRUCTION = "plane-ticket-instruction:";
 
+/** Only the current assignee's dedicated chat, never an execution session or a chat left behind by a transfer. */
+export function currentOrderChat(store: Store, session: Session, botId: Id): boolean {
+  const jobId = planeTicketChatJobId(session.id);
+  return !!jobId && !session.cwd && !!store.db.prepare(`SELECT 1 FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id
+    WHERE j.id = ? AND j.bot_id = ? AND j.workspace_id = ? AND j.manual_intake = 1
+      AND j.archived_at IS NULL AND j.declined_at IS NULL AND j.approved_at IS NOT NULL
+      AND t.workspace_id = j.workspace_id AND t.archived_at IS NULL AND t.column_name <> 'done'`)
+    .get(jobId, botId, session.workspaceId);
+}
+
 /** Intake is authoritative even before a plan is approved. A personal assignment must never supersede an order. */
 export function orderContacts(store: Store) {
   const entries = new Map<Id, ResponsibilityEntry>();

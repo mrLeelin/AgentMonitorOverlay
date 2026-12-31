@@ -21,6 +21,8 @@ import { setTaskExecutionPermission } from "../../store/task-execution-permissio
 import { setTaskOwnership } from "../../store/task-ownership.js";
 import { DELIVERY_MODE_PREFIX, GROUP_COLLABORATION_PREFIX } from "../../store/kv-keys.js";
 import { requiredDeliveryTools } from "../../runtime/delivery-tools.js";
+import { originalDeliveryReply } from "./delivery-body.js";
+import { resultHeader } from "./service.js";
 
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
 let folder: string, store: Store, servers: FakeServers, service: HostService, workspaceId: string, topicId: string;
@@ -55,6 +57,42 @@ function setTerms(terms: Map<string, BotLeadTerm>): void {
 const summaryInputs = { waitingFor: () => [], waitingForWorktree: () => [] };
 
 describe("lead workflow hot path", () => {
+  it("recovers only the visible answer before the matching submission in its original turn", () => {
+    const root = task("目录说明", true), owner = session(root), at = new Date().toISOString();
+    const base = { sessionId: owner.id, createdAt: at };
+    const report = (n: number) => ({ ...base, id: "r" + n, updatedAt: at, taskId: root.id, managerTaskId: null,
+      state: "delivered" as const, summary: "说明", verification: "已核对", submissionBasis: { source: "agent" as const, workspaceId,
+        topicId, turnItemId: "t" + n, scope: "fixture" } });
+    for (const n of [1, 2]) {
+      store.appendItem({ ...base, id: "t" + n, type: "turn", state: "completed", startedAt: at, endedAt: at, turnId: "turn" + n });
+      store.appendItem({ ...base, id: "progress" + n, type: "agent", streaming: false, markdown: "正在核对" });
+      store.appendItem({ ...base, id: "text" + n, type: "agent", streaming: false, markdown: "## 目录说明 第 " + n + " 版" });
+      store.appendItem({ ...base, id: "submit" + n, type: "tool", name: "amo.task_submit_result", summary: "交付", status: "completed", detail: JSON.stringify(report(n)) });
+      store.appendItem({ ...base, id: "receipt" + n, type: "agent", streaming: false, markdown: "提交成功" });
+    }
+    expect(originalDeliveryReply(store, report(1))).toBe("## 目录说明 第 1 版");
+    expect(originalDeliveryReply(store, report(2))).toBe("## 目录说明 第 2 版");
+    expect(originalDeliveryReply(store, { ...report(1), id: "r2" })).toBeUndefined();
+    expect(originalDeliveryReply(store, { ...report(1), taskId: "other" })).toBeUndefined();
+    expect(originalDeliveryReply(store, { ...report(1), deliveryBody: "明确正文" })).toBeUndefined();
+    expect(originalDeliveryReply(store, { ...report(1), submissionBasis: undefined })).toBeUndefined();
+  });
+
+  it("keeps a written delivery in its version and excludes the full body from list headers", () => {
+    delivery();
+    const root = task("审查", true), child = task("说明", false, root.id), worker = session(child);
+    session(root);
+    const api = service.orchestration;
+    const deliver = (deliveryBody: string) => api.submit(worker.id, "简述", "已核对", { deliveryBody,
+      acceptanceChecks: [{ criterion: "目录", status: "verified", detail: "已逐一核对" }] });
+    expect(() => deliver("   ")).toThrow("交付正文");
+    const markdown = "## 目录\n\n" + "实际内容".repeat(6000);
+    const result = deliver(markdown);
+    expect(api.workflow(root.id).results.find(row => row.id === result.id)?.deliveryBody).toBe(markdown);
+    expect(resultHeader(result)).not.toHaveProperty("deliveryBody");
+    expect(deliver(markdown).id).toBe(result.id);
+    expect(() => deliver("另一版正文")).toThrow("已提交");
+  });
   it("reads a new delivery by check, requires continuous pages and does not accept a preview", async () => {
     delivery();
     const root = task("总主控", true), manager = session(root), child = task("执行", false, root.id), worker = session(child);

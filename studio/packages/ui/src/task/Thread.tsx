@@ -1,6 +1,7 @@
 import { coordinatedMessage, directCollaboration, acceptsBotMessages, sessionRoutingMention } from "@amo-studio/protocol";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { draftRoutingPicks, readComposerDraft, writeSessionDraft } from "./sessionDraft.js";
+import { pausedLead, ResumeLeadButton } from "./ResumeLead.js";
 import { listenOutcomeDraft } from "../bots/outcomeDraft.js";
 import { beginOutcomeSend } from "../bots/outcomeDraftPins.js";
 import type { EarlierItems } from "../host/useSessionItems.js";
@@ -523,6 +524,9 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const remoteSub = isRemote && session.kind === "sub";
   const blocked = isRemote ? (remote?.blocked ?? null) : botBlock ?? null;
   const readOnly = !session || claudeSub || remoteSub || !!remote?.revoked || !!leadReadOnly || session.writer === "archived" || session.writer === "terminal-handoff";
+  // Keep sends and session controls locked. The person can draft in the current lead's composer while paused.
+  const paused = leadReadOnly && botsEnabled && session?.writer === "workbench" && !session.archivedAt ? pausedLead(task) : undefined;
+  const draftOnly = !!paused && paused.sessionId === session?.id;
   // An archived session has no composer (stage 14): the task page's banner says so and restores it.
   const archived = !!session && (session.writer === "archived" || !!session.archivedAt);
   const generating = !!session && (session.status === "running" || session.status === "awaiting-approval" || session.status === "awaiting-answer");
@@ -556,7 +560,8 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const sendKeys = `${PRIMARY_ENTER_LABELS[sendKey]} 发送${enterMode === "multiline" ? (multiline ? "多行消息" : "单行消息") : ""}`;
   const newlineKeys = sendKey === "plain" ? NEWLINE_SHORTCUTS[newline] : `Enter 或 ${NEWLINE_SHORTCUTS[newline]}`;
   const followupHint = queueAfterTurn || !canInsert ? "本轮结束后发出" : session?.runtime === "claude" ? "工具调用后或本轮结束后读到" : "插入当前回合";
-  const placeholder = remoteSub
+  const placeholder = draftOnly ? "可以先写好要求，恢复主控后再发送。"
+    : remoteSub
     ? "子 agent 不能单独接收消息，请在父会话里继续。"
     : blocked
       ? `${blocked}${readOnly ? "" : "（可以先写好）"}`
@@ -1192,12 +1197,17 @@ ${d}` : restored));
           {!readOnly && !isRemote && <ContextHint link={link} session={session} context={stats.context} items={items} busy={generating || compacting} onCompact={() => void runCommand(COMPACT, "")} />}
           {!archived && onDelivery && !readOnly && !blocked && <MessageQueue key={"queue:" + session.id} items={items} sessionId={session.id} link={link} remote={isRemote} onSend={id => deliver(id, "now")} onError={onError} />}
           {composerNotice}
+          {draftOnly && paused && task && <div className="wake-bar lead-change" data-kind="limit" role="group" aria-label="主控已暂停">
+            <span className="wake-bar-dot" aria-hidden="true" />
+            <div className="lead-change-copy" title={paused.reason}><strong>主控已暂停</strong><span>恢复后会处理排队消息，草稿需手动发送。</span></div>
+            <ResumeLeadButton link={link} taskId={task.id} term={paused} draftPending={!!draft.trim() || !attach.empty} />
+          </div>}
           {botReply.receipt && leadDirectory && <ReplyReceipt sent={botReply.receipt} open={leadDirectory.onTask} close={botReply.clearReceipt}/>}
           {!archived && !botChat && goal.goal && <SessionGoalBar key={"goal:" + session.id} control={goal} disabled={readOnly || !!blocked} />}
           {!archived && !botChat && generating && session.runtime === "codex" && <PersistentTimer items={items} effort={session.options.effort} />}
           {collaboration.jumpBar}
           {!archived && (
-          <div className={`composer-card${readOnly ? " disabled" : ""}${dragging ? " dropping" : ""}`}>
+          <div className={`composer-card${readOnly && !draftOnly ? " disabled" : ""}${dragging ? " dropping" : ""}`}>
             {goalMode && !isRevising && <div className="goal-tag-row">
               <GoalTag disabled={goal.draft.busy} onCancel={() => setGoalMode(false)} />
               {(goal.capabilities.tokenBudget || goal.capabilities.roundBudget) && <label>
@@ -1214,7 +1224,7 @@ ${d}` : restored));
               {commitPick.push ? "快速提交 · 提交、合并并推送" : "快速提交 · 提交、合并，不推送"}
             </div>}
             {!isRevising && !goalMode && canMentionBot && !chain && <RecipientNotice text={draft} bots={availableBots} bound={botTargets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend || sendingBot} plain={() => void send()} />}
-            {chain ? <div className="composer-notice coordinated-message" role="status">{direct?.jobs ? "发送后按顺序派卡 · 全部只读" : direct ? "发送后按顺序派卡 · 修复与验证 → "+(direct.push?"提交并推送同名分支":"仅本地提交")+direct.releases.map(r=>" → 公开发布 "+r.product+" "+r.version+(r.promote?" 正式版":" 测试版")).join("") : "发送后自动安排接力，前一步验收后再启动下一步。"}</div> : botTargets.preview}
+            {chain && (!direct || direct.jobs) ? null : chain ? <div className="composer-notice coordinated-message" role="status">{direct?.jobs ? "发送后按顺序派卡 · 全部只读" : direct ? "发送后按顺序派卡 · 修复与验证 → "+(direct.push?"提交并推送同名分支":"仅本地提交")+direct.releases.map(r=>" → 公开发布 "+r.product+" "+r.version+(r.promote?" 正式版":" 测试版")).join("") : "发送后自动安排接力，前一步验收后再启动下一步。"}</div> : botTargets.preview}
             {preview.notice(previewAssignment)}
             {canOpenTicket && localTicketBot && !botTargets.recipients.length && !chain && !goalMode && !isRevising && !preview.prepared && <DispatchBar bot={localTicketBot} assignment={assignment} />}
             {!botTargets.input.botMentions.length && homeWork.hint}
@@ -1241,7 +1251,7 @@ ${d}` : restored));
                 dropBot={goalMode || isRevising || sendingBot ? undefined : mentions.dropBot}
                 skills={slash.skills}
                 onOpenSkill={slash.openSkill}
-                disabled={readOnly || assignment.busy || (goalMode && goal.draft.busy)}
+                disabled={readOnly && !draftOnly || assignment.busy || (goalMode && goal.draft.busy)}
                 rows={2}
                 placeholder={assignment.active ? "输入任务要求，发送后创建任务" : goalMode && !isRevising ? goal.goal ? "输入新目标，发送后将替换当前目标并继续执行。" : "描述要完成的目标，发送后会持续执行。" : activeSuggestion ? "" : placeholder}
                 onKeyDown={(e) => {
@@ -1334,6 +1344,7 @@ ${d}` : restored));
                     <IconStop />
                   </button>
                 )}
+                {chain && (!direct || direct.jobs) && <small className="bot-relay-label" role="status" title="前一步验收后再启动下一步">顺序接力{direct?.jobs ? " · 只读" : ""}</small>}
                 <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}
                   onPreview={previewAssignment} onSend={() => void send()}
                   disabled={!canSend || preview.changed || (dispatchCount > 0 && (sendingBot || !botTargets.requestText(draft)))}

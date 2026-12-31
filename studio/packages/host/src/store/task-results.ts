@@ -42,6 +42,7 @@ export function deliveryRows(store: Store, taskId: Id) {
     const tree = r.worktrees?.find(t => t.taskId === taskId && t.sessionId === r.sessionId);
     return {
       id: r.id, taskId, sessionId: r.sessionId, createdAt: r.createdAt, state: r.state,
+      ...(r.botDelivery && { botDelivery: { ...r.botDelivery } }),
       workspaceId: tree?.workspaceId ?? source?.workspaceId, cwd: tree?.cwd, turnItemId: source?.turnItemId,
       version: index + 1, latest: index === reports.length - 1, withdrawn: r.withdrawn,
       reopened: r.reopened || reopenedCompletion(r) ? true as const : undefined,

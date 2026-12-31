@@ -60,6 +60,7 @@ declare global {
         closeCard(id: string): void;
         onCardClosed(cb: (id: string) => void): () => void;
         show(id: string, target: { projectId?: string; itemId?: string }, region: TeamBoardRegion, theme: TeamBoardTheme): Promise<boolean>;
+        preview?(id: string): Promise<string | undefined>;
         position(id: string, region: TeamBoardRegion, visible: boolean, theme: TeamBoardTheme): void;
         reload(id: string): void;
         hide(id: string): void;

@@ -159,7 +159,7 @@ function restoreStreamingText(fetched: readonly SessionItem[], current: readonly
 export function subscribeSessionItems(
   sessionId: string,
   readItems: () => Promise<readonly SessionItem[]>,
-  onPublish: (items: readonly SessionItem[], earlier?: EarlierItems) => void,
+  onPublish: (items: readonly SessionItem[], earlier: EarlierItems | undefined, ready: boolean) => void,
   onError: (error: string, retry: () => void) => void,
   pages?: HistoryPages,
 ): () => void {
@@ -177,7 +177,7 @@ export function subscribeSessionItems(
   // Keep out-of-page plans in the subscription for live updates and paging deduplication.
   // Only expose them as normal rows once their own page has been loaded.
   const publish = (rows: readonly SessionItem[], older = earlier) => {
-    if (!older || !before || !outsidePlans.size) return onPublish(rows, older);
+    if (!older || !before || !outsidePlans.size) return onPublish(rows, older, loaded);
     const boundary = before;
     let plan: SessionItem | undefined;
     const visible = rows.filter(row => {
@@ -185,7 +185,7 @@ export function subscribeSessionItems(
       if (readExecutionPlan(row)) plan = row;
       return false;
     });
-    onPublish(visible, plan ? { ...older, plan } : older);
+    onPublish(visible, plan ? { ...older, plan } : older, loaded);
   };
   let items = emptyItems;
   const recent = pages?.recent, link = pages?.link;
@@ -351,7 +351,7 @@ export function subscribeSessionItems(
 /** `tail`: only the last that many items, and those that come after (Focus: a session's latest, 2026-10-24). */
 export function useSessionItems(link: HostLink, sessionId: string | null, tail?: number, paged = false, keep?: string) {
   const { url, token } = link;
-  const [state, setState] = useState<{ link: HostLink; sessionId: string; tail: number | undefined; items: readonly SessionItem[]; error: string | null; earlier: EarlierItems | undefined }>();
+  const [state, setState] = useState<{ link: HostLink; sessionId: string; tail: number | undefined; items: readonly SessionItem[]; ready: boolean; error: string | null; earlier: EarlierItems | undefined }>();
 
   // Start history before the child panels' passive effects compete for Host connections.
   // On a return visit, commit the preview before painting the empty conversation.
@@ -361,17 +361,17 @@ export function useSessionItems(link: HostLink, sessionId: string | null, tail?:
     return subscribeSessionItems(
       sessionId,
       () => call(link, "GET /api/sessions/:id/items", { id: sessionId }, undefined, tail ? { tail: String(tail), ...(paged ? { includePlan: "1" } : {}) } : undefined),
-      (items, earlier) => setState({ link, sessionId, tail, items, earlier, error: null }),
+      (items, earlier, ready) => setState({ link, sessionId, tail, items, earlier, ready, error: null }),
       (error, retry) => setState((prev) => {
         const same = prev?.link.url === url && prev.link.token === token && prev.sessionId === sessionId && prev.tail === tail;
         const earlier = same && prev.earlier ? { ...prev.earlier, loading: false, error, load: retry } : undefined;
-        return { link, sessionId, tail, error, earlier, items: same ? prev.items : emptyItems };
+        return { link, sessionId, tail, error, earlier, ready: false, items: same ? prev.items : emptyItems };
       }),
       paged && tail ? { size: tail, recent: recentHistory, link, ...(keep ? { keep } : {}), read: (before) => call(link, "GET /api/sessions/:id/items", { id: sessionId }, undefined, { tail: String(tail), before: String(before) }) } : undefined,
     );
   }, [url, token, sessionId, tail, paged, keep]);
 
   return state?.link.url === url && state.link.token === token && state.sessionId === sessionId && state.tail === tail
-    ? { items: state.items, error: state.error, earlier: state.earlier }
-    : { items: emptyItems, error: null, earlier: undefined };
+    ? { items: state.items, error: state.error, earlier: state.earlier, ready: state.ready }
+    : { items: emptyItems, error: null, earlier: undefined, ready: false };
 }

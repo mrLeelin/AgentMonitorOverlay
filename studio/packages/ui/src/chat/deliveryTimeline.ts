@@ -6,6 +6,8 @@ export interface TranscriptDeliveryCard {
   /** Submission time, not the time of the most recent review. */
   at: string;
   turnItemId?: string;
+  /** A requested card may be outside the drawn turns or the loaded history. */
+  reveal?: boolean;
   /** A still actionable request remains reachable when its original turn is outside the loaded history. */
   pending?: boolean;
   requestFor?: string;
@@ -33,7 +35,10 @@ export function deliveryTimeline(segments: readonly Segment[], cards: readonly T
   }
   for (const { card } of ordered) {
     // Bot conversations can receive a delivery from another session, with only the timestamp in common.
-    const index = (card.turnItemId ? turns.get(card.turnItemId) : undefined) ?? byTime.get(card.id) ?? segments.length - 1;
+    // Attached requests were removed by Transcript. A remaining live question needs a
+    // visible fallback even when the original turn precedes the local render window.
+    const index = card.pending && card.requestFor ? segments.length - 1 :
+      (card.turnItemId ? turns.get(card.turnItemId) : undefined) ?? byTime.get(card.id) ?? segments.length - 1;
     if (index < 0 && earlier && !card.pending) continue;
     const slot = slots.get(index);
     if (slot) slot.push(card);

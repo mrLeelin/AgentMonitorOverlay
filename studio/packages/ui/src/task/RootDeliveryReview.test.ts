@@ -37,6 +37,14 @@ const makeDelivery = (root: Task, tasks: Task[], results: TaskResult[], fields: 
 };
 
 describe("root acceptance gates", () => {
+  it("distinguishes a local adoption from discarding the same delivery without acceptance", () => {
+    const base = { fileCount: 1, digest: "source" };
+    expect(rootResultStatusBadge(makeResult({ state: "manual", botDelivery: { ...base, status: "discarded" } }))).toEqual({ tone: "idle", text: "已放弃" });
+    expect(rootResultStatusBadge(makeResult({ state: "accepted", reviewedBy: "user", botDelivery: { ...base, status: "adopted" } }))).toEqual({ tone: "accepted", text: "已采用" });
+    expect(rootResultStatusBadge(makeResult({ state: "returned", botDelivery: { ...base, status: "pending" } })).text).toBe("已退回修改");
+    expect(rootResultStatusBadge(makeResult({ state: "returned", reopened: true, botDelivery: { ...base, status: "adopted" } })).text).toBe("重开前的交付");
+    expect(rootResultStatusBadge(makeResult({ state: "manual" })).text).toBe("用户手动完成");
+  });
   const root = makeTask({ id: "root", title: "主控", lead: true });
   const child = makeTask({ id: "child", title: "执行", managerTaskId: root.id, column: "done" });
   const accepted = makeResult({ id: "child-v1", taskId: child.id, managerTaskId: root.id, state: "accepted", reviewedBy: "manager" });
@@ -222,6 +230,7 @@ describe("deriveRootDelivery", () => {
     const accepted = { state: "accepted" as const, review: "通过", reviewedAt: "2026-12-15T03:35:09Z" };
     const previous = makeResult({ state: "returned", review: "交付后任务重新开始，须重新提交验证和验收。", userReview: accepted, managerTaskId: null });
     expect(rootResultStatusBadge(previous).text).toBe("重开前的交付");
+    expect(rootResultStatusBadge({ ...previous, reopened: true, userReview: undefined }).text).toBe("重开前的交付");
     expect(rootResultStatusBadge({ ...previous, state: "manual" }).text).toBe("用户手动完成");
   });
 

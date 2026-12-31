@@ -26,7 +26,8 @@ import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutio
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
-import { directTaskCwd, rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
+import { directTaskCwd, personalBotCheckout, rememberDirectWorktree, rollbackDirectCheckout } from "../checkout/registry.js";
+import { assertBotTreeAvailable } from "../checkout/bot-delivery-state.js";
 import { checkCheckoutMode, resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
@@ -44,7 +45,7 @@ type TodoMention = (sessionId: Id, images: readonly Id[], check: () => void) => 
 type SessionOwner = { taskId: Id | null; topicId: Id | null; peerMode?: SessionOptions["executionMode"]; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: { id: Id; report: boolean; automatic?: boolean }; onPeerCreated?: (id: Id) => void; todoMention?: TodoMention; collaboration?: CommunicationSpec };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
-type CreateTaskInput = NewTaskInput & { [assignmentContext]?: CommunicationSpec };
+type CreateTaskInput = NewTaskInput & { [assignmentContext]?: CommunicationSpec; [personalBotCheckout]?: true };
 // Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
 type FirstMessage = {
   collaboration?: CommunicationSpec;
@@ -419,7 +420,9 @@ export class TasksFeature extends Feature<TaskDependencies> {
       }
     }
     const plannedMode = setting?.mode ?? (localLead ? undefined : executor?.options.executionMode ?? (input.managerTaskId && isTaskEffectivelyReadOnly(this.store, input.managerTaskId) ? "read-only" : projectExecutionRule(this.store, workspace.id)?.mode));
-    if (plannedMode === "read-only" && (input.worktree !== undefined || input.leadBranch !== undefined || input.leadWorktree === true)) {
+    // A person can prepare a pinned checkout before a read-only Bot starts. This does not grant the Bot write access.
+    const personalTree = fromPerson && executor && input[personalBotCheckout] && !input.managerTaskId && input.worktree?.commit && !input.worktree.branch;
+    if (plannedMode === "read-only" && ((input.worktree !== undefined && !personalTree) || input.leadBranch !== undefined || input.leadWorktree === true)) {
       throw new HostError("read_only", "只读任务不能自行切换分支或新建工作树。");
     }
     const leadBranch = input.leadBranch;
@@ -740,7 +743,9 @@ export class TasksFeature extends Feature<TaskDependencies> {
     if (patch.column === "done" && current.lead && !current.managerTaskId && (current.leadMode === "local" || assignments.currentTerm(id))) {
       const result = this.latestDelivery(id);
       const moveOnly = personMove && !result && !plane && this.deliveryMode(current) && !this.store.getKv(DELIVERY_MODE_PREFIX + id)?.value.endsWith(":strict");
-      if (!moveOnly && result?.state !== "manual" && result?.state !== "delivered" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
+      const automatic = !personMove && plane?.rootTaskId === id && plane.approved && result?.reviewedBy === "automation" &&
+        result.automaticReview?.jobId === plane.jobId && result.automaticReview.planHash === plane.planHash && result.planePlanHash === plane.planHash;
+      if (!moveOnly && result?.state !== "manual" && result?.state !== "delivered" && (result?.state !== "accepted" || (result.reviewedBy !== "user" && !automatic))) throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
     }
     if (assignments.currentTerm(id) && (patch.lead === false || nextTopic !== current.topicId || nextWorkspace !== current.workspaceId)) {
       throw new HostError("conflict", "已有机器人任期，请在主控卡处理任期后再调整任务范围。");
@@ -1267,6 +1272,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
   private async startPreparedSession({ commitResume, todoMention, collaboration, onPeerCreated, ...owner }: SessionOwner & { commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
+    const binding = original && assertBotTreeAvailable(this.store, original);
     const executor = taskExecutor(this.store, owner.taskId);
     const personal = fromPerson && original && !original.lead && !executor && !original.botId &&
       !owner.managedPeer && !owner.delegatedBy && !input.resumeFrom && !taskExecutionPermission(this.store, original.id) && !isWorkOrderTask(this.store, original.id);
@@ -1355,7 +1361,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     }
     // A holder change archives all former sessions, including the only evidence of a manually allocated checkout.
     // Prefer the current holder's roots. Taking the Bot off leaves only archived roots until the person starts again.
-    if (!cwd && original && !original.lead && !plane && workspace.id === original.workspaceId && (holderSwitch(this.store, original.id)?.generation ?? 1) > 1) {
+    if (!cwd && original && !original.lead && !plane && workspace.id === original.workspaceId && (binding || (holderSwitch(this.store, original.id)?.generation ?? 1) > 1)) {
       const roots = this.store.listSessions({ taskId: original.id }).filter((s) => s.workspaceId === workspace.id && s.kind === "main" && !s.parentId);
       const live = roots.filter((s) => !s.archivedAt);
       const selected = live.length ? live : roots;
@@ -1365,6 +1371,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
         directRoots = selected;
       }
     }
+    if (binding && (!cwd || cwd === workspace.path || workspace.id !== binding.workspaceId || binding.cwd && binding.cwd !== cwd))
+      throw new HostError("conflict", "机器人开发任务须继续使用原工作目录，请核对工作树。");
     check();
     // Scheduled starts and task-plan messages also pass through here. Only the Studio route
     // attests that the first message came from the person, never a field on the request body.
