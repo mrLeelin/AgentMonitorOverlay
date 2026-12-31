@@ -285,7 +285,6 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
       mrGroup.add(mrGlassFront, mrGlassRight, mrDoor, mrFrameTop1, mrFrameTop2, mTable, mLeg, mScreen);
       root.add(mrGroup);
 
-      officeLights.push(furnishBoss(root,glassMat));
       if (floorNum === 1) {
         const gateL = new T.Mesh(new T.BoxGeometry(0.18, 0.9, 0.65), metalMat);
         gateL.position.set(-4.75, 0.45, 4.4);
@@ -344,6 +343,8 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
     officeLights.push(leisure.light);
     scene.add(root);
     const robots=robotFactory();
+    const boss=furnishBoss(root,glassMat,robots);
+    officeLights.push(boss.light);
     const actors=members.map(({id,slot,color})=>{
       const seat=placement(slot);
       const bot=new T.Group();
@@ -383,5 +384,5 @@ export function furnish(scene:T.Scene, names:readonly string[], members:readonly
       bot.add(shadeNode);
       return { ...model,bot,screen,mug,shadeNode,lamp:deskLamp(root,slot),chopsticks,cheers };
     });
-    return {actors,displays,reviewScreens:[review],expressions:robots.expressions,officeLights,fixtures,leisure,city,awards,meals};
+    return {actors,boss,displays,reviewScreens:[review],expressions:robots.expressions,officeLights,fixtures,leisure,city,awards,meals};
 }

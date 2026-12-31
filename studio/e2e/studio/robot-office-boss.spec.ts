@@ -4,6 +4,7 @@ import { project, workbench } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 test("老板办公室随本人决定更新来访者，入座查看和重新进入不改变工作", async () => {
+  test.setTimeout(150_000);
   const studio=await launchStudio();
   const {app,page,api}=studio;
   try {
@@ -29,8 +30,11 @@ test("老板办公室随本人决定更新来访者，入座查看和重新进�
     await enter.click();
     await expect(button("进入 公共办公区")).toBeVisible({timeout:15000});
     const room=office.locator("[data-boss]");
+    const world=office.locator("canvas.world");
     const arrivals=office.locator('[data-place="boss"]');
     const read=async (expected:StudioBot[])=>{
+      await expect(office.locator("[data-resident]")).toHaveCount(2);
+      await expect(button("团队与工位").locator("b")).toHaveText("2");
       await expect(room.locator("b")).toHaveCount(expected.length?1:0);
       if(expected.length)await expect(room.locator("b")).toHaveText(String(expected.length));
       await expect(arrivals).toHaveCount(expected.length,{timeout:20000});
@@ -46,12 +50,21 @@ test("老板办公室随本人决定更新来访者，入座查看和重新进�
     await capture("overview");
     await room.click();
     await page.waitForTimeout(1300);
+    await expect(world).toHaveAttribute("data-owner","reading");
     await capture("room");
-    await button("入座").click();
-    await expect(button("离座")).toBeVisible();
+    await expect(world).toHaveAttribute("data-owner","coffee",{timeout:20000});
+    await capture("coffee");
+    await expect(world).toHaveAttribute("data-owner","stretch",{timeout:25000});
+    await capture("stretch");
     const first=await request(a,"大厅用暖色吗？");
     await expect(button("需要你 1")).toBeVisible({timeout:25000});
     await read([a]);
+    await expect(world).toHaveAttribute("data-owner","listening");
+    await page.waitForTimeout(900);
+    await capture("greeting");
+    await button("入座").click();
+    await expect(button("离座")).toBeVisible();
+    await expect(world).toHaveAttribute("data-owner","seated");
     await page.waitForTimeout(600);
     await capture("one");
     const second=await request(b,"窗外可以种树吗？");
@@ -69,6 +82,9 @@ test("老板办公室随本人决定更新来访者，入座查看和重新进�
     await expect(button("离座")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(button("入座")).toBeVisible();
+    await expect(world).toHaveAttribute("data-owner","listening");
+    await page.waitForTimeout(1200);
+    await capture("listening");
     await button("夜间灯光").click();
     await page.waitForTimeout(1100);
     await capture("evening");
@@ -85,7 +101,11 @@ test("老板办公室随本人决定更新来访者，入座查看和重新进�
     await expect(room).toBeVisible();
     await room.click();
     await read([b]);
+    await expect(world).toHaveAttribute("data-owner","listening");
+    await page.waitForTimeout(800);
+    await capture("single-visitor");
     await button("入座").click();
+    await expect(world).toHaveAttribute("data-owner","seated");
     await page.waitForTimeout(600);
     await capture("reopened");
     await button("查看工位 晴天").click();
@@ -101,6 +121,14 @@ test("老板办公室随本人决定更新来访者，入座查看和重新进�
     await expect(office.locator('[data-place="desk"]')).toHaveCount(2,{timeout:18000});
     await expect(button("需要你 1")).toHaveCount(0);
     await button("离座").click();
+    await expect(world).toHaveAttribute("data-owner","reading");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await button("入座").click();
+    await expect(world).toHaveAttribute("data-owner","seated");
+    await page.keyboard.press("Escape");
+    await expect(world).toHaveAttribute("data-owner","reading");
+    await page.waitForTimeout(300);
+    await capture("returned");
     await page.keyboard.press("Escape");
     await expect(room).toBeVisible();
   } finally { await studio.close(); }

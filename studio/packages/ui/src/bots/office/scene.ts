@@ -79,7 +79,7 @@ function monitor(screen:T.MeshBasicMaterial|T.MeshStandardMaterial, row:Resident
 
 export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>SceneState,select:(id:string)=>void,fail:()=>void,leaveWalk:()=>void) {
   const scene=new T.Scene();
-  const {actors,displays,reviewScreens,expressions,officeLights,fixtures,leisure,city,awards,meals}=furnish(scene,names,read().rows,read().page);
+  const {actors,boss,displays,reviewScreens,expressions,officeLights,fixtures,leisure,city,awards,meals}=furnish(scene,names,read().rows,read().page);
   const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:"high-performance"});
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=T.PCFSoftShadowMap;
@@ -240,9 +240,14 @@ export function mountScene(canvas:HTMLCanvasElement,names:string[],read:()=>Scen
       leisure.shade.material.emissiveIntensity=city.visible?0:.85;
       fill.intensity=city.visible?.19:.45;
       officeLights.forEach(l=>l.intensity=p.lamp);
+      if(city.visible)boss.light.intensity=.78;
       fixtures.forEach(m=>{m.material.emissiveIntensity=p.bar;m.material.color.setHex(city.visible?0x484e67:0xfff7e8)});
     }
     const states=motions.map((move,i)=>move(s.trips.get(s.rows[i]!.id),dt,reduced.matches));
+    const visitors=states.filter(a=>a.place==="boss");
+    const visitor=visitors.length?visitors[Math.floor(t/4)%visitors.length]:undefined;
+    const bossState=boss.animate(t,dt,s.mode==="入座",reduced.matches,visitor?.position);
+    if(canvas.dataset.owner!==bossState)canvas.dataset.owner=bossState;
     const catState=kitty.animate(s,t,dt,reduced.matches,states.some(a=>a.place==="pet"));
     if(canvas.dataset.cat!==catState)canvas.dataset.cat=catState;
     meals(t,states.some(a=>a.place==="noodles"),states.some(a=>a.place==="takeout"));

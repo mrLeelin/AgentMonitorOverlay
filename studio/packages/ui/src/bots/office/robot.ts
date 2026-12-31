@@ -121,15 +121,26 @@ export function robotFactory() {
     root.add(mesh);
   }
 
-  function build(bot:T.Group,id:string,paint:string) {
-    const hat = outfit(id);
-    const accent = accents[styles.indexOf(hat)]!;
+  function assemble(bot:T.Group,hat:typeof styles[number] | "boss",paint:string) {
+    const boss=hat==="boss";
+    const accent = boss ? 0xf4b54b : accents[styles.indexOf(hat)]!;
     const rig = joint(bot,0,0,0);
     rig.scale.setScalar(1.8);
     box(rig,paint,0,.425,0,.428,.423,.357,.155);
-    box(rig,white,0,.415,.119,.322,.285,.149,.069);
-    box(rig,ink,0,.445,.194,.136,.068,.019,.009);
-    box(rig,jade,0,.445,.205,.082,.022,.008,.004);
+    if(boss){
+      box(rig,white,0,.49,.15,.225,.255,.082,.037);
+      for(const s of [-1,1]){
+        box(rig,0x375374,s*.119,.455,.179,.105,.296,.045,.018).rotation.z=-s*.39;
+        box(rig,white,s*.067,.575,.204,.082,.078,.025,.01).rotation.z=s*.63;
+      }
+      box(rig,accent,0,.552,.221,.078,.075,.038,.016).rotation.z=Math.PI/4;
+      box(rig,accent,0,.447,.22,.069,.16,.034,.015);
+      box(rig,accent,0,.374,.22,.057,.057,.032,.01).rotation.z=Math.PI/4;
+    }else{
+      box(rig,white,0,.415,.119,.322,.285,.149,.069);
+      box(rig,ink,0,.445,.194,.136,.068,.019,.009);
+      box(rig,jade,0,.445,.205,.082,.022,.008,.004);
+    }
     box(rig,accent,0,.419,-.161,.29,.263,.117,.057);
     box(rig,ink,0,.608,0,.285,.114,.259,.043);
     const head = joint(bot,0,1.6326,0);
@@ -149,7 +160,16 @@ export function robotFactory() {
       oval(ear,white,s*.078,0,0,.022,.075,.075);
       oval(ear,jade,s*.098,0,0,.009,.038,.038);
     }
-    if (hat === 'beret') {
+    if (boss) {
+      for(const s of [-1,1]){
+        const frame=part(head,new T.TorusGeometry(.102,.011,8,36),accent,s*.123,.006,.344);
+        frame.scale.set(1.06,.84,1);
+        frame.rotation.y=s*.08;
+        box(head,accent,s*.123,.084,.342,.144,.019,.022,.008);
+        box(head,accent,s*.278,.041,.282,.019,.022,.15,.008).rotation.y=-s*.57;
+      }
+      box(head,accent,0,.025,.354,.05,.018,.02,.008);
+    } else if (hat === 'beret') {
       const cap=joint(head,-.025,.279,0);cap.rotation.z=.18;
       oval(cap,accent,0,0,0,.334,.112,.287);
       oval(cap,ink,0,.111,0,.024,.033,.024);
@@ -193,9 +213,9 @@ export function robotFactory() {
       arm.scale.setScalar(1.8);
       arm.rotation.z=dir*.15;
       oval(arm,ink,0,0,0,.077,.077,.077);
-      box(arm,white,0,-.079,.013,.15,.207,.164,.073);
+      box(arm,boss?paint:white,0,-.079,.013,.15,.207,.164,.073);
       oval(arm,accent,0,-.154,.018,.078,.045,.077);
-      oval(arm,paint,0,-.211,.044,.076,.078,.081);
+      oval(arm,boss?white:paint,0,-.211,.044,.076,.078,.081);
       bake(arm,"arm/"+paint+"/"+hat);
       return arm;
     });
@@ -210,5 +230,9 @@ export function robotFactory() {
     });
     return { rig, head, arms, legs, face };
   }
-  return { build, expressions };
+  return {
+    build:(bot:T.Group,id:string,paint:string)=>assemble(bot,outfit(id),paint),
+    buildBoss:(bot:T.Group)=>assemble(bot,"boss","#172b45"),
+    expressions
+  };
 }

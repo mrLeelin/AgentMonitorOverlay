@@ -1,8 +1,9 @@
 import * as T from "three";
 import { bossDesk } from "./floor.js";
 import { furniture } from "./leisure.js";
+import type { robotFactory } from "./robot.js";
 
-export function furnishBoss(root:T.Group,glass:T.Material) {
+export function furnishBoss(root:T.Group,glass:T.Material,robots:ReturnType<typeof robotFactory>) {
   const {box,cylinder,group,part}=furniture(root);
   const room=group(bossDesk);
   room.rotation.y=Math.PI/2;
@@ -45,8 +46,8 @@ export function furnishBoss(root:T.Group,glass:T.Material) {
   g.fillText("老板办公室",384,130);g.font="bold 45px sans-serif";g.fillText("A M O   ·   S T U D I O",384,217);
   const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;
   const sign=new T.Mesh(new T.PlaneGeometry(1.86,.62),new T.MeshBasicMaterial({map:tex,transparent:true}));
-  sign.position.set(0,2.05,-1.379);room.add(sign);
-  // Empty high-back chair, desk blotter and a brass banker's lamp.
+  sign.position.set(0,2.245,-1.379);room.add(sign);
+  // High-back chair, desk blotter and a brass banker's lamp.
   cylinder(room,ink,0,.16,-.88,.39,.09);
   cylinder(room,brass,0,.32,-.88,.08,.26);
   box(room,leather,0,.53,-.88,.83,.19,.71,.09);
@@ -62,8 +63,9 @@ export function furnishBoss(root:T.Group,glass:T.Material) {
   box(room,brass,0,.55,.4,.39,.04,.015);
   box(room,oak,0,.93,0,2.8,.14,1,.06);
   box(room,green,0,1.01,0,1.29,.02,.72,.01);
-  const note=new T.Group();
-  note.position.set(-.08,1.027,0);note.rotation.y=.12;room.add(note);
+  const page=new T.Group(),note=new T.Group();
+  page.position.set(-.08,1.027,-.25);room.add(page);
+  note.position.z=.25;page.add(note);
   box(note,ivory,0,0,0,.38,.012,.5);
   box(note,green,.085,.007,.18,.13,.002,.029);
   for(let i=0;i<4;i++){
@@ -78,9 +80,58 @@ export function furnishBoss(root:T.Group,glass:T.Material) {
   const lamp=box(room,0x18a480,-1,1.47,0,.51,.18,.24,.08);
   lamp.material.emissive.setHex(0x006643);
   box(room,ivory,-1,1.38,0,.42,.025,.17).material.emissive.setHex(0xffcd75);
-  cylinder(room,ivory,.91,1.12,-.06,.091,.24,.115);
-  cylinder(room,walnut,.91,1.244,-.06,.098,.01);
+  const cup=new T.Group();room.add(cup);
+  cylinder(cup,ivory,0,0,0,.091,.24,.115);
+  cylinder(cup,walnut,0,.124,0,.098,.01);
   const light=new T.PointLight(0xffd599,.25,5,1.6);
-  light.position.set(-.55,2.32,.23);room.add(light);
-  return light;
+  light.position.set(-.62,2.08,-.02);room.add(light);
+  // The owner belongs to the room, never to the list of selectable employees.
+  const boss=new T.Group();room.add(boss);
+  boss.position.set(0,.55,-.78);
+  const size=1.24;
+  boss.scale.setScalar(size/1.8);
+  const {rig,head,arms,legs,face}=robots.buildBoss(boss);
+  rig.scale.y=2.04;
+  for(const leg of legs)leg.position.set(leg.position.x,.14,.33);
+  const down=new T.Vector3(0,-1,0),reach=new T.Vector3();
+  function hand(i:number,x:number,y:number,z:number){
+    const arm=arms[i]!;
+    arm.position.set(i?.394:-.394,.94,.11);
+    reach.set(x,y-boss.position.y,z-boss.position.z).multiplyScalar(1.8/size).sub(arm.position);
+    arm.scale.y=reach.length()/.211;
+    arm.quaternion.setFromUnitVectors(down,reach.normalize());
+  }
+  const gesture=(time:number,start:number,end:number)=>T.MathUtils.smoothstep(time,start,start+1)*(1-T.MathUtils.smoothstep(time,end-1,end));
+  let idle=0,read=1,drink=0,stretch=0,grip=0,yaw=0;
+  function animate(t:number,dt:number,seated:boolean,reduced:boolean,visitor?:{x:number;z:number}){
+    boss.visible=!seated;
+    const still=seated||reduced;
+    const ease=still?1:1-Math.exp(-dt*6);
+    const turn=visitor?Math.atan2(bossDesk.z-visitor.z,visitor.x-bossDesk.x-boss.position.z):0;
+    yaw+=(turn-yaw)*ease;
+    idle=still||visitor?0:(idle+dt)%30;
+    // A visitor can interrupt any pose. Set the cup down before releasing it.
+    drink+=(gesture(idle,6,10)-drink)*ease;
+    grip+=(Math.max(gesture(idle,5,11),Math.min(1,drink*5))-grip)*ease;
+    stretch+=(gesture(idle,16,19)-stretch)*ease;
+    const reading=seated||visitor?0:1-gesture(idle,5,11)-gesture(idle,15,20);
+    read+=(reading-read)*ease;
+    const nod=still||!visitor?0:Math.max(0,Math.sin(t*1.55))**8;
+    head.position.y=1.69+.055*stretch;
+    const tilt=.26*read+.11*(1-read)+.16*nod-.18*drink-.31*stretch;
+    head.rotation.set(tilt,yaw,still?0:.035*read*Math.sin(t*1.1),"YXZ");
+    face.material=!still&&t%4.6>4.45?robots.expressions.blink:stretch>.5||nod>.5?robots.expressions.happy:robots.expressions.normal;
+    page.rotation.x=-.79*read;
+    page.position.set(-.08+.08*read,1.027+.068*read,-.25-.055*read);
+    cup.position.set(seated?.91:.51-.46*drink,1.12+.35*drink,seated?-.06:-.27+.061*drink);
+    cup.rotation.x=-.44*drink;
+    if(seated)return "seated";
+    for(const i of [0,1]){
+      const side=i?1:-1,hold=i*grip;
+      hand(i,side*(.33-.1*read+.21*stretch)*(1-hold)+(cup.position.x+.14)*hold,
+        1.075+.09*read+.55*stretch+hold*(cup.position.y-1.075),-.258-.42*stretch+.05*drink*hold);
+    }
+    return visitor?"listening":drink>.95?"coffee":stretch>.95?"stretch":"reading";
+  }
+  return {light,animate};
 }
