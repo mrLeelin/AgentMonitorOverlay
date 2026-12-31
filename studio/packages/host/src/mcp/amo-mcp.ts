@@ -19,11 +19,11 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   const session = caller ? service.store.getSession(caller.sessionId) : null;
   const dsh = session?.runtime === "dsh";
   const lead = leadCatalog(service, caller);
-  const instructions = botOnly || isBotCaller(service, caller) ? botInstructions(service.hasTeamPlatform) : dsh && caller ? dshInstructions(service, caller.sessionId, connecting) : amoInstructions(service);
-  const server = new McpServer({ name: AMO_MCP_NAME, version: "0.5.0" }, { instructions });
   const prompted = new Set<string>(PROMPTED_WRITE_TOOLS);
-  for (const t of amoToolsFor(service, caller, botOnly, discovery)) {
-    if (dsh && prompted.has(t.name) && !(lead && t.autoApprove)) continue;
+  const tools = amoToolsFor(service, caller, botOnly, discovery).filter(t=>!dsh || !prompted.has(t.name) || (lead && t.autoApprove));
+  const instructions = botOnly || isBotCaller(service, caller) ? botInstructions(service.hasTeamPlatform,tools) : dsh && caller ? dshInstructions(service, caller.sessionId, connecting) : amoInstructions(service);
+  const server = new McpServer({ name: AMO_MCP_NAME, version: "0.5.0" }, { instructions });
+  for (const t of tools) {
     const annotations = { readOnlyHint: t.readOnly, destructiveHint: t.name === "task_archive" || t.name === "topic_archive", openWorldHint: t.name === "view_image" || t.name === "gorilla_people_find" || t.name === "gorilla_dm_send" || t.name === "gorilla_group_members" || t.name === "gorilla_group_send" || t.name === "gorilla_group_watch" || t.name.startsWith("team_task_") };
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>, extra) => timeSync(`MCP ${t.name}`, () => t.run(args, extra.signal)));
   }

@@ -272,7 +272,9 @@ export class BotWork {
     const message = directWorkMessage(this.store, sessionId);
     const row = this.store.db.prepare("SELECT id FROM studio_bots WHERE home_session_id = ?").get(sessionId) as { id: Id } | undefined;
     if (!message || !row || !this.bots.localPeerTask(this.store.getSession(sessionId)?.taskId ?? null)) throw new HostError("read_only", "请在本机主聊天直接交代工作。转发、群聊和其他设备不能使用此入口。");
-    return { bot: this.principal(row.id), message };
+    const bot = this.principal(row.id);
+    this.assertActive(bot);
+    return { bot, message };
   }
 
   private assertActive(bot: Principal) {
@@ -985,7 +987,7 @@ export class BotWork {
     }));
   }
 
-  board(id: Id, options: { search?: string; workspaceId?: string; taskId?: string; offset?: number; onlyWatches?: boolean } = {}): BotWorkBoard {
+  board(id: Id, options: { search?: string; workspaceId?: string; taskId?: string; offset?: number; onlyWatches?: boolean; versioned?: boolean } = {}): BotWorkBoard & { revision?: string } {
     const bot = this.principal(id);
     const saved = this.read(id);
     const projects = this.store.listWorkspaces().filter(w => botCanSeeProject(bot, w)).map(w => ({
@@ -1037,7 +1039,12 @@ export class BotWork {
     }
     if (!searching) cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const assigned = cards.filter(ownsBotWork);
-    return { projects, topics, cards, unavailable, load: { running: assigned.filter(c => c.activity === "running").length,
+    // Search is sorted before slicing. The home view reorders by live activity and has separate ownership/reminder filters.
+    const revision = options.versioned && !options.taskId ? createHash("sha256").update(JSON.stringify([
+      id, options.workspaceId, options.search, projects, topics, searching ? matches.map(t=>[t.id,t.updatedAt]) :
+        cards.map(c=>[c.taskId,c.updatedAt,ownsBotWork(c),c.follow?.id,c.follow?.state,!!c.follow?.delivery]),
+    ])).digest("hex") : undefined;
+    return { projects, topics, cards, unavailable, ...(revision ? { revision } : {}), load: { running: assigned.filter(c => c.activity === "running").length,
       waiting: assigned.filter(c => c.activity === "waiting" || c.activity === "review").length, pending: assigned.filter(c => c.activity === "pending").length },
       ...(searching && matches.length > offset + cards.length ? { nextOffset: offset + cards.length } : {}) };
   }

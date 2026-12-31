@@ -1120,6 +1120,25 @@ describe("AMO MCP", () => {
     await client.close();
   });
 
+  it("reads only the requested order guide through the MCP schema", async () => {
+    const client = await connect(MCP_TOKEN, identities.tokenFor(mainSessionId));
+    try {
+      const read = async (section?: string) => (await text(client, "amo_guide", section ? { section } : {})).text;
+      const overview = await read();
+      expect(overview).toContain("unity-submit");
+      expect(overview).not.toMatch(/fixturePaths|playModeCheckCount|repairPaths/);
+      expect(await read("order")).toContain("plane-requester");
+      expect(await read("order-delivery")).toContain("outputIncludes");
+      expect(await read("unity-plan")).toContain("fixturePaths");
+      expect(await read("unity-test")).toContain("AMO_UNITY_RUN_READY");
+      expect(await read("unity-visual")).toContain("screenshots.json");
+      expect(await read("unity-submit")).toContain("playModeCheckCount");
+      expect(await read("unity-rework")).toContain("repairPaths");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("tells a session its role; a 主控 reads documents written by the topic session", async () => {
     const client = await connect(MCP_TOKEN, identities.tokenFor(mainSessionId));
     const card = (await text(client, "amo_whoami")).text;

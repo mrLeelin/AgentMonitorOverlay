@@ -21,7 +21,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
 import { noteOwnDescription, recordRole, roleCard, roleCardFor, roleUpdate } from "./role.js";
-import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_WORKER_INSTRUCTION } from "../../guidance/unity.js";
+import { botUnityInstruction, SHARED_UNITY_WORKER_INSTRUCTION } from "../../guidance/unity.js";
 import { missingWorkGuidance, planGuidance, subagentGuidance, subagentPolicy } from "../../core/plan-guidance.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 import { guideText } from "./guide.js";
@@ -200,14 +200,34 @@ describe("role card (2026-10-17)", () => {
     for (const term of ["实际渲染截图", "实际渲染截图或 GIF", "交互要真实操作", "不录屏", "修改前后对比", "先自己查看效果", "未验证项"]) expect(TEST_DATA_GUIDANCE).toContain(term);
     expect(TEST_REVIEW_GUIDANCE).toContain("不把视频设为验收条件");
     expect(TEST_DATA_GUIDANCE + TEST_REVIEW_GUIDANCE).not.toMatch(/附操作录屏|GIF 或视频|动图或录屏|视频给可打开/);
-    expect(botUnityInstruction(false)).toContain("第一次派执行卡");
-    expect(botUnityInstruction(true)).toContain("开工时已建好");
-    for (const leadTree of [true, false]) expect(botUnityInstruction(leadTree)).toContain(BOT_UNITY_SUBMISSION);
-    expect(BOT_UNITY_SUBMISSION).not.toMatch(/第一次派执行卡|开工时已建好/);
-    expect(BOT_UNITY_SUBMISSION).toContain("unityPlayModeTest");
-    expect(SHARED_UNITY_WORKER_INSTRUCTION).toContain("禁止改写真实 PlayerPrefs");
-    expect(SHARED_UNITY_WORKER_INSTRUCTION).toContain("-testPlatform PlayMode");
-    expect(SHARED_UNITY_WORKER_INSTRUCTION).not.toContain("备份还原");
+  });
+
+  it("serves order instructions by stage without expanding other stages in the opening text or guide overview", () => {
+    expect(botUnityInstruction(false)).toContain("execution.sparsePaths");
+    expect(botUnityInstruction(true)).not.toContain("execution.sparsePaths");
+    for (const leadTree of [true, false]) expect(botUnityInstruction(leadTree)).toContain('amo_guide({section:"unity-plan"})');
+    expect(SHARED_UNITY_WORKER_INSTRUCTION).toContain('amo_guide({section:"unity-test"})');
+    const overview = guideText();
+    const opening = overview + botUnityInstruction(true) + SHARED_UNITY_WORKER_INSTRUCTION;
+    const stages = {
+      order: ["plane-requester", "completionCriteria", "testScope=dynamic-ui", "git --no-optional-locks"],
+      "order-delivery": ["功能检查：", "acceptanceChecks", "outputIncludes", "needs-human"],
+      "unity-plan": ["assemblies", "team_unity_verification(action=plan)", "fixturePaths", "混合仓库"],
+      "unity-test": ["禁止改写真实 PlayerPrefs", "-testPlatform PlayMode", "AMO_UNITY_RUN_ID", "AMO_UNITY_RUN_READY", "AMO_UNITY_CHECK", "AMO_UNITY_RUN_COMPLETE", "playModeMethod"],
+      "unity-visual": ["frame-index.tsv", "screenshots.json", "visualAudit", "videoRanges"],
+      "unity-submit": ["unityPlayModeTest", "playModeCheckCount", "unityRequireFramework", "unityAdditionalTests", "unityReuse"],
+      "unity-rework": ["newRepairPaths", "correct-repair-paths", "rework-entry"],
+    } as const;
+    for (const [section, terms] of Object.entries(stages)) {
+      expect(overview).toContain(section);
+      for (const term of terms) {
+        expect(opening).not.toContain(term);
+        expect(guideText(section)).toContain(term);
+      }
+      // The first term identifies each stage. Only cross-references should appear in other guides.
+      for (const [other, [uniqueTerm]] of Object.entries(stages)) if (other !== section) expect(guideText(section)).not.toContain(uniqueTerm);
+    }
+    expect(guideText("unity-test")).not.toContain("备份还原");
   });
 
   it("allows a direct lead request with context in new and retained execution threads", async () => {
@@ -430,6 +450,35 @@ describe("role card (2026-10-17)", () => {
     expect(instructions).toContain("update_plan");
     expect(instructions).toContain("任务：装甲车");
     expect(instructions).toContain("新会话");
+  });
+
+  it("pages pending tasks without injecting every title or duplicating a generated contract preview",async()=>{
+    const description="负责人对照".repeat(70)+"最终条件";
+    const rows=Array.from({length:22},(_,i)=>store.createTask({title:"待办工作"+i,workspaceId:alpha.id,topicId:topic.id,column:"todo",description}));
+    const current=rows[0]!;
+    const card=roleCardFor(service,{taskId:current.id,topicId:topic.id,workspaceId:alpha.id,kind:"main",runtime:"codex"});
+    expect(card).toContain("board_list");
+    expect(card).not.toContain("待办工作1");
+    expect(card).toContain("负责人对照");
+    const kickoff=service.taskPlans.startInstruction(current);
+    expect(kickoff).not.toContain("负责人对照");
+    expect(kickoff).toContain('section:"description"');
+    const direct=description+"本人亲自指定的首句";
+    expect(service.taskPlans.startInstruction({...current,firstMessage:direct})).toBe(direct);
+    const tools=amoToolsFor(service,null);
+    const get=tools.find(t=>t.name==="task_get")!;
+    expect(JSON.parse((await get.run({taskId:current.id,section:"description"})).content[0]!.text).description).toBe(description);
+    const list=tools.find(t=>t.name==="board_list")!;
+    const filter={column:"todo",topic:topic.id};
+    expect(JSON.parse((await list.run(filter)).content[0]!.text).tasks).toHaveLength(22);
+    const one=JSON.parse((await list.run({...filter,offset:0})).content[0]!.text);
+    expect(one).toMatchObject({nextOffset:20,total:22});
+    const next={...filter,offset:one.nextOffset,revision:one.revision};
+    const two=JSON.parse((await list.run(next)).content[0]!.text);
+    expect([...one.tasks,...two.tasks].map(t=>t.id).sort()).toEqual(rows.map(t=>t.id).sort());
+    expect((await list.run({...next,column:"doing"})).isError).toBe(true);
+    store.updateTask(current.id,{column:"doing"});
+    expect((await list.run(next)).isError).toBe(true);
   });
 
   it("keeps short task descriptions readable and retrieves a long contract by itself", async () => {

@@ -1,4 +1,4 @@
-import { botCanSeeProject, groupApprovalRounds, groupSendDecision, splitRoleUpdate, supportsLeadRuntime, taskManagement, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX,
+import { botCanSeeProject, groupApprovalRounds, groupSendDecision, GROUP_WORK_TEXT_MAX, splitRoleUpdate, supportsLeadRuntime, taskManagement, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX,
   type BotGroup, type GroupWorkBoard, type GroupWorkCard, type GroupWorkDraft, type GroupWorkPreview, type GroupWorkReceipt,
   type GroupWorkSource, type GroupWorkTarget, type Id, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
@@ -51,7 +51,8 @@ function draft(raw: Record<string, unknown>): GroupWorkDraft {
     return { postId: id(ref.postId), ...(ref.replyId !== undefined ? { replyId: id(ref.replyId) } : {}) };
   });
   if (new Set(sources.map(s => s.replyId || s.postId)).size !== sources.length) throw changed("同一条消息只能选一次。");
-  return { operationId: id(raw.operationId), workspaceId: id(raw.workspaceId), sources, text: boundedText(raw.text, "本次要求", 6000),
+  return { operationId: id(raw.operationId), workspaceId: id(raw.workspaceId), sources, text: boundedText(raw.text, "本次要求", GROUP_WORK_TEXT_MAX),
+    ...(typeof raw.originalLength === "number" && Number.isSafeInteger(raw.originalLength) ? {originalLength:raw.originalLength} : {}),
     ...(autoStart ? {autoStart} : {}),
     ...(raw.once===true ? {once:true}:{}),
     ...(raw.direct===true ? {direct:true}:{}),
@@ -262,7 +263,7 @@ export class GroupWork {
     if (ref.replyId ? !reply || reply.status !== "completed" || !reply.result?.trim() || !this.eligible(project).some(b => b.id === reply.botId)
       : !!post.author) throw changed("只能选本人在本群的消息或仍有项目权限的成员已完成的回复。");
     const content = reply ? this.host.bots.appointmentRequest(reply.id).result ?? reply.result! : post.text;
-    return { quote: asQuote(content,limit), hash: fingerprint([content, reply?.botId]), personal: !reply, coordination: post.coordination, scope };
+    return { quote: asQuote(content,limit), hash: fingerprint([content, reply?.botId]), personal: !reply, original:reply ? undefined : content, coordination: post.coordination, scope };
   }
 
   private plan(d: GroupWorkDraft, excluding?: Id) {
@@ -286,6 +287,11 @@ export class GroupWork {
       if (!this.visible(task, project)) throw changed();
       return { replay: this.receipt(old), task };
     }
+    // Old windows prefilled only the first 6000 characters. Never issue a fresh preview for that silent cut.
+    const original = quotes[0]?.original;
+    if (original && original.length > GROUP_WORK_TEXT_MAX && d.originalLength !== original.length &&
+        d.text === original.slice(0,GROUP_WORK_TEXT_MAX).trim())
+      throw changed("原消息尾部可能被截断，请重新打开交办窗口，核对完整要求后再预览。");
     if (d.autoStart) this.checkAutoStart(d, project);
     if (anchor && this.links.some(l=>l.adopted?.postId===anchor.postId)) throw changed("这份方案已经交办，请从原任务继续。");
     if (d.autoStart && d.sources[1]) {

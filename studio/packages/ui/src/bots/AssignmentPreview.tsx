@@ -74,6 +74,7 @@ export function QuickAssignment({ bot, link, state, message, scope, onClose, onD
 }) {
   try { assignmentDraft(message); } catch (err) {
     return <Modal portal label="交办预览" className="assignment-preview" onClose={onClose}>
+      <header><strong>交办预览</strong></header>
       <p role="alert" className="form-error">{reason(err)}</p>
       <button type="button" className="btn-ghost" onClick={onClose}>返回编辑</button>
     </Modal>;

@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { TINY_PNG_BASE64 } from "@amo-studio/testkit";
-import type { BotWorkBoard, StateSnapshot, StudioBot, Workspace } from "@amo-studio/protocol";
+import type { BotWorkBoard, Session, StateSnapshot, StudioBot, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { appointment, resultIn } from "../support/bot-lead-local.js";
 
@@ -96,6 +96,103 @@ test("工位只回答原请求，并使用原任务的验收入口", async () =>
     await review.getByTestId("root-delivery-modal-accept").click();
     await expect(station).toContainText("验收通过");
     await expect(station.getByRole("button", { name: "查看并验收" })).toHaveCount(0);
+  } finally { await studio.close(); }
+});
+
+test("工位答复卡按原问题显示选项和证据，支持直接点选和手写答复", async () => {
+  const studio = await launchStudio();
+  const { page, app } = studio;
+  try {
+    const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Decision") });
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "审核助手", purpose: "核对界面", memory: "", profileId: "codex-mock", workspaceId: project.id, enabled: true, avatar: "mascot:B1" });
+    await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+    for (const [index, question, options, detail] of [
+      [1, "保留哪个位置？", ["顶部", "底部"], "底部靠近输入区。"],
+      [2, "如何处理其余的项目？", ["合并同类项", "保留原来的项目和路径，标出暂时无法核对的条目", "跳过"], "有三项需要核对。"],
+    ] as const) {
+      await studio.api("POST", "/api/bots/" + bot.id + "/work/start", { title: question, text: `[[mcp: decision_request ${JSON.stringify({question,options,detail})}]]`, workspaceId: project.id, operationId: "choice-" + index });
+      await page.getByTestId("bot-tab-home").click();
+      const list = page.getByRole("region", { name: "机器人工作清单" });
+      const row = list.locator(".employee-row").filter({ hasText: question }).first();
+      await row.click();
+      await expect(list.getByRole("button", { name: "去回答" })).toBeVisible({ timeout: 10000 });
+      const listDecision = list.getByTestId("decision-card");
+      await expect(listDecision.locator(".decision-question")).toHaveText(question);
+      await expect(listDecision.locator(".decision-option-text")).toHaveText([...options]);
+      await expect(listDecision.locator(".decision-option svg")).toHaveCount(options.length);
+      await listDecision.scrollIntoViewIfNeeded();
+      await screenshot(app, "studio", "worklist-decision-" + index, page);
+      await page.getByRole("complementary", { name: bot.name + " 的 Bot 侧栏" }).getByRole("button", { name: "Bot 更多操作" }).click();
+      await page.getByRole("menuitem", { name: "打开工位" }).click();
+      const station = page.getByTestId("bot-action");
+      await station.getByRole("button", { name: "回答问题" }).click({timeout: 12000});
+      const card = station.getByTestId("decision-card");
+      await expect(card.getByText(question, { exact: true })).toBeVisible();
+      await expect(card.locator(".decision-option-text")).toHaveText([...options]);
+      await expect(card.getByText("点击选项直接发送")).toBeVisible();
+      await expect(card.locator(".decision-option svg")).toHaveCount(options.length);
+      await expect(card.getByRole("button", { name: "回答", exact: true })).toBeDisabled();
+      await card.getByText("背景与证据").click();
+      await expect(card.getByText(detail)).toBeVisible();
+      await card.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await screenshot(app, "studio", "station-inline-decision-" + index, page);
+      if (index === 1) await card.getByRole("button", { name: "底部", exact: true }).click();
+      else {
+        await card.getByRole("textbox", { name: "决定" }).fill("保留清单");
+        await card.getByRole("button", { name: "回答", exact: true }).click();
+      }
+      await expect(card).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(station).toHaveCount(0);
+      await expect(listDecision).toHaveCount(0);
+    }
+    await studio.api("POST", "/api/bots/" + bot.id + "/work/start", { title: "确认记录", text: '[[mcp: decision_request {"question":"是否保留记录？","options":["保留","跳过"]}]]', workspaceId: project.id, operationId: "choice-3" });
+    const list = page.getByRole("region", { name: "机器人工作清单" });
+    await list.locator(".employee-row").filter({ hasText: "确认记录" }).click();
+    const direct = list.getByTestId("decision-card");
+    await direct.getByRole("button", { name: "保留", exact: true }).click();
+    await expect(direct).toHaveCount(0);
+  } finally { await studio.close(); }
+});
+
+test("协作主控答复卡通过原通知提交，不跨问题复用", async () => {
+  const studio = await launchStudio();
+  const { page, app } = studio;
+  try {
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "工程助手", purpose: "核对记录", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true, avatar: "mascot:A1" });
+    const home = await studio.api<Session>("POST", "/api/bots/" + bot.id + "/home", {});
+    const answers: unknown[] = [];
+    let index = 0;
+    const cases = [
+      { question: "优先复核哪一项？", options: ["启动日志", "环境配置"] },
+      { question: "还有哪些资料需要补充？", options: [] },
+    ];
+    const id = () => "decision-" + index;
+    const notice = () => "i-collaboration-choice-" + index;
+    await page.route("**/api/decisions?*", route => route.fulfill({json:[{...cases[index], id:id(), sessionId:"worker", taskId:"worker-task", state:"open", answer:null, createdAt:home.updatedAt, answeredAt:null}]}));
+    await page.route("**/api/sessions/" + home.id + "/items*", route => route.fulfill({ json: [{
+      type:"notice", level:"info", message:"协作请求", collaborationDecisionId:id(), id:notice(), seq:1, sessionId:home.id, createdAt:home.updatedAt,
+    }] }));
+    await page.route("**/api/responsibility/collaboration/*/decision", route => route.fulfill({json:{ kind:"bot", id:bot.id, taskId:"worker-task", decisionId:id(), revision:"rev-" + index }}));
+    await page.route("**/api/responsibility/bot/" + bot.id + "/respond", route => {
+      answers.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true}});
+    });
+    for (const entry of cases) {
+      await page.reload();
+      await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+      const card = page.locator(".thread-inner").getByTestId("decision-card");
+      await expect(card.getByText(entry.question)).toBeVisible();
+      await expect(card.locator(".decision-option-text")).toHaveText(entry.options);
+      await expect(card.locator(".decision-option svg")).toHaveCount(entry.options.length);
+      await expect(card.getByText("点击选项直接发送")).toHaveCount(entry.options.length ? 1 : 0);
+      const answer = entry.options[0] ?? "提交版本检查记录";
+      if (!entry.options.length) await card.getByRole("textbox", { name: "决定" }).fill(answer);
+      await screenshot(app, "studio", "collab-inline-" + index, page);
+      await card.getByRole("button", { name: entry.options[0] ?? "回答", exact: true }).click();
+      await expect.poll(() => answers[index]).toEqual({taskId:"worker-task", revision:"rev-" + index, response:{kind:"decision", answer}, collaborationNoticeId:notice()});
+      ++index;
+    }
   } finally { await studio.close(); }
 });
 

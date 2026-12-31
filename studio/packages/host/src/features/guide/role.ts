@@ -6,7 +6,7 @@ import { gitGuidance, sharedDispatchGuidance, SPARSE_READ_GUIDANCE, workerGuidan
 import { TEST_DATA_GUIDANCE } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { MANAGED_REPORTING, memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, reportingRole, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
-import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
+import { MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
 import { isOrderWorker } from "../../store/work-order-identity.js";
 import { workOrder } from "../../store/work-order.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
@@ -123,31 +123,19 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       } else if (leadPolicyRoot(service.store, root.id)) {
         lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase 与 ownedPaths，互不重叠的可写路径可并行，重叠路径须用 dependsOn 排先后；Host 会自动校核并行写入冲突。");
       }
-      lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
+      if (!f.task.lead) lines.push("- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
       if (f.role === "lead") {
         if (plane) lines.push("- " + gitGuidance(plane));
         lines.push("- 主控只管理、调查和验收。用 git_history 查看改动，lead_operation 可申请独立 Chrome 网页核验或逐项申请 Git 操作。推送另行授权。用 status 查回执，要求变化时用 withdraw 撤回原会话尚未处理的申请，不能把提案视为已完成。");
-        lines.push("- 需要二级主控时，派工填 lead: true 即可启动本地只读主控；可以指定模型，省略时沿用当前模型渠道和型号。需要指定某个机器人带队时才填 leadBotId，可用 task_lead_bots 查询。");
-      }
-      if (f.role === "lead" && f.task.leadMode !== "local") {
-        const candidates = service.botLeads.middleLeadChoices(f.task.id);
-        lines.push(`- 可选中控（派工时用对应的 leadBotId，需要刷新时用 task_lead_bots）${candidates.length ? "：" : "：当前没有可任命的机器人。"}`);
-        for (const { id, name, purpose } of candidates.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
-        if (candidates.length > 8) lines.push(`  共 ${candidates.length} 个，完整名单见 task_lead_bots。`);
-      }
-      if (f.role === "lead") {
-        // Bot 持卡 step 3 (2026-12-11): the lead names an execution card's holder with holderBotId + holderReason.
-        const holders = service.botLeads.holderCandidates(f.task.id);
-        lines.push("- task_bots 带 query 可返回同项目、本人确认的经验和命中依据。经验只作参考，不能当授权。可把所需版本的 {taskId,id,version} 填入子卡 practiceRefs，省略按卡片目标匹配，空列表不引用。已学习不同于参与原作品。");
-        lines.push(`- 执行卡可交给 Bot 持有：派工填 holderBotId 和 holderReason（为什么选它，会显示在卡上），不填 model，用 Bot 自己的模型；换持卡人用 task_holder_set。先用 task_bots 核对能不能接、它手上有哪些卡${holders.length ? "。可选 Bot：" : "。当前没有可用的 Bot，执行卡照常不填。"}`);
-        lines.push("- 人选仅供参考，项目、权限和模型以派工时校验为准。按每项工作用 task_bots(query=具体目标) 核对专业匹配和负载。优先群成员不自动参与，不发消息。只借经验时给本地模型执行卡填 capabilityBotIds（限 canCollaborate），保留模型和权限，不与负责机器人混用。遵守本人指定渠道和点名限制，无匹配则普通派工。");
-        for (const { id, name, purpose, preferred } of holders.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${preferred ? "群内优先 · " : ""}${oneLine(purpose, 80)}`);
-        if (holders.length > 8) lines.push(`  共 ${holders.length} 个，完整名单见 task_bots。`);
+        lines.push("- 二级主控填 lead: true，默认本地只读并沿用当前模型。指定机器人带队时用 task_lead_bots 查询 leadBotId。");
+        lines.push("- 选人用 task_bots(query=目标) 查授权、负载和经验。遵守本人点名，preferred 表示群内优先，不自动参与。持卡填 holderBotId 和 holderReason，省略 model。仅借能力填 capabilityBotIds（限 canCollaborate）。经验不授予权限。");
       }
       if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" :
         "- 最终交付前按原始要求逐项核对，先补齐能自行验证的条件。用 task_submit_result 提交并结束本轮。需要本人验收或外部工单时按原规则等待处理，其他本地工作由 Studio 复核后完成交付。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
-      if (f.task.lead) lines.push(WORKFLOW_READING_GUIDE);
+      if (f.task.lead) lines.push(plane
+        ? '- 工单派工和提问按需查 amo_guide({section:"order"})，验收与汇总查 order-delivery，通用主控流程查 lead。核对完成条件、复用入口和附件编号，测试数据填 testScope=isolated，动态 UI 填 dynamic-ui。用 task_read_result 补齐缺项，失败退回原卡，未测不得报通过。'
+        : WORKFLOW_READING_GUIDE);
       else {
         lines.push("- " + MANAGED_COLLAB_GUIDANCE, "- " + MILESTONE_GUIDANCE);
         lines.push("- 先用本卡资料与已核实的同版本证据，仅对缺失、冲突或已变化的部分补查。交付摘要区分直接观察、上游 resultId、源码结论和未测项。复核时用 task_read_result 按需读取。系统会登记分配的工作树。项目原目录省略 worktrees，不要用 current 或短提交号代填。");
@@ -189,7 +177,6 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     if (f.task.lead) {
       const scope = taskManagement(service.store.listTasks(), f.task.id);
       lines.push(`- 管理范围：直属主控 ${scope.directLeadCount} 个，下辖执行 ${scope.workerCount} 个；直属任务 ${scope.direct.length} 个，下辖共 ${scope.descendants.length} 个（task_management 查询完整树）。只管理自身和下辖任务，同专题或引用不扩权。`);
-      if (scope.direct.length > 0 && scope.direct.length <= 8) lines.push(`- 直属任务：${scope.direct.map((t) => `${taskName(t)}（${t.id}，${t.column}）`).join("、")}`);
     }
   }
   if (ws) lines.push(`- 项目：${isCommon(ws) ? "公共目录（未指定项目）" : ws.name}（${ws.path}）`);
@@ -197,7 +184,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     lines.push(`- 专题：${f.topic.title}（${f.topic.id}）${f.topic.description ? ` — ${oneLine(f.topic.description, 200)}` : ""}`);
     const tasks = service.store.listTasks().filter((t) => t.topicId === f.topic!.id && !t.archivedAt);
     lines.push(`- 专题的主控：${leadsOf(service, f.topic.id)}`);
-    lines.push(`- 专题里的任务：${tasks.length} 个${tasks.length ? `（${tasks.slice(0, 12).map(taskName).join("、")}${tasks.length > 12 ? "…" : ""}）` : ""}`);
+    lines.push(`- 专题里的任务：${tasks.length} 个，按需用 board_list({topic:"${f.topic.id}",offset:0}) 查询。`);
     lines.push(...memoryLines(service,f,delta).map(line => "- " + line));
     const docs = service.store.listTopicDocs(f.topic.id);
     lines.push(`- 专题文档：${docs.length} 篇（topic_docs 查看目录，指定 docId 读正文）。`);
@@ -209,12 +196,13 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   const routingGroup = f.role === "lead" ? resolveLeadRoutingGroup(service, f.task) : null;
   if (f.role === "lead" || f.role === "topic") {
     const channels = service.profiles.filter((p) => !p.hidden && !p.unavailable).map((p) => p.label);
-    lines.push(`- 本机模型渠道：${channels.join("、")}。${routingGroup ? "" : DISPATCH_MODEL_GUIDANCE}`);
+    const catalog = channels.length <= 8 ? channels.join("、") : `${channels.length} 个，详见 task_plan_models`;
+    lines.push(`- 本机模型渠道：${catalog}。${routingGroup ? "" : "按本人指定的渠道和型号派工，不可用先用 decision_request 确认。其余任务在当前渠道按难度选 model 和支持的 effort，用 task_plan_models 核对。"}`);
     const open = f.sessionId ? service.store.listTaskPlans().filter((p) => p.fromSessionId === f.sessionId && p.state === "open").length : 0;
     if (open) lines.push(`- 你有 ${open} 个拆任务提案在等人确认`);
   }
   if (f.role === "lead") {
-    lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
+    lines.push('- 目标清楚即派 task_plan_propose。执行卡 permission 调研审查用 read-only，改文件或写入测试用 workspace-write。本人授权外部服务才可填 networkAccess:true。共用目录明确 phase 和 ownedPaths，共用文件用 dependsOn 串行。以回执核对实际配置，详见 amo_guide({section:"lead"})。');
     const collaboration = f.task && groupGrant(service.store, f.task.id);
     if (collaboration) {
       lines.push(collaboration.mode === "relay"
@@ -230,7 +218,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope?.sharedVerification, f.task?.workspaceId, eligible));
     }
   }
-  if (f.task && f.session.kind==="main" && !f.task.remote) lines.push("- 本人明确任务目标且需要接力交付时，在本对话调用 bot_collaborate。已点名就遵守人选和顺序，未点名可自主选择允许主动协作的机器人，无需本人重复描述或点名。先自行定位文件、核对版本。提交、推送、公开发布须逐项核对授权。本人已要求修复但后续授权不全时，先仅用 jobs 安排修复和只读验证，验收后只追问缺失的授权，不让本人重发整段指令。收到排队回执即结束本轮，系统自动派卡。按回执区分排队、已派卡和已验收，勿另发请求或重复执行。");
+  if (f.task && f.session.kind==="main" && !f.task.remote) lines.push("- 本人明确要求接力交付时，在本对话用 bot_collaborate。按点名顺序或选允许协作的机器人。核对文件、版本和逐项授权，缺后续授权先用 jobs 修复并只读验证。排队即结束本轮，以回执区分派卡和验收，不重复派发。");
   if (f.task && !f.task.lead && !f.task.botId && f.session.kind !== "sub") {
     if (f.task.holderBot) {
       lines.push("- 本卡由 Bot 持有，session_start 只沿用持卡模型和权限，不填 route。");

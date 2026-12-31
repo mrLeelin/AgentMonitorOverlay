@@ -13,6 +13,7 @@ import { TEAM_SETTINGS, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from ".
 // Claude session started outside Studio (接续已有会话, 2026-11-05). "profile" / "bot": the feature owns its keys.
 
 export const CODEX_PROMOTED_THREAD_PREFIX = "codex-lead-promoted-thread:";
+export const CODEX_INQUIRY_THREAD_PREFIX = "codex-inquiry-thread:";
 export const SESSION_ROUTING_PREFIX = "sessions.routing-group:";
 export const AUTO_ASSISTANT_PREFIX = "sessions.auto-assistant:";
 export const PERSONAL_INPUT_PREFIX = "sessions.personal-input:";
@@ -203,6 +204,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "codex-lead-readonly:", scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "Codex 主控只读会话的运行时标识" },
   { key: "codex-lead-grant:", scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "主控会话明确获准使用的 Codex 线程及权限" },
   { key: CODEX_PROMOTED_THREAD_PREFIX, scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "Codex 原地升级的线程，重连时复验权限和工具" },
+  { key: CODEX_INQUIRY_THREAD_PREFIX, scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "为只读追问临时隔离工具的线程，重新开工前恢复配置" },
   { key: "dsh-lead-readonly:", scope: "session", owner: "runtime/dsh/dsh-runtime.ts", what: "DSH 主控只读会话的运行时标识" },
   { key: "dsh-full-access:", scope: "session", owner: "runtime/dsh/dsh-runtime.ts", what: "DSH 完全访问会话启动时的运行时标识" },
   { key: "dsh-workspace-write:", scope: "session", owner: "runtime/dsh/dsh-runtime.ts", what: "DSH 工作目录可写会话启动时的运行时标识" },

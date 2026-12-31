@@ -179,10 +179,10 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
         if(!b.enabled)throw new DeviceError("机器人已暂停，请先启用");
         const request=write("send",...(command.newChat||!b.homeSessionId?["create" as const]:[]));
         if(command.newChat) {
-          const session=await host.bots.newChat(b.id,{id:request,text:command.text});
+          const session=await host.bots.newChat(b.id,{id:request,text:command.text},"device");
           return {...base,sessionId:session.id};
         }
-        const sent=await host.bots.request(b.id,{id:request,destination:"home",text:command.text},false,undefined,undefined,true);
+        const sent=await host.bots.request(b.id,{id:request,destination:"home",text:command.text},false,undefined,undefined,"device");
         if(sent.status==="failed")throw new DeviceError("消息未能送达，请在电脑查看机器人状态");
         return {...base,sessionId:sent.sessionId??undefined};
       }
@@ -225,7 +225,7 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
         }
         if(!command.text)invalid();
         const request=write("organize","send","create");
-        const session=await host.bots.newChat(b.id,{id:request,text:command.text});
+        const session=await host.bots.newChat(b.id,{id:request,text:command.text},"device");
         host.bots.suggestions.settle(b.id,command.id,"adopt");
         return {...base,sessionId:session.id};
       }

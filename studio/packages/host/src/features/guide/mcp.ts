@@ -18,7 +18,7 @@ export function guideTools({ service, caller }: ToolContext): AmoTool[] {
     {
       name: "amo_guide",
       title: "AMO 用法",
-      description: `How AMO Studio works and which tools to use, by section: ${GUIDE_SECTIONS.join(", ")} (overview when left out).`,
+      description: "Read one AMO Studio guide section as needed. Omit section for the overview and available sections.",
       inputSchema: { section: z.enum(GUIDE_SECTIONS).optional() },
       readOnly: true,
       autoApprove: true,

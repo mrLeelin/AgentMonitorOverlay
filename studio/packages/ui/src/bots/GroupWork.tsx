@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { homeWorkLocation, supportsLeadRuntime } from "@amo-studio/protocol";
+import { GROUP_WORK_TEXT_MAX, homeWorkLocation, supportsLeadRuntime } from "@amo-studio/protocol";
 import { BriefcaseBusiness, Check, ChevronRight, Cpu, FolderGit2, GitBranch, Lock, Plus, Sparkles, UserCheck, Users, X } from "lucide-react";
 import type { BotGroupPost, GroupWorkBoard, GroupWorkCard, GroupWorkDraft, GroupWorkPreview, GroupWorkReceipt, GroupWorkSource,
   ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
@@ -23,6 +23,10 @@ export type GroupSelection = GroupWorkSource & { text: string; botId?: string; b
   fromSummary?: boolean; coordination?: GroupWorkDraft["coordination"]; request?: string };
 const failText = (e: unknown) => e instanceof Error ? e.message : String(e);
 const short = (text: string, n: number) => text.replace(/\s+/gu, " ").trim().slice(0, n);
+function lengthIssue(text: string) {
+  const over = text.trim().length - GROUP_WORK_TEXT_MAX;
+  return over > 0 ? `已超出 ${over} 个字符。请精简到 ${GROUP_WORK_TEXT_MAX} 个字符以内，保留限制和验收要求。` : undefined;
+}
 const sourceId = (s: GroupWorkSource) => s.replyId ?? s.postId;
 const delivery = { carded: "已建卡", queued: "已排队", delivered: "已送达", failed: "未送达，请回原卡核对", unknown: "送达情况待核对" };
 
@@ -146,7 +150,7 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
     else if ((readStoredJson(key) as {operationId?:string}|undefined)?.operationId===operationId) writeStored(key,null);
   }
   const changed = !!current && (current.recipientKey !== card.recipientKey || current.title !== card.title);
-  const issue = !current ? "当前无法核对原任务，已保留输入。" : current.blocked || (changed ? "主控或任务已变化，尚未发送。" : undefined);
+  const issue = !current ? "当前无法核对原任务，已保留输入。" : current.blocked || (changed ? "主控或任务已变化，尚未发送。" : lengthIssue(text));
   async function send() {
     if (!text.trim() || issue || sending.current || gated&&!once || readOnly) return;
     sending.current = true;
@@ -171,7 +175,7 @@ export function GroupFollowUp(ctx: Context & { card: GroupWorkCard; current?: Gr
       <button type="button" disabled={busy} className="bot-icon-button" aria-label="取消追加" onClick={()=>{remember("");ctx.onClose();}}><X size={15}/></button>
     </header>
     <div className="gw-follow-input-wrap">
-      <textarea autoFocus rows={2} className="field" aria-label="追加要求" maxLength={6000} value={text} disabled={busy}
+      <textarea autoFocus rows={2} className="field" aria-label="追加要求" value={text} disabled={busy}
         placeholder="写下本次要补充的要求…" onChange={e => { remember(e.target.value); set(e.target.value); fail("");setPlan(undefined); }}/>
     </div>
     {gated&&<Once checked={once} change={allow}/>}
@@ -231,7 +235,9 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const [sources, select] = useState([source]);
   const [query, filter] = useState("");
   const [title, rename] = useState("");
-  const [text, write] = useState(source.replyId ? ctx.policy&&source.request&&source.request.length<=6000?source.request:"" : source.text.slice(0, 6000));
+  // A pasted or prefilled limit at the end of a long post must survive until the person edits it.
+  const [text, write] = useState(source.replyId ? (ctx.policy && source.request) || "" : source.text);
+  const tooLong = lengthIssue(text);
   const [coordination, setCoordination] = useState(source.coordination);
   const [selection, checkout] = useState<boolean>();
   const tree = selection ?? (kind === "local" || homeWorkLocation(text, true).useWorktree);
@@ -250,7 +256,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const denied=(id:string)=>project?.access?.[id]==="read-only"||project?.access?.[id]==="unavailable";
   const readOnly=ctx.policy&&(ctx.permissions?.find(p=>p.id===project?.id)?.permission==="read-only"||
     creating&&kind!=="local"&&botId&&denied(botId));
-  const canStart = project && !readOnly && (!gated||once) && (!bound||bound===project.id) && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
+  const canStart = project && !tooLong && !readOnly && (!gated||once) && (!bound||bound===project.id) && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
   const matches = roots.filter(t => t.title.toLowerCase().includes(query.toLowerCase()) || t.taskId.includes(query));
   const button = !review ? "预览交办" : ({ lead:"确认建卡并带队", append:"确认追加", execute:"确认独立执行", local:"确认新建主控" })[review.draft.target.action];
   function changeProject(id: string) { chooseProject(id); choose(undefined); filter(""); fail(""); confirm(undefined); }
@@ -266,6 +272,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           kind === "execute" ? { action:"execute", title:taskTitle, botId:botId! } :
           { action:"lead", title:taskTitle, botId:botId!, useWorktree:tree };
         const draft = { operationId, once:gated&&once, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})),
+          ...(!source.replyId && source.text.length > GROUP_WORK_TEXT_MAX ? { originalLength:source.text.length } : {}),
           coordination: creating && kind !== "execute" ? coordination : undefined };
         const plan = await preview(ctx, draft);
         if (plan.receipt) ctx.onSent(plan.receipt);
@@ -326,13 +333,15 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
         </div>}
         {source.request && <div className="gc-notice">
           <details><summary>查看原讨论要求</summary>{source.request}</details>
-          {!text.trim() && source.request.length <= 6000 && <button type="button" className="link-btn" onClick={() => write(source.request!)}>用我的原话填写要求</button>}
+          {!text.trim() && <button type="button" className="link-btn" onClick={() => write(source.request!)}>用我的原话填写要求</button>}
         </div>}
         <label className="gw-label gw-req-field">
           <span>本次要求</span>
-          <textarea className="field" rows={5} maxLength={6000} value={text} autoFocus
+          <textarea className="field" rows={5} value={text} autoFocus disabled={busy} aria-invalid={!!tooLong}
+            aria-describedby={tooLong ? "gw-requirement-error" : undefined}
             placeholder="写清要做出什么、验收标准以及需要保留的部分…" onChange={e => write(e.target.value)}/>
         </label>
+        {tooLong && <span id="gw-requirement-error" className="form-error" role="alert">{tooLong}</span>}
         <Materials sources={sources} posts={posts} bots={bots} onChange={select}/>
       </div>
       <aside className="gw-studio-rail" aria-label="交办设置">

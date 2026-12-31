@@ -61,6 +61,23 @@ const supplement = (taskId: string, id: string): GroupWorkDraft => ({
   ...draft(id), sources: [], text: "增加过热 " + id, target: { action: "append", taskId },
 });
 
+it("rejects a clipped personal post but accepts an edited full-source preview and checks its revision",async()=>{
+  const prefix="交办".repeat(3000);
+  const text=prefix+"禁止发布。";
+  await host.bots.post(groupId,{id:"long",text,targetIds:[]});
+  const old={...draft("long"),text:prefix};
+  expect(()=>preview(old)).toThrow("原消息尾部可能被截断");
+  expect(()=>preview({...old,text})).toThrow("6000");
+  expect(()=>preview({...old,originalLength:6001})).toThrow("截断");
+  const edited={...old,originalLength:text.length,text:"核对群聊交办，禁止发布。"};
+  const checked=preview(edited);
+  expect(checked.message).toBe(edited.text);
+  expect(()=>apply({...edited,text:"另一项工作"},checked.revision)).toThrow("重新预览");
+  expect(board().cards).toHaveLength(0);
+  await host.bots.post(groupId,{id:"boundary",text:prefix,targetIds:[]});
+  expect(preview({...draft("boundary"),text:prefix}).message).toBe(prefix);
+});
+
 it.each(["collaborate", "relay"] as const)("binds %s to one confirmed summary and enforces the chosen order", async mode => {
   vi.spyOn(host.runtime, "replyOnly").mockResolvedValue("先检查界面，再复核布局。");
   const initial = await host.bots.post(groupId, { id: "discussion", targetIds: [first.id,lead.id], text: "先讨论",

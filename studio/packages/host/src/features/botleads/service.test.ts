@@ -744,6 +744,9 @@ it("commits one topic, one formal card and one pending term before a read-only r
     developerInstructions: expect.stringContaining(`task_get({taskId:"${accepted.taskId}",section:"description"})`),
   });
   const instructions = (threadStart?.params as { developerInstructions: string }).developerInstructions;
+  if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ leadChars: instructions.length, duties: instructions.split(bot.purpose).length - 1 });
+  expect(instructions.split(bot.purpose)).toHaveLength(2);
+  expect(instructions).not.toContain("仅给确实依赖结果");
   expect(instructions).toContain("验收结论要带复验记录。");
   expect(instructions).toContain("这个 Bot 没有分配技能。");
   expect(instructions).not.toContain("最后一条必须验收");
@@ -751,7 +754,12 @@ it("commits one topic, one formal card and one pending term before a read-only r
   expect(JSON.parse((await get.run({ taskId: accepted.taskId, section: "description" })).content[0]!.text).description).toBe(body.description);
   expect(instructions).toContain("本机模型渠道：Local");
   expect(instructions).toContain("task_plan_models");
-  expect(instructions).toContain(`${candidate.id} · ${candidate.name} · ${candidate.purpose}`);
+  expect(instructions).toContain("task_lead_bots");
+  expect(instructions).not.toContain(candidate.id);
+  const choices = amoToolsFor(host, { sessionId: term.sessionId! }).find(t => t.name === "task_lead_bots")!;
+  const roster = (await choices.run({})).content[0]!.text;
+  expect(roster).toContain(candidate.id);
+  expect(roster).not.toContain(disabled.id);
   expect(instructions).not.toContain(disabled.id);
   expect(instructions).not.toContain(bot.id);
   expect(instructions).toMatch(/需要.*再调用 amo_whoami/);

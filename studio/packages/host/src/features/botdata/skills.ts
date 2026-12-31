@@ -2,7 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isLocalRuntime, RUNTIME_LABELS, BOT_SKILL_LIMIT, type BotSkillCatalog, type BotSkillChoice, type BotSkillRef, type ModelProfile, type Workspace } from "@amo-studio/protocol";
-import { HostError } from "../../core/shared.js";
+import { HostError, textPreview } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import type { Store } from "../../store/store.js";
 import { scanSkillSource } from "../../runtime/skill-catalog.js";
@@ -145,7 +145,7 @@ export function botSkillPrompt(assignments: readonly BotSkillRef[], catalog: Bot
     else unavailable.push(ref.name);
   }
   const lines = [...paths.values()].map((skill) => {
-    const description = skill.description?.replace(/\s+/gu, " ").trim().slice(0, 400);
+    const description = textPreview(skill.description?.replace(/\s+/gu, " ").trim() ?? "", 96);
     return `- ${JSON.stringify(skill.name)}${description ? ` · ${description}` : ""} · ${JSON.stringify(skill.path.replaceAll("\\", "/"))}`;
   });
   const missing = unavailable.map((name) => JSON.stringify(name)).join("、");

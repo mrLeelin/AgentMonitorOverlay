@@ -240,10 +240,11 @@ describe("session_start (开会话)", () => {
     const input = { taskId: card.id, topicId: null, profileId: "p-ds", workspace: alpha, options: { permission: "read-only" } };
     const instructions = () => (servers.fakes.get("p-ds")!.calls.filter(c => c.method === "thread/start").at(-1)!.params as { developerInstructions: string }).developerInstructions;
     const owner = await runtime.startSession(input);
-    expect(instructions().match(/AMO_UNITY_RUN_ID/g)).toHaveLength(1);
+    expect(instructions().match(/amo_guide\(\{section:"unity-test"\}\)/g)).toHaveLength(1);
+    expect(instructions()).not.toContain("AMO_UNITY_RUN_ID");
     await runtime.startSession({ ...input, managedPeer: { startedBy: owner.id, reportTo: owner.id } });
     expect(instructions()).toContain("同卡只读助手");
-    expect(instructions()).not.toContain("AMO_UNITY_RUN_ID");
+    expect(instructions()).not.toContain("unity-test");
     expect(instructions()).not.toContain("task_worktree_add_paths");
   });
 

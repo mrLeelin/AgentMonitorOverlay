@@ -34,21 +34,28 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
     {
       name: "board_list",
       title: "看板",
-      description: "Tasks on the AMO board (most recently active first, archived ones left out) with their column, status, project and topic. Filter by project (id or name), topic (id or title) or column.",
-      inputSchema: { workspace: z.string().optional(), topic: z.string().optional(), column: z.enum(["todo", "doing", "review", "done"]).optional() },
+      description: "查询看板最近活跃的本地未归档任务。按项目、专题的编号或名称及状态筛选，待办用 column=todo。优先传 offset=0 每页查 20 条，续页沿用筛选、revision 和 offset=nextOffset。省略分页参数兼容全部摘要。用 task_get 查单卡详情。",
+      inputSchema: { workspace: z.string().optional(), topic: z.string().optional(), column: z.enum(["todo", "doing", "review", "done"]).optional(),
+        offset:z.number().int().nonnegative().optional(), revision:z.string().max(64).optional() },
       readOnly: true,
       autoApprove: true,
-      run: (args) => answer(() => model.boardList(args as { workspace?: string; topic?: string; column?: "todo" | "doing" | "review" | "done" })),
+      run: (args) => answer(() => model.boardList(args as Parameters<typeof model.boardList>[0], args.offset === undefined && args.revision === undefined
+        ? undefined : {offset:Number(args.offset ?? 0),revision:args.revision as string | undefined}),true),
     },
     {
       name: "task_get",
       title: "任务详情",
       description: "One task: its complete untruncated description (including multiline execution requirements), latest handoff summary, column, status, project, topic, dependencies, canvas group, recent progress notes and sessions (no transcripts). For a managed execution card, networkAccess shows its Codex network authorization. Read description here when the role-card preview is incomplete; do not ask the manager to resend an already stored contract.",
-      inputSchema: { taskId: z.string().optional().describe("Defaults to your task."), section: z.enum(["description", "prerequisites", "handoff"]).optional().describe("Read the task contract, recorded prerequisite references or the handoff named in your assignment."), handoffId: z.string().optional(), offset: z.number().int().nonnegative().optional() },
+      inputSchema: { taskId: z.string().optional().describe("Defaults to your task."), section: z.enum(["description", "prerequisites", "handoff", "capability"]).optional().describe("按需读取任务要求、前置、交接或当前卡引用的机器人职责（带所示 botId、revision）。"),
+        botId: z.string().max(80).optional(), revision: z.string().max(64).optional(), handoffId: z.string().optional(), offset: z.number().int().nonnegative().optional() },
       readOnly: true,
       autoApprove: true,
       run: (args) => answer(() => {
         const taskId = args.taskId === undefined && caller ? ownTask(caller) : String(args.taskId);
+        if (args.section === "capability") {
+          if (!caller || !args.botId || !args.revision) throw new HostError("bad_request","请在本卡使用职责预览里的 botId 和 revision。");
+          return service.bots.capabilityPage(caller.sessionId,taskId,String(args.botId),String(args.revision),Number(args.offset ?? 0));
+        }
         if (args.section === "prerequisites") return service.taskPlans.prerequisitePage(taskId, Number(args.offset ?? 0));
         if (args.section === "handoff") {
           const page = model.handoffPage(taskId, typeof args.handoffId === "string" ? args.handoffId : "", Number(args.offset ?? 0));

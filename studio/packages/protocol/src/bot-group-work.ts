@@ -27,7 +27,11 @@ export interface DiscussionDraft {
 /** The first selection anchors the card in the timeline. A post can have multiple independent replies. */
 export interface GroupWorkSource { postId: Id; replyId?: Id }
 
+export const GROUP_WORK_TEXT_MAX = 6000;
+
 export interface GroupWorkDraft {
+  /** The editor loaded the whole long source before the person shortened their own request. */
+  originalLength?: number;
   /** One send from the composer. Bind the displayed rule, user message and any accepted summary. */
   autoStart?: "direct" | "plan";
   /** A deliberate one-click assignment from the group composer. */

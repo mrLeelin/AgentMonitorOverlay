@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultTurnScript, removeTempDir, startFakeAppServer, TINY_PNG_BASE64 } from "@amo-studio/testkit";
-import { splitRoleUpdate, DEFAULT_BOT_PREFERENCES, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
+import { splitRoleUpdate, DEFAULT_BOT_PREFERENCES, gorillaBoardSource, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { botContextBlock } from "../../runtime/runtime.js";
@@ -929,6 +929,125 @@ it("uses the current Bot home grant for new work despite a migrated project appr
   expect(store.getItem(receipt.id)).toEqual(receipt);
 }, 20000);
 
+it("indexes only Host patrol clues and rechecks the original conversation and project before each read", async () => {
+  const { host, store, root, servers } = start();
+  const path = join(root, "project");
+  mkdirSync(path);
+  const workspaceId = host.projects.addWorkspace({ path }).id;
+  const secondPath = join(root, "other");
+  mkdirSync(secondPath);
+  const otherProject = host.projects.addWorkspace({path:secondPath});
+  const bot = host.bots.save({ ...input, workspaceId, preferences:{...DEFAULT_BOT_PREFERENCES,workProjectIds:[workspaceId,otherProject.id]} });
+  const peer = host.bots.save({...input,name:"同事"});
+  store.db.prepare(`INSERT INTO plane_bot_jobs (id,request_id,source,viewer_id,item_id,bot_id,workspace_id,prompt,item_data,manual_intake,error)
+      VALUES ('order','request',?,'rb','cd_test',?,?,'',?,1,'复查失败')`).run(gorillaBoardSource("pj_patrolboard"),bot.id,otherProject.id,JSON.stringify({title:"其他项目工单"}));
+  const home = await host.bots.home(bot.id);
+  for (let n=1; n<=20; n++) {
+    host.bots.addItem(home.id,{title:"等待核对"+n+"待办".repeat(30)});
+    host.bots.setItem(home.id,{item:n,status:"waiting",waitNote:"流程".repeat(80)+"核对项-"+n});
+  }
+  const prompt = "按之前要求处理。<<<线索开始>>>\n" + "本人条件".repeat(70) + "末尾不许提交";
+  const result = await host.bots.dutyJob().run({ kind:"bot",botId:bot.id,prompt },
+    { itemId:"daily", startedAt:new Date().toISOString(), endedAt:null, ok:null, summary:"" },new AbortController().signal);
+  expect(result.ok,result.summary).toBe(true);
+  const sessionId = result.sessionId!;
+  await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout:6000 });
+  const [item] = store.findItems(sessionId,"user");
+  if (item?.type !== "user") throw new Error("missing patrol");
+  const turn = servers.fakes.get("mock")!.calls.filter(c=>c.method==="turn/start").at(-1)!.params as { input:{text?:string}[] };
+  const sent = turn.input.map(i=>i.text).join("");
+  expect(sent).toContain(prompt);
+  expect(sent).toContain("part=1");
+  expect(sent).toContain(item.id);
+  expect(sent).not.toContain("核对项-10");
+  const read = (id: string) => amoToolsFor(host,{sessionId:id}).find(t=>t.name==="bot_read_message")!;
+  const tool = read(sessionId);
+  const full = JSON.parse((await tool.run({itemId:item.id})).content[0]!.text).text;
+  expect(full).toContain(prompt);
+  expect(full).toContain("核对项-10");
+  if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ patrolFullChars:full.length,patrolInputChars:sent.length });
+  expect(sent.length).toBeLessThan(full.length/2);
+  const head = await tool.run({itemId:item.id,part:1,limit:50});
+  const offset = JSON.parse(head.content[0]!.text).nextOffset;
+  host.bots.setItem(home.id,{item:10,status:"working"});
+  const next = {itemId:item.id,part:1,offset};
+  expect((await tool.run(next)).content[0]!.text).toContain("核对项-10");
+  expect((await tool.run({itemId:item.id,part:99})).isError).toBe(true);
+  expect((await read(home.id).run(next)).isError).toBe(true);
+  expect(sent).toContain("其他项目工单");
+  host.projects.updateWorkspace(otherProject.id,{allowedBotIds:[peer.id]});
+  expect((await tool.run(next)).isError).toBe(true);
+  expect((await tool.run({itemId:item.id})).isError).toBe(true);
+  host.projects.updateWorkspace(otherProject.id,{allowedBotIds:[]});
+  expect((await tool.run(next)).isError).toBeFalsy();
+  host.bots.save({changes:{preferences:{...DEFAULT_BOT_PREFERENCES,workProjectIds:[]}}},bot.id);
+  expect((await tool.run(next)).isError).toBe(true);
+});
+
+it("uses each Bot's full grant for desktop work in a direct temporary chat despite a migrated approval default", async () => {
+  const { host, store, servers, root } = start();
+  const path = join(root, "project");
+  mkdirSync(path);
+  const project = host.projects.addWorkspace({ path });
+  for (const [name, workspaceId] of [["设计", project.id], ["校对", null]] as const) {
+    const bot = host.bots.save({ ...input, name, workspaceId, executionMode: "full" });
+    const home = await host.bots.home(bot.id);
+    const key = "execution.initial:" + home.taskId;
+    store.setKv(key, "standard");
+    const chat = await host.bots.newChat(bot.id, { id: bot.id, text: "检查布局" });
+    const receipt = async () => {
+      await vi.waitFor(() => expect(store.getSession(chat.id)?.status).toBe("idle"), { timeout: 6000 });
+      return store.findItems(chat.id, "turn", {}, { newest: true, limit: 1 })[0];
+    };
+    const send = async (purpose: "work" | "inquiry", desktop = true) => {
+      await host.sessions.sendMessage(chat.id, "复核", [], [], { purpose, fromPerson: true, ...(desktop && { desktopInput: true }) });
+      return receipt();
+    };
+    expect(await receipt()).toMatchObject({ request: { execution: { verified: true, mode: "full", approval: "never" } } });
+    expect(servers.fakes.get("mock")!.calls.filter(c => c.method === "turn/start").at(-1)?.params)
+      .toMatchObject({ threadId: chat.runtimeRef, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+    expect(host.taskFiles.status(chat.id).workMode).toBe("full");
+    expect(await send("inquiry")).toMatchObject({ request: { execution: { mode: "read-only" } } });
+    expect(await send("work", false)).toMatchObject({ request: { execution: { mode: "standard" } } });
+    expect(await send("work")).toMatchObject({ request: { execution: { mode: "full" } } });
+    store.updateSession(chat.id, { options: { ...chat.options, executionPin: "standard" } });
+    expect(await send("work")).toMatchObject({ request: { execution: { mode: "standard" } } });
+    store.updateSession(chat.id, { options: chat.options });
+    store.setKv(key, "read-only");
+    expect(host.taskFiles.status(chat.id).workMode).toBe("read-only");
+    await expect(send("work")).rejects.toThrow("没有应用只读限制");
+    store.setKv(key, "standard");
+    host.bots.save({ changes: { executionMode: "standard" } }, bot.id);
+    expect(await send("work")).toMatchObject({ request: { execution: { mode: "standard" } } });
+    expect(store.getKv(key)?.value).toBe("standard");
+  }
+}, 20000);
+
+it("rechecks direct temporary chat provenance, project and desktop input for each new turn", async () => {
+  const { host, store, root } = start();
+  const bot = host.bots.save({ ...input, executionMode: "full" });
+  const home = await host.bots.home(bot.id);
+  store.setKv("execution.initial:" + home.taskId, "standard");
+  const message = { id: "paired-device", text: "复核", desktopInput: true, directOrigin: "desktop" };
+  const device = await host.bots.newChat(bot.id, message, "device");
+  await vi.waitFor(() => expect(store.getSession(device.id)?.status).toBe("idle"));
+  expect(store.findItems(device.id, "turn")[0]).toMatchObject({ request: { execution: { mode: "standard", approval: "on-request" } } });
+  expect(host.taskFiles.status(device.id).workMode).toBe("standard");
+  await expect(host.bots.newChat(bot.id, message)).rejects.toThrow("请求编号已用于另一条");
+  const chat = await host.bots.newChat(bot.id, { id: "previous-chat", text: "核对" });
+  await vi.waitFor(() => expect(store.getSession(chat.id)?.status).toBe("idle"));
+  store.db.prepare("UPDATE studio_bot_requests SET data = json_remove(data, '$.directOrigin') WHERE session_id = ?").run(chat.id);
+  await host.sessions.sendMessage(chat.id, "继续", [], [], { purpose: "work", fromPerson: true, desktopInput: true });
+  await vi.waitFor(() => expect(store.getSession(chat.id)?.status).toBe("idle"));
+  expect(store.findItems(chat.id, "turn", {}, { newest: true, limit: 1 })[0]).toMatchObject({ request: { execution: { mode: "full" } } });
+  const fork = await host.sessions.fork(chat.id);
+  expect(host.taskFiles.status(fork.id).workMode).toBe("standard");
+  const path = join(root, "other-project");
+  mkdirSync(path);
+  host.bots.save({ changes: { workspaceId: host.projects.addWorkspace({ path }).id } }, bot.id);
+  expect(host.taskFiles.status(chat.id).workMode).toBe("standard");
+}, 20000);
+
 it("uses the Bot grant only for its own scheduled patrol work despite a migrated approval default", async () => {
   const { host, store, servers, root } = start();
   const path = join(root, "project");
@@ -1597,6 +1716,61 @@ it("tracks consumed group history by post and reply, resets on compaction and ch
   await vi.waitFor(() => expect(store.getItem("bot-request:" + later!.id)).toMatchObject({ delivery: "expired" }));
 });
 
+it("rechecks an earlier discussion's own project for room previews, original posts and replies",async()=>{
+  const {host,store,root}=start();
+  const path=join(root,"discussion");
+  mkdirSync(path);
+  const workspaceId=host.projects.addWorkspace({path}).id;
+  const a=host.bots.save(input), b=host.bots.save({...input,name:"接收人"});
+  const group=host.bots.saveGroup({name:"群",memberIds:[a.id,b.id]});
+  const home=await host.bots.home(a.id);
+  const origin={kind:"chat" as const,workspaceId,sourceTaskId:home.taskId!,destinationId:home.taskId!,sourceRevision:"one",version:"原版",fingerprint:"case"};
+  const post=async (id:string,fromProject=false)=>{
+    const result=await host.bots.post(group.id,{id,text:fromProject?"资料-"+id+"检查".repeat(120):"普通消息",targetIds:[fromProject?a.id:b.id]},fromProject?()=>origin:undefined);
+    await vi.waitFor(()=>expect(host.bots.posts(group.id).find(p=>p.id===id)?.replies[0]?.status).toBe("completed"));
+    const reply=result.replies[0]!;
+    return {session:reply.sessionId!,itemId:"bot-request:"+reply.id};
+  };
+  await post("original",true);
+  const {session,itemId}=await post("ordinary");
+  expect(host.bots.readMessage(session,itemId,0,100,1).text).toBeTruthy();
+  expect(host.bots.readMessage(session,itemId,0,100,2).text).toContain("资料-original");
+  await post("newer",true);
+  host.projects.updateWorkspace(workspaceId,{allowedBotIds:[a.id]});
+  for(const part of [1,2]) expect(()=>host.bots.readMessage(session,itemId,0,100,part)).toThrow();
+  const later=store.getItem((await post("later")).itemId);
+  expect(later?.type==="user" && later.text).not.toContain("资料-newer");
+});
+
+it("checks the root discussion project again when reading a forwarded group reply",async()=>{
+  const {host,store,root,servers}=start();
+  const originalReply = "复核依据".repeat(200)+"原文结尾";
+  servers.fakes.set("mock",await startFakeAppServer({script:async ctx=>{
+    if (ctx.userText.includes("【Bot 协作提问】")) await ctx.agentMessage(originalReply);
+    else await defaultTurnScript(ctx);
+  }}));
+  const path=join(root,"project");
+  mkdirSync(path);
+  const workspaceId=host.projects.addWorkspace({path}).id;
+  const from=host.bots.save(input), to=host.bots.save({...input,name:"接收人"});
+  const group=host.bots.saveGroup({name:"同群",memberIds:[from.id,to.id]});
+  const home=await host.bots.home(from.id);
+  const original=await host.bots.post(group.id,{id:"share",text:"讨论资料 [[slow]]",targetIds:[from.id]},()=>({
+    kind:"chat",workspaceId,sourceTaskId:home.taskId!,destinationId:home.taskId!,sourceRevision:"first",version:"第一版",fingerprint:"discussion"
+  }));
+  const sessionId=original.replies[0]!.sessionId!;
+  await vi.waitFor(()=>expect(host.bots.posts(group.id)[0]?.replies[0]?.status).toBe("running"));
+  const reply=await host.bots.contactPeer(sessionId,{botId:to.id,kind:"question",text:"核对这份资料。" + "说明".repeat(220)});
+  const itemId="bot-reply:"+reply!.id;
+  await vi.waitFor(()=>{
+    const letter=store.getItem(itemId);
+    expect(letter?.type==="user" && !letter.delivery && !!letter.raw?.itemId).toBe(true);
+  },{timeout:12000});
+  expect(host.bots.readMessage(sessionId,itemId).text).toBe(originalReply);
+  host.projects.updateWorkspace(workspaceId,{allowedBotIds:[to.id]});
+  expect(()=>host.bots.readMessage(sessionId,itemId,300)).toThrow("失效");
+},18000);
+
 it("fans out to group members, keeps separate conversations and does not repeat on retry", async () => {
   const { host, store } = start();
   const alpha = host.bots.save(input);
@@ -1612,6 +1786,42 @@ it("fans out to group members, keeps separate conversations and does not repeat 
   expect(next.replies[0]?.sessionId).toBe(first.replies.find((r) => r.botId === alpha.id)?.sessionId);
   await host.bots.post(group.id, { id: "post-2", text: "Second opinion", targetIds: [alpha.id] });
   expect(store.findItems(next.replies[0]!.sessionId!, "user")).toHaveLength(2);
+});
+
+it("pages a long borrowed duty only from its live task and detects tail-only changes", async () => {
+  const {host,root,store,servers}=start();
+  const path=join(root,"capability");
+  mkdirSync(path);
+  const workspaceId=host.projects.addWorkspace({path}).id;
+  const purpose="审核完整条件".repeat(1100)+"尾部原文";
+  const member=host.bots.save({...input,purpose});
+  const {task}=await host.tasks.createTask({title:"查职责",workspaceId,capabilityBotIds:[member.id]});
+  const session=await host.tasks.addSession(task.id,{profileId:"mock",text:"检查"});
+  await vi.waitFor(()=>expect(store.getSession(session.id)?.status).toBe("idle"));
+  const turn=servers.fakes.get("mock")!.calls.filter(c=>c.method==="turn/start").at(-1)!.params as {input:{text?:string}[]};
+  const sent=turn.input.map(i=>i.text).join("");
+  expect(sent).not.toContain("尾部原文");
+  expect(sent).not.toContain(input.memory);
+  const args=JSON.parse(/task_get\((\{"section":"capability".*?\})\)/u.exec(sent)![1]!);
+  expect(args.botId).toBe(member.id);
+  const get=(sessionId:string)=>amoToolsFor(host,{sessionId}).find(t=>t.name==="task_get")!;
+  const tool=get(session.id);
+  const head=JSON.parse((await tool.run(args)).content[0]!.text);
+  expect(head.nextOffset).toBe(6000);
+  const next={...args,offset:head.nextOffset};
+  const tail=JSON.parse((await tool.run(next)).content[0]!.text);
+  expect(head.text+tail.text).toEqual(purpose);
+  expect(tail.nextOffset).toBeNull();
+  expect((await tool.run({...args,botId:"someone-else"})).isError).toBe(true);
+  const other=await host.tasks.createTask({title:"无引用",workspaceId,firstSession:{profileId:"mock"}});
+  expect((await get(other.session!.id).run({...args,taskId:task.id})).isError).toBe(true);
+  host.bots.save({changes:{purpose:purpose+"新"},expectedFiles:{purpose}},member.id);
+  expect((await tool.run(next)).isError).toBe(true);
+  const updated=(await host.bots.botTurnContext(session.id))!.join("\n");
+  const latest=JSON.parse(/task_get\((\{"section":"capability".*?\})\)/u.exec(updated)![1]!);
+  expect(latest.revision).not.toBe(args.revision);
+  host.tasks.changeCapability(task.id,{remove:member.id});
+  expect((await tool.run(latest)).isError).toBe(true);
 });
 
 it("shares only this group's history and routes a turn-bound peer question once", async () => {
@@ -1633,6 +1843,11 @@ it("shares only this group's history and routes a turn-bound peer question once"
   expect(inbox?.type).toBe("user");
   if (inbox?.type !== "user") throw new Error("missing group input");
   expect(inbox.text).toContain('"from":"Claude"');
+  expect(inbox.text).toContain(JSON.stringify({ botId: beta.id, name: "Claude" }));
+  const peers = amoToolsFor(host, { sessionId }).find(tool => tool.name === "bot_peers")!;
+  const recipients = async () => JSON.parse((await peers.run({ requestId: source.id })).content[0]!.text);
+  expect(await recipients()).toEqual([{ botId: beta.id, name: "Claude" }]);
+  expect(() => host.bots.groupRecipients(home.id, source.id)).toThrow("本会话");
   expect(inbox.text).not.toContain("另一组的独立消息");
   expect(inbox.text).not.toContain(outsider.id);
   const ask = (target: string, text = "你在吗？") => host.bots.askGroupMember(sessionId, source.id, target, text);
@@ -1642,8 +1857,10 @@ it("shares only this group's history and routes a turn-bound peer question once"
   await expect(ask(beta.id)).rejects.toThrow("已启用");
   host.bots.patch(beta.id, { enabled: true });
   host.bots.save({ ...input, name: beta.name, preferences: { ...DEFAULT_BOT_PREFERENCES, allowGroupAsk: false } }, beta.id);
+  expect(await recipients()).toEqual([]);
   await expect(ask(beta.id)).rejects.toThrow("不接收其他 Bot 的提问");
-  host.bots.save({ ...input, name: beta.name, preferences: DEFAULT_BOT_PREFERENCES }, beta.id);
+  host.bots.save({ ...input, name: beta.name, preferences: { ...DEFAULT_BOT_PREFERENCES, allowPeerCollaboration: false, allowGroupAsk: true } }, beta.id);
+  expect(await recipients()).toEqual([{ botId: beta.id, name: "Claude" }]);
   const [question, retry] = await Promise.all([ask(beta.id), ask(beta.id)]);
   expect(retry.id).toBe(question.id);
   expect(question).toMatchObject({ author: { botId: alpha.id, botName: alpha.name }, targetIds: [beta.id], text: "你在吗？" });
@@ -1654,10 +1871,12 @@ it("shares only this group's history and routes a turn-bound peer question once"
   const peer = question.replies[0]!;
   await vi.waitFor(() => expect(host.bots.posts(group.id)[0]?.replies[0]?.status).toBe("running"));
   await expect(host.bots.askGroupMember(peer.sessionId!, peer.id, alpha.id, "继续转发")).rejects.toThrow("请直接回复");
+  expect(()=>host.bots.groupRecipients(peer.sessionId!,peer.id)).toThrow("当前用户群消息");
   await host.bots.stopGroupReply(group.id, question.id, beta.id);
   await host.bots.stopGroupReply(group.id, working.id, alpha.id);
   await vi.waitFor(() => expect(host.bots.posts(group.id).find((post) => post.id === working.id)?.replies[0]?.status).toBe("stopped"));
   await expect(ask(beta.id)).rejects.toThrow("当前团队消息");
+  expect((await peers.run({requestId:source.id})).isError).toBe(true);
 });
 
 it("stops only the group reply requested, including a message held behind a different turn", async () => {
@@ -1767,6 +1986,97 @@ it("preserves ordinary group messages, update fields independently and retain hi
   expect(store.findItems(reply!.sessionId!, "turn")).toHaveLength(1);
 });
 
+
+it("pages the Bot work directory and refuses a shifted continuation without disclosing other projects in detail",async()=>{
+  const {host,store,root}=start();
+  const createProject=(name:string)=>{
+    const path=join(root,name);
+    mkdirSync(path);
+    return host.projects.addWorkspace({path,name});
+  };
+  const project=createProject("目标项目"), other=createProject("无关目录");
+  const bot=host.bots.save({...input,workspaceId:project.id});
+  const chat=await host.bots.home(bot.id);
+  store.appendItem({type:"user",id:"direct",sessionId:chat.id,fromPerson:true,text:"查看目标项目",createdAt:chat.createdAt});
+  const cards=Array.from({length:42},(_,i)=>store.createTask({workspaceId:project.id,title:"检查-"+i,column:"doing"}));
+  const tool=amoToolsFor(host,{sessionId:chat.id}).find(t=>t.name==="bot_work_find")!;
+  const page=async (args:Record<string,unknown>)=>{
+    const res=await tool.run(args);
+    expect(res.isError,res.content[0]!.text).toBeFalsy();
+    return JSON.parse(res.content[0]!.text);
+  };
+  for(const query of [{workspaceId:project.id},{search:"检查"}]) {
+    const legacy=await page(query);
+    expect(legacy.nextOffset).toBe(40);
+    expect((await page({...query,offset:legacy.nextOffset})).cards).toHaveLength(2);
+    const one=await page({...query,offset:0});
+    expect(one.nextOffset).toBe(20);
+    const two=await page({...query,offset:one.nextOffset,revision:one.revision});
+    expect(two.nextOffset).toBe(40);
+    const three=await page({...query,offset:two.nextOffset,revision:two.revision});
+    expect(three.nextOffset).toBeUndefined();
+    expect([...one.cards,...two.cards,...three.cards].map(c=>c.taskId).sort()).toEqual(cards.map(c=>c.id).sort());
+  }
+  const single=await page({taskId:cards[0]!.id});
+  expect(single.projects).toEqual([expect.objectContaining({id:project.id})]);
+  expect(JSON.stringify(single)).not.toContain(other.name);
+  expect(single.cards[0]).toHaveProperty("column");
+  const page1=await page({workspaceId:project.id,offset:0});
+  store.createTask({workspaceId:project.id,title:"插到首页",column:"doing"});
+  expect((await tool.run({workspaceId:project.id,offset:20,revision:page1.revision})).isError).toBe(true);
+  host.bots.patch(bot.id,{enabled:false});
+  expect((await tool.run({taskId:cards[0]!.id})).isError).toBe(true);
+});
+
+it("lists short Bot item summaries and recovers the complete selected version without another Bot's data", async () => {
+  const { host } = start();
+  const home = await host.bots.home(host.bots.save(input).id);
+  const other = await host.bots.home(host.bots.save({ ...input, name: "旁听" }).id);
+  for (let i = 1; i <= 20; i++) {
+    host.bots.addItem(home.id, { title: "核对版本 " + i, description: "范围".repeat(650) + "末尾条件", doneMeans: "验收".repeat(300) });
+    host.bots.setItem(home.id, { item: i, comment: "记录".repeat(500) + "完整评论" });
+  }
+  const list = async (sessionId: string, args = {}) => {
+    const tool = amoToolsFor(host, { sessionId }).find(t => t.name === "bot_item_list")!;
+    return tool.run(args);
+  };
+  const first = (await list(home.id)).content[0]!.text;
+  if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ itemListChars:first.length });
+  expect(first.length).toBeLessThan(5000);
+  expect(first).not.toContain("范围范围");
+  expect(JSON.parse(first)).toHaveLength(20);
+  expect(JSON.parse((await list(other.id)).content[0]!.text)).toEqual([]);
+  expect((await list(other.id,{item:1})).isError).toBe(true);
+  for (let i=1; i<=6; i++) host.bots.setItem(home.id,{item:1,comment:"更新"+i});
+  const page = async (args: Record<string, unknown>) => JSON.parse((await list(home.id, args)).content[0]!.text);
+  const detail = await page({item:1});
+  if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ itemDetailChars:JSON.stringify(detail).length });
+  expect(detail.description).toContain("末尾条件");
+  expect(detail.doneMeans).toBe("验收".repeat(300));
+  expect(detail.nextOffset).toBe(3);
+  expect((await list(home.id,{item:1,offset:3})).isError).toBe(true);
+  const tail = await page({item:1,offset:6,expectedVersion:detail.version});
+  expect(tail.comments[0].text).toBe("记录".repeat(500)+"完整评论");
+  expect(tail.nextOffset).toBeNull();
+  host.bots.addItem(home.id,{title:"第21条"});
+  const head = await page({offset:0});
+  expect(head).toMatchObject({total:21,nextOffset:20});
+  const legacy = await page({});
+  expect(legacy).toHaveLength(21);
+  const last = await page({offset:20,revision:head.revision});
+  expect(last.items).toHaveLength(1);
+  expect([...head.items,...last.items]).toEqual(legacy);
+  host.bots.setItem(home.id,{item:1,status:"waiting",waitNote:"等待验收"});
+  expect((await list(home.id,{item:1,offset:3,expectedVersion:detail.version})).isError).toBe(true);
+  expect((await list(home.id,{offset:20,revision:head.revision})).isError).toBe(true);
+  expect(JSON.parse((await list(home.id)).content[0]!.text)).toContainEqual(expect.objectContaining({item:1,waitNote:"等待验收"}));
+  const asked = host.bots.setItem(home.id,{item:2,status:"needs_you",ask:{question:"可以发版吗？"}});
+  host.bots.items.note(asked.botId,asked.id,{text:"先看看"});
+  expect((await page({})).find((i:{item:number})=>i.item===2)).toMatchObject({status:"needs_you",question:"可以发版吗？",lastPersonComment:"先看看"});
+  expect((await page({item:2}))).not.toHaveProperty("lastAnswer");
+  host.bots.patch(asked.botId,{enabled:false});
+  expect((await list(home.id,{item:2})).isError).toBe(true);
+});
 
 it("keeps a Bot's items to its own chats and sends the person's answer to the item's chat before recording it", async () => {
   const { host, store } = start();

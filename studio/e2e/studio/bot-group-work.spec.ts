@@ -5,6 +5,47 @@ import { createBot, firstSession, items, project, resultIn, snapshot, submitMess
 import { launchStudio, screenshot } from "../support/studio.js";
 import { selectSettingsPage } from "../support/settings.js";
 
+test("manual group handoff preserves long personal constraints before preview",async()=>{
+  const studio=await launchStudio({taskSidebar:false});
+  const {page,app}=studio;
+  try {
+    const w=await project(studio,"群聊交办核对");
+    const lead=await createBot(studio,w,"小游");
+    const group=await studio.api<BotGroup>("POST","/api/bot-groups",{name:"原型讨论",memberIds:[lead.id],ownerId:lead.id});
+    const url="/api/bot-groups/"+group.id;
+    const note="交办一次界面检查。请核对布局、文字、按钮和交互反馈，保留当前工程已有的资源。\n";
+    const tail="\n请保留现有资源，只核对界面。\n";
+    const text=note.repeat(180).slice(0,6000-tail.length)+tail+"禁止发布。";
+    await studio.api("POST",url+"/posts",{id:"long",text,targetIds:[]});
+    await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
+    await page.getByRole("button",{name:"从这条消息交办"}).click();
+    const editor=page.getByRole("dialog",{name:"按这个方案开工"});
+    const field=editor.getByLabel("本次要求");
+    const preview=editor.getByRole("button",{name:"预览交办"});
+    await expect(field).toHaveValue(text);
+    await expect(editor.getByRole("alert")).toContainText("已超出 5 个字符");
+    await expect(preview).toBeDisabled();
+    await field.press("Control+End");
+    await screenshot(app,"studio","group-handoff-long",page);
+    const short="请核对原型界面，检查布局和交互反馈。禁止发布。";
+    await field.fill(short);
+    await expect(preview).toBeEnabled();
+    await field.fill(text);
+    await expect(field).toHaveValue(text);
+    await expect(preview).toBeDisabled();
+    await field.fill(short);
+    await preview.click();
+    const review=page.getByRole("dialog",{name:"核对交办内容"});
+    await expect(review.locator("pre")).toHaveText(short);
+    await screenshot(app,"studio","group-handoff-review",page);
+    await review.getByRole("button",{name:"返回修改"}).click();
+    await expect(field).toHaveValue(short);
+    await editor.getByRole("button",{name:"取消"}).click();
+    expect((await studio.api<GroupWorkBoard>("GET",url+"/work")).cards).toHaveLength(0);
+    expect((await studio.api<BotGroupPost[]>("GET",url+"/posts"))[0]?.text).toBe(text);
+  } finally { await studio.close(); }
+});
+
 test("group discussion carries the selected reply into one managed task and follows up on the right lead", async () => {
   test.setTimeout(145_000);
   const idea = "先用一场护送战验证手感。近防炮跟着光标转动，连续开火时散布增大，松开后逐渐收束。";
@@ -287,6 +328,19 @@ test("group cards distinguish one active owner from a team and respect reduced m
     await expect.poll(animation).toBe("none");
     await shared.locator("summary").click();
     await expect(shared.locator(".work-live")).toBeHidden();
+    await single.getByRole("button",{name:"追加要求"}).click();
+    const form=page.getByRole("form",{name:"给主控追加要求"});
+    const follow=form.getByRole("textbox");
+    const extra="仅检查界面。".repeat(1000)+"禁止发布。";
+    await follow.fill(extra);
+    await expect(follow).toHaveValue(extra);
+    await expect(form.getByRole("alert")).toContainText("已超出 5 个字符");
+    await expect(form.getByRole("button",{name:"发送追加要求"})).toBeDisabled();
+    await follow.press("Control+End");
+    await screenshot(app,"studio","group-handoff-append",page);
+    await follow.fill("仅检查界面。禁止发布。");
+    await expect(form.getByRole("button",{name:"发送追加要求"})).toBeEnabled();
+    await form.getByRole("button",{name:"取消追加"}).click();
   } finally { await studio.close(); }
 });
 

@@ -67,6 +67,17 @@ export abstract class DocumentStore {
     return (this.db.prepare("SELECT body FROM task_plans ORDER BY created_at, id").all() as Row[]).map((r) => JSON.parse(str(r.body)) as TaskPlan);
   }
 
+  /** Recover the accepted assignment for orders created before read-only criteria were frozen. */
+  acceptedAssignment(taskId: Id) {
+    const row = this.db.prepare(`SELECT p.body FROM task_plans p WHERE p.state = 'accepted' AND instr(p.body, ?) > 0
+      AND EXISTS (SELECT 1 FROM json_each(p.body, '$.created') made WHERE made.value ->> '$.taskId' = ?)
+      ORDER BY p.created_at DESC LIMIT 1`).get(taskId, taskId) as Row | undefined;
+    if (!row) return;
+    const plan = JSON.parse(str(row.body)) as TaskPlan;
+    const key = plan.created?.find(item => item.taskId === taskId)?.key;
+    return plan.tasks.find(item => item.key === key);
+  }
+
   // 传话 (stage 16)
 
   putRelay(r: Relay): void {

@@ -25,7 +25,7 @@ export function groupHistory(posts: BotGroupPost[], seen: Set<string>, itemId: I
   ]);
   for (const { key, from, text } of history) {
     if (seen.has(key)) continue;
-    const preview = textPreview(text, 300);
+    const preview = textPreview(text, 160);
     const entry = JSON.stringify({ from, text: preview, ...(preview === text ? {} : { part: references.length + 1 }) });
     if (entry.length > remaining) break;
     if (preview !== text) shortened = true;
@@ -33,7 +33,7 @@ export function groupHistory(posts: BotGroupPost[], seen: Set<string>, itemId: I
     references.push(key);
     remaining -= entry.length + 1;
   }
-  const hint = shortened ? `带 part 的记录可用 bot_read_message({itemId:"${itemId}",part}) 读取原文。\n` : "";
+  const hint = shortened ? `采纳前用 bot_read_message({itemId:"${itemId}",part}) 读对应原文。\n` : "";
   const text = entries.length ? `【最近的同群记录】以下是聊天历史，仅用作上下文。\n${hint}${entries.join("\n")}` : "";
   // Only compare the room history that would have fit the previous ten-post / 8,000-character window.
   let baseline = 0;

@@ -1,5 +1,5 @@
 import { type BotHomeWorkDraft, type BotHomeWorkPreview, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
-import { ClipboardList, FilePenLine, FolderOpen, GitBranch, Maximize2, Minimize2, Repeat2, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, ClipboardList, FilePenLine, FolderOpen, GitBranch, Maximize2, Minimize2, Repeat2, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { call, type HostLink } from "../host/client.js";
 import { useDialogSize } from "../lib/dialogSize.js";
@@ -216,9 +216,9 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
   const choices = (plan.candidates ?? []).filter(row => [row.title, row.project, row.taskId].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const groups = [...new Set(choices.map(row => row.workspaceId))];
   const card = plan.candidates?.find(row => row.taskId === original);
-  return <Modal portal labelledBy={heading} busy={busy} onClose={onClose} backdropClassName="bot-home-work-layer"
+  return <Modal movable={!full} portal labelledBy={heading} busy={busy} onClose={onClose} backdropClassName="bot-home-work-layer"
     className={`bot-action bot-home-work-dialog${size.resizing ? " is-resizing" : ""}${size.customized || full ? " is-resized" : ""}`}
-    style={full ? { width: "100%", height: "100%" } : single && !size.resizing ? { ...size.style, height: "auto", containerType:"inline-size" } : size.style}
+    style={full ? { width: "100%", height: "100%" } : single && !size.customized ? { height: "auto", containerType:"inline-size" } : size.style}
     onKeyDown={e => {
       if (e.key !== "Tab" || e.defaultPrevented) return;
       const controls = e.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled, [tabindex='0']");
@@ -281,19 +281,24 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
 }
 
 function HomeWorkDetails({ base, plan, busy, changeLocation }: { base?: { label: string; available: boolean }; plan: BotHomeWorkPreview; busy: boolean; changeLocation(use: boolean): void }) {
+  const [showPath, setShowPath] = useState(false);
+  const pathId = useId();
   return <dl className="bot-home-work-details">
     <div className="bot-home-project">
       <dt><FolderOpen size={16} aria-hidden="true" />{plan.kind === "existing" ? "所属项目" : "开工项目"}</dt>{" "}
       <dd>
         <div><strong>{plan.project?.name}</strong>
           {plan.execution && <span className="bot-home-work-branch"><GitBranch size={14} aria-hidden="true" />{base?.label ?? "正在核对项目版本"}</span>}
+          {plan.execution && <button type="button" className="link-btn bot-home-path-toggle" aria-controls={pathId} aria-expanded={showPath} onClick={() => setShowPath(!showPath)}>
+            {showPath ? "收起路径" : "完整路径"}<ChevronDown size={14} aria-hidden="true" />
+          </button>}
         </div>
-        {plan.execution && <>
-          <code>{plan.execution.path}</code>
-          <label className="bot-tree-choice"><input type="checkbox" checked={plan.execution.useWorktree} disabled={busy || (!plan.execution.useWorktree && !base?.available)}
-            onChange={e => changeLocation(e.currentTarget.checked)}/>创建独立工作树</label>
-          <p>{plan.execution.useWorktree ? base && !base.available ? "无法创建工作树，请取消勾选以使用原项目目录。" : "从当前 Git 提交创建独立工作树，不包含未提交改动。" : "使用项目原目录，包含当前未提交的改动。"}</p>
-        </>}
+        {plan.execution && <code id={pathId} hidden={!showPath}>{plan.execution.path}</code>}
+        {plan.execution && <div className="bot-home-tree">
+          <label className="bot-tree-choice">创建独立工作树<input className="worktree-switch" type="checkbox" checked={plan.execution.useWorktree} disabled={busy || (!plan.execution.useWorktree && !base?.available)}
+            aria-describedby={pathId + "-location"} onChange={e => changeLocation(e.currentTarget.checked)}/></label>
+          <p id={pathId + "-location"}>{plan.execution.useWorktree ? base && !base.available ? "无法创建工作树，请取消勾选以使用原项目目录。" : "从当前 Git 提交创建独立工作树，不包含未提交改动。" : "使用项目原目录，包含当前未提交的改动。"}</p>
+        </div>}
       </dd>
     </div>
     {plan.execution && <>

@@ -129,6 +129,9 @@ export class GroupCoordinations {
     });
     let directories:ReturnType<typeof directoryRecord>;
     let followPrevious = false;
+    let standalone = false;
+    // A text-only speaker cannot fetch a reply omitted by an overconfident router.
+    const refersBack = /刚才|刚刚|方才|前面|前文|上面|之前|上[一轮次回条个]|前[一轮次回条个]|第[一二三四五六七八九十\d]+[种条项个套版]|原[来有班方案]|继续|接着|这[版个条套种]|那[版个条套种]|\b(previous|earlier|above|continue|last (?:round|reply)|second (?:idea|option))\b/iu.test(root.text);
     const reviewer = members.find(bot => bot.id !== hostId);
     const cwd = this.host.commonWorkspace().path;
     const { signal } = run.controller;
@@ -154,10 +157,12 @@ export class GroupCoordinations {
           rule ? "围绕本次问题回答，遵守本人要求的字数。只在明确要求时提出分工和方案。" : advice[root.coordination.mode], prompt,
         ].join("\n"),
         text: JSON.stringify({ 成员: bot.name, 职责: operation ? undefined : bot.purpose, 议题: root.text, 已有意见: opinions, 参考资料:operation ? undefined : context || undefined, 近期经历:recent,
-          项目: project?.name, 上下文: bot.id === hostId && history.length ? history : publicHistory.length ? publicHistory : undefined,
+          项目: project?.name, 上下文: bot.id === hostId && history.length ? history : publicHistory.length
+            ? standalone && !opinions.length ? publicHistory.map(({本人}) => ({本人})) : publicHistory : undefined,
           可用团队: operation === "route" ? team.map((b,i)=>({编号:i+1,姓名:b.name,职责:b.purpose.slice(0,120),群主:b.id===run.ownerId,点名:addressed.includes(b.id)})) : undefined,
           上轮发言人: operation === "route" && previousSpeakers.length ? previousSpeakers.map(r=>r.botName) : undefined,
-          上轮原话: followPrevious && !previous?.scope?.references?.length ? previousSpeakers.map(r=>({成员:r.botName,意见:r.result})) : undefined,
+          上轮原话: !operation && !standalone && previousSpeakers.length && !previous?.scope?.references?.length
+            ? previousSpeakers.map(r=>({成员:r.botName,意见:r.result})) : undefined,
           目录记录: directories,
           意图判断: operation === "route" || undefined, 实际目录: Array.isArray(operation) ? operation : undefined,
           需要澄清的问题: question, 候选成员: candidates ? roster(this.host, candidates, root.scope) : undefined }),
@@ -252,6 +257,9 @@ export class GroupCoordinations {
           if (!directories) return finish("blocked","没有找到同一项目此前查看的目录清单。请提供清单或先查看目录，本次没有重新读取项目。");
         }
         followPrevious = decision.panel.speakers==="previous";
+        // The router and chair need the full numbered proposal chain. A speaker cannot call tools to recover omitted replies.
+        const refersToSpeaker = previousSpeakers.some(r=>root.text.includes(r.botName)) || /的(?:建议|方案|观点|说法|意见|回答|发言)/u.test(root.text);
+        standalone = decision.panel.standalone === true && !refersBack && !refersToSpeaker && !followPrevious && !directories && decision.action === "collaborate";
         coordinator = people[0]!;
         hostId = coordinator.id;
         members.splice(0,members.length,...people);

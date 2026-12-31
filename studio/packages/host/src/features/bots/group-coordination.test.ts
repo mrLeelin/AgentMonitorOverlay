@@ -88,6 +88,42 @@ it("answers a named read-only directory check from real paths and keeps the orig
   expect(readFileSync(file,"utf8")).toBe("不应进入模型的内容");
 });
 
+it("keeps the person's full constraints but avoids replaying long prior replies to every panel member", async () => {
+  const { runtime, send, host, input, group, a, b } = projectGroup();
+  const c = host.bots.save({...input, name:"策划"});
+  host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id]});
+  const earlier = "请只给建议，" + "背景".repeat(100) + "。末尾要求：禁止修改文件";
+  const long = "以往意见".repeat(740) + "末尾标识";
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce(long);
+  await send("old", "小夏，" + earlier);
+  model.mockResolvedValueOnce('{"action":"collaborate","panel":{"chair":1,"speakers":[2,3],"standalone":true}}')
+    .mockResolvedValueOnce("第一条意见").mockResolvedValueOnce("第二条意见").mockResolvedValueOnce('{"summary":"检查影响"}');
+  await send("new","请测试和策划分别讨论，沿用原限制。","old");
+  const prompts = model.mock.calls.slice(2).map(([args]) => args.text);
+  expect(prompts).toHaveLength(4);
+  if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ panelChars: prompts.join("").length });
+  for (const prompt of prompts) expect(prompt).toContain(earlier);
+  expect(prompts[0]).toContain(long);
+  expect(prompts[3]).toContain(long);
+  for (const prompt of prompts.slice(1,3)) expect(JSON.parse(prompt).上下文).toEqual([{ 本人: "小夏，" + earlier }]);
+});
+
+it.each(["请策划比较刚才第二种方案。","请策划评估测试的建议。"])("preserves the former speaker's own words on a named follow-up even when the router says standalone (%s)", async text => {
+  const {runtime,send,host,input,group,a,b}=projectGroup();
+  const c=host.bots.save({...input,name:"策划"});
+  host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id]});
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"collaborate","panel":{"chair":1,"speakers":[2]}}')
+    .mockResolvedValueOnce("第二种方案用分组计时").mockResolvedValueOnce('{"summary":"两种都可以"}');
+  await send("prior","请测试提方案");
+  model.mockResolvedValueOnce('{"action":"collaborate","panel":{"chair":1,"speakers":[3],"standalone":true}}')
+    .mockResolvedValueOnce("应对照计时").mockResolvedValueOnce('{"summary":"核对计时"}');
+  await send("change",text,"prior");
+  const speaker=JSON.parse(model.mock.calls.at(-2)![0].text);
+  expect(speaker.成员).toBe("策划");
+  expect(speaker.上下文[0].回复).toContain("两种都可以");
+  expect(speaker.上轮原话).toEqual([{成员:"测试",意见:"第二种方案用分组计时"}]);
+});
+
 it("does not publish a late directory result when the chair loses project access",async()=>{
   const {host,runtime,store,group,posts,project,b,message} = projectGroup();
   const waiting = delayedReply();
@@ -155,7 +191,7 @@ it("uses the real former speakers and an older directory record without rescanni
   const {host,runtime,group,input,a,b,posts,send,message,project,store}=projectGroup();
   const c=host.bots.save({...input,name:"小绘"}), d=host.bots.save({...input,name:"小策"}), extra=host.bots.save({...input,name:"小管"});
   host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id,d.id,extra.id]});
-  const panel=(speakers:number[]|"previous",directories=false)=>JSON.stringify({action:"collaborate",panel:{chair:1,speakers,directories}});
+  const panel=(speakers:number[]|"previous",directories=false)=>JSON.stringify({action:"collaborate",panel:{chair:1,speakers,directories,standalone:speakers==="previous"}});
   const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
   await send("read","只读查看项目目录");
   mkdirSync(join(project.path,"CreatedLater"));
@@ -186,6 +222,7 @@ it("uses the real former speakers and an older directory record without rescanni
     expect(req.上轮原话.map((r:{意见:string})=>r.意见)).toEqual(["测试意见","美术意见","策划意见"]);
     expect(req.已有意见).toEqual([]);
     expect(req.上下文.at(-1).本人).toContain("入门方法");
+    expect(req.上下文.at(-1).回复).toBeTruthy();
   }
   expect(result).not.toContain("不存在");
   expect(result).toContain("原文");

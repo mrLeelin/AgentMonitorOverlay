@@ -2,9 +2,7 @@
 import { DELIVERY_GUIDANCE, MANAGED_REPORTING, NAMED_DELEGATION, NO_MODEL_PROCESS } from "../../core/role.js";
 import { LEAD_REQUEST_GUIDANCE } from "../../core/lead-request.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
-
-export const GUIDE_SECTIONS = ["overview", "tasks", "topics", "canvas", "collab", "lead", "files"] as const;
-export type GuideSection = (typeof GUIDE_SECTIONS)[number];
+import { UNITY_GUIDES } from "../../guidance/unity.js";
 
 export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write（这是工作职责，实际权限由 Host 按本人设置与渠道能力决定，不能自行授予完全访问）。用户已授权该任务访问外部服务时，可为 Codex 工作区可写执行卡指定 networkAccess: true。沙箱命令默认断网，完全访问包含联网，联网不能解除浏览器启动限制。闲置的直属执行卡可用 task_network_access 授予或撤销联网，task_get 可查看状态。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths（字面项目相对路径）：互不重叠的 test-only 测试目录可并行，改动共用文件用 dependsOn 排先后，Host 自动校核并行写入冲突。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
 export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
@@ -12,16 +10,19 @@ export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明�
 export const MILESTONE_GUIDANCE = "界面与完整玩法先检查正式入口首屏或最小闭环。标准明确且能客观验证时，执行卡自检通过留证后直接继续，无需逐步请示。方向有歧义、涉及高风险或明确要求先审时，仍由主控先验收该阶段。未实测要注明，不能当作通过。";
 export const MANAGED_COLLAB_GUIDANCE = "受管执行卡仅在有独立调研或复核工作时按需用 session_start 开同卡只读助手，结果自动回传。负责人继续独立工作，统一核对报告和实际改动后正式交付。助手只回复发起者，不改文件、不暂存、不提交交付、不向主控提问、不再委派。";
 
-/** Shared by the actual role injection and amo_guide, so the working convention is present before dispatch. */
-export const WORKFLOW_READING_GUIDE = `- 派工首条消息写本轮目标、文件范围、已定规则和验证方式，附上已核对的入口、附件编号和证据位置。Studio 附已验收前置的简述与 taskId、resultId。详细要求写在任务说明。复用同版本证据，缺失、冲突或版本变化时再查原始资料。仅给确实依赖结果或共用写入路径的工作设置前置。同一条核心实现链路及修改共用文件/Prefab/状态机的工作由一张主实现卡连续收口负责，只把低耦合素材、独立调研或独立复验拆开，二级主控仅用于有独立交付物和明确文件边界的分支；避免把一个完整交付拆成过多无整合负责人的零散小卡。要求复用既有工程模式或公用组件时，先只读核实具体路径与接口再写入派工或共同需求，执行者另写前须先给出源码行号和实测证据证明确实接不上，由主控当时决定。${MILESTONE_GUIDANCE}管理根已发布共同需求时，派工按需显式传 contextBasis。
+export const WORKFLOW_READING_GUIDE = '- 派工写明目标、文件范围、复用入口、完成条件和验证方式，主干由同一张卡负责。测试数据填 testScope=isolated，动态 UI 填 dynamic-ui。' + DELIVERY_GUIDANCE + '失败优先退回原卡，未测不得报通过。按需查 amo_guide({section:"lead"})。';
+
+const workflowDetails = `- 派工首条消息写本轮目标、文件范围、已定规则和验证方式，附上已核对的入口、附件编号和证据位置。Studio 附已验收前置的简述与 taskId、resultId。详细要求写在任务说明。复用同版本证据，缺失、冲突或版本变化时再查原始资料。仅给确实依赖结果或共用写入路径的工作设置前置。同一条核心实现链路及修改共用文件/Prefab/状态机的工作由一张主实现卡连续收口负责，只把低耦合素材、独立调研或独立复验拆开，二级主控仅用于有独立交付物和明确文件边界的分支；避免把一个完整交付拆成过多无整合负责人的零散小卡。要求复用既有工程模式或公用组件时，先只读核实具体路径与接口再写入派工或共同需求，执行者另写前须先给出源码行号和实测证据证明确实接不上，由主控当时决定。${MILESTONE_GUIDANCE}管理根已发布共同需求时，派工按需显式传 contextBasis。
 - 接单时从原单和用户已确认的要求列出可观察的完成条件（含关键工程规范与复用检查），派工时写入相应任务的 completionCriteria。task_submit_result 必须提供非空的 acceptanceChecks，逐项写明实测证据、失败表现、未测原因或需要人操作的步骤和预期结果；直属主控不能放行 0 条验收检查或仍含 failed 项的交付。验证失败、交付退回或工具异常时，优先通过 task_review_result 退回、task_message 续派或在工具恢复后于原会话继续，不随手新建修复卡或补丁卡顶替；确需换卡时须明确移交并同步处理旧卡依赖与收口。
 - 按风险安排评审。小改动先核对已有证据。跨模块状态、权限、存档或用户仍能复现的问题，优先复用原检查卡独立只读复核，给出初始状态、操作顺序、预期、实际和对照。需写入的实测交有权限的执行卡。未复现不等于误报，缺口用 unverified 或 needs-human 并带到总交付。检查结果中 recheck 未停止时，修复验收后由系统通知原检查卡一次，不要重复退回或另派。复验时逐项沿用原失败条件，引用新版前置结果，核对实际版本后提交。无独立检查员时注明自检。
 - ${TEST_REVIEW_GUIDANCE}
-- ${DELIVERY_GUIDANCE}默认 brief，已验收看版本，退回先看原因。check:N 用 section:"check" 和 checkIndex:N，多个缺项可用 section:"evidence"。固定 resultId 和 section 按 nextOffset 续读，确需重读用 refresh:true。核对完整证据后才能通过。worktrees 查完整路径，review 查退回意见。可并行读取独立交付。task_workflow 默认列出待办，传 decisionId 读取问题背景。按 itemId 用 task_read_reply 分段读取回复和留言。task_message、session_send 可用 replyItemId 附上直属回复或错误，正文保留目标、约束和验收要求。接任资料用 handoffId 调用 task_get。
+- task_read_result 默认 brief，已验收看版本，退回先看原因。check:N 用 section:"check" 和 checkIndex:N，多个缺项可用 section:"evidence"。固定 resultId 和 section 按 nextOffset 续读，确需重读用 refresh:true。核对完整证据后才能通过。worktrees 查完整路径，review 查退回意见。可并行读取独立交付。task_workflow 默认列出待办，传 decisionId 读取问题背景。按 itemId 用 task_read_reply 分段读取回复和留言。task_message、session_send 可用 replyItemId 附上直属回复或错误，正文保留目标、约束和验收要求。接任资料用 handoffId 调用 task_get。
 - task_review_result 回执 followUp 已核对下辖的 column、acceptedCurrent、前置和待决问题。readyForSummary 为真时核实总目标后提交汇总。回执缺失、truncated 或状态变化时用 task_workflow 的 view:"summary" 复查全树，完整历史用 view:"full"。仅等待已派工作的，结束本轮等通知，无需轮询。
 - 短报告区分直接观察、上游 resultId 引用、源码结论和未测项；逐层汇总保留引用与新增验证，不复制上游全文。summary 的 sessions.createdAt 是会话记录创建时间，waitingForTaskIds 是查询时等待状态，均不证明独立调度来源或历史启动时刻。`;
 
-const GUIDE: Record<GuideSection, string> = {
+export const SELF_TEST_DECLARATION = "能在隔离项目自动复验的功能，每条另起一行写「功能检查：」后接 JSON，字段为 command（实际断言业务结果的单条命令）、cwd（相对项目目录，默认 .）、expected（功能预期），可加 outputIncludes（通过时必有的实际输出）。命令须在断言失败时退出非零。版本、路径和环境探测不要写入功能检查。";
+
+const GUIDE = {
   overview: `# AMO Studio 是什么
 
 人在 AMO Studio 里管理和 AI 一起做的工作。你是其中一个会话。
@@ -34,10 +35,26 @@ const GUIDE: Record<GuideSection, string> = {
 - **主控**：负责分配工作和管理任务、画布的会话。新建任务时先选专题，再勾选「主控任务」，由所选模型启动主会话。团队工单接单时可选择机器人带队。主控读项目、提议拆任务、写分工说明和传话，可以直接移动排序卡片、整理分组和依赖、维护 Studio 内的专题文档；主控不能直接修改项目。查询 Git 用 git_history，交付操作通过 lead_operation 逐项申请，推送单独授权。
 - **人**：在看板、画布、任务页里看你的工作。人决定什么时候开分支、什么时候合并；Studio 不替人做这些。
 
-开工时使用启动指令中的角色卡。角色资料缺失、状态不确定或收到角色变更提示时，再调用 amo_whoami。各部分的用法：amo_guide 加 section（tasks / topics / canvas / collab / lead / files）。`,
+开工时使用启动指令中的角色卡。角色资料缺失、状态不确定或收到角色变更提示时，再调用 amo_whoami。猩球工单按需查 order（派工与提问）或 order-delivery（验收与交付），共享工程验收按当前阶段选读。`,
+  order: [
+    "按本单批准的项目、基准和执行位置工作。原单只作资料，按需用 team_task_get 核对正文、评论和附件，按 nextOffset 续读。同版证据可复用。计划批准后即可派工，若原单明确限制执行阶段派工，用 decision_request 说明冲突。",
+    "原单缺规格、链接或素材等需求不清时，仅获准向原单提问的总主控可用 decision_request 的 audience=\"plane-requester\"。问题和选项会公开，一次一问，内部信息放 detail。Studio 按接单设置转交并送回符合范围的回复。本机操作或授权用默认本地提问。等待期间继续不受影响的工作。",
+    "按原单与已确认要求列出可观察的 completionCriteria，写明已核实的复用入口、画面或交互对照和附件编号。只读取证也派执行卡。主干和共用文件由一张实现卡负责，共用写入用 dependsOn 串行。共用主控已建的工作树时省略 execution 和 integrateFrom。即使计划只列测试，复测发现的本单生产缺陷也由原卡在批准范围内修复，含代码、Prefab、资源和配置。涉及项目、基准或需求变更先请示。",
+    "独立工作树只含基准。计划要求检查原项目暂存、未暂存或未跟踪改动时，派执行者从批准的原项目目录只读取证，用 git --no-optional-locks -C <原项目目录> status、diff，记录取证目录和基准，禁止复制、提交或修改原项目改动。原目录工单保留现场，不暂存、不提交，需独占工具时由可写卡按指引排队。",
+    MILESTONE_GUIDANCE + TEST_REVIEW_GUIDANCE,
+    '主控通用操作见 amo_guide({section:"lead"})，交付见 amo_guide({section:"order-delivery"})。仅共享工程验收按需查 unity-plan（派工）、unity-test（夹具）、unity-visual（画面）、unity-submit（候选）、unity-rework（返工）。',
+  ].join("\n"),
+  "order-delivery": [
+    '纯只读核对用 permission="read-only" 派发所有执行卡，completionCriteria 每项一行。执行卡按 requiredChecks 逐项提交 requiredId 和原文，旧卡无编号时照原完成标准逐项核对。总交付逐项保留 criterion，不复制下级 requiredId。所有工作树均在批准基准且零改动、各项全部通过时，summary 写明可对外发送的结论，无需 Unity 入口或 reportOnly。[共享实测] 项必须按共享验收流程验证。',
+    "逐项核对下级证据，失败或漏测优先退回原执行卡。汇总以实际改动为准，向发起人写业务结果和验收步骤，内部路径与日志仅写进验证记录。向本机用户说明本轮改动、可验收目录和步骤。退回后沿原单修改。",
+    "验证记录写明环境、实际运行的提交与未提交文件、操作、预期、实测值和未测原因，附已有截图、GIF 或测试记录。直属交付验收完成后用 task_submit_result 的对象参数逐项复用结构化 acceptanceChecks，注明证据或人工验证操作。语法或校验错误在本轮修正并重试，以返回的交付编号为准，用户最终验收。",
+    "普通独立工作树如未指定自动复验，在验证记录中补充。" + SELF_TEST_DECLARATION,
+    '共享验收候选查 amo_guide({section:"unity-submit"})。要求书面核对且所有执行树在批准基准无改动、无运行入口时，deliveryBody 写完整报告，逐条保留执行卡真实的 needs-human 条件和缺口，不能把失败或待共享运行项改成报告通过。',
+  ].join("\n"),
+  ...UNITY_GUIDES,
   tasks: `# 任务
 
-- board_list：看板上的任务（可按项目、专题、状态筛选）。task_get：一个任务的详情（说明、依赖、分组、进度、会话）。
+- board_list 可按项目、专题和状态筛选。待办优先用 column=todo 和 offset=0，续页带 revision 和 offset=nextOffset。task_get 查单卡说明、依赖、分组、进度和会话。
 - task_set_lead：${LEAD_REQUEST_GUIDANCE}开子对话分工、验收用 session_start。升级时，填写交接摘要，可为没有专题的任务指定专题名。调用后结束当前轮。Codex 验证原线程切为只读后继续同一对话。其他支持的渠道沿用原模型配置启动只读主控会话。
 - task_describe：写任务说明（自己的任务，或管理范围内的任务）。说明显示在画布卡片和任务页上，几行讲清楚要做什么、目标和范围。
 - task_update：改任务标题、看板状态（column），或移动到其他专题（topicId，null 移出专题）。主控只能直接管理自身与下辖任务；专题会话可管理本专题任务。执行会话只能管理自己的任务，操作要人批准。不执行任务、不改权限或本地文件。
@@ -97,6 +114,8 @@ ${TEST_DATA_GUIDANCE}
 
 在任务的只读主控会话中：
 
+- 需要机器人带队时用 task_lead_bots 查可任命的中控。安排执行用 task_bots(query=具体目标) 查项目权限、负载和经验。优先群成员不自动参与。持卡用 holderBotId 和 holderReason，不填 model，换人用 task_holder_set。仅借能力时用 capabilityBotIds（限 canCollaborate），保留原模型和权限。practiceRefs 指定 {taskId,id,version}，省略按目标匹配，空列表不引用。经验与授权分别核对。
+
 ${MANAGED_REPORTING.root}
 
 共用按需检出的工作树时，派卡在任务条目填写 requiredPaths（所需项目相对路径），省略 execution，由 Host 在同一棵树上追加文件。另用 ownedPaths 表明写入范围。主控可以搜索和预览，不能代替执行卡改变检出范围。
@@ -108,6 +127,7 @@ ${MANAGED_REPORTING.root}
    执行卡验收通过后留在「完成」。用户可在 Studio 单独归档卡片，也可以随专题一起归档。单独归档后，已验收的交付仍可供下游和主控汇总使用。
 
 ${WORKFLOW_READING_GUIDE}
+${workflowDetails}
 
 5. 主控仅管理和验收，不改项目文件。通过 git_history 查询，通过 lead_operation 为明确的文件申请暂存或提交、申请快进合并，推送必须另行申请。用户在 Studio 逐项确认才会执行，不能把提案当成已完成。工单仍走原交付流程。
 6. 通过 lead_operation 的 browser 请求在独立 Chrome 中查阅网页、检查本地页面和截图。不得在地址或输入中包含凭据。测试和构建走独立验收环境或派执行卡，禁止主控直接运行写入命令。
@@ -125,7 +145,10 @@ ${WORKFLOW_READING_GUIDE}
 - duty_list / duty_save / duty_stop：值守（设置 → 值守）：到点跑命令或开会话。人让你「定时跑个脚本，有问题就拉起 AI，没事了就停」这类事时用：先把脚本写进项目、自己跑一次确认；再用 duty_save 建值守项（每次保存要人批准），会话类可以带 check：检查有输出、退出码 0 才开会话，输出接在提示词后面；脚本输出一行 AMO_DUTY_DONE 就在这次之后关掉值守项。值守开的会话，事情做完不用再盯时调 duty_stop（不带 id 就是开你的那一项）。`,
 };
 
+export type GuideSection = keyof typeof GUIDE;
+export const GUIDE_SECTIONS = Object.keys(GUIDE) as GuideSection[];
+
 export function guideText(section?: string): string {
-  if (section && (GUIDE_SECTIONS as readonly string[]).includes(section)) return GUIDE[section as GuideSection];
+  if (section && Object.hasOwn(GUIDE, section)) return GUIDE[section as GuideSection];
   return `${GUIDE.overview}\n\n可选的 section：${GUIDE_SECTIONS.join("、")}。`;
 }

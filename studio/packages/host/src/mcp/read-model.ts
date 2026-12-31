@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { buildSessionTree, isCommon, mostUrgentStatus, RUNTIME_LABELS, taskWhere, topicWorkspaceIds, type Id, type ModelProfile, type Session, type SessionNode, type SessionStatus, type Task, type TaskColumn, type Topic } from "@amo-studio/protocol";
 import type { HostService } from "../service.js";
 import type { McpCaller } from "./tools.js";
@@ -79,7 +80,7 @@ export class ReadModel {
   }
 
   /** Tasks on the board, most recently active first. */
-  boardList(filter: { workspace?: string; topic?: string; column?: TaskColumn } = {}) {
+  boardList(filter: { workspace?: string; topic?: string; column?: TaskColumn } = {}, page?: {offset:number; revision?:string}) {
     const wsId = filter.workspace ? this.workspaceId(filter.workspace) : null;
     const topicId = filter.topic ? this.topic(filter.topic).id : null;
     const tasks = this.store
@@ -89,9 +90,16 @@ export class ReadModel {
       .filter((t) => !filter.column || t.column === filter.column)
       .filter((t) => !wsId || t.workspaceId === wsId)
       .filter((t) => !topicId || t.topicId === topicId)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+    // topic_get and project_context consume the whole list. Page only explicit board reads before loading sessions.
+    const offset = page?.offset ?? 0;
+    const revision = page && createHash("sha256").update(JSON.stringify([wsId,topicId,filter.column,tasks.map(t=>[t.id,t.updatedAt])])).digest("hex");
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > tasks.length || (offset || page?.revision !== undefined) && page?.revision !== revision)
+      throw new HostError("conflict","请从首页重新读取看板，续页须带相同筛选和 revision。");
+    const rows = page ? tasks.slice(offset,offset+20) : tasks;
     return {
-      tasks: tasks.map((t) => ({
+      ...(page && tasks.length>offset+rows.length ? { total:tasks.length,nextOffset:offset+rows.length,revision } : {}),
+      tasks: rows.map((t) => ({
         id: t.id,
         lead: !!t.lead,
         managerTaskId: t.managerTaskId ?? null,

@@ -48,7 +48,17 @@ export function repairChecks(text: string, origin?: TaskOrigin, release = false)
   ];
 }
 
-export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accepting: boolean, sharedRuntime = false) {
+export function orderCriteria(text: string): string[] {
+  const rows = text.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
+  if (rows.length > 100 || rows.some(line => line.length > 1000))
+    throw new HostError("bad_request", "请将只读工单的完成标准分行填写，最多 100 条，每条不超过 1000 字。");
+  return rows;
+}
+
+// Numbering, checklist bullets and full-width brackets must not hide an explicit runtime requirement.
+export const sharedRunCriterion = (criterion: string) => /(?:\[\s*共享实测\s*\]|【\s*共享实测\s*】)/u.test(criterion.normalize("NFKC"));
+
+export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accepting: boolean, sharedRuntime = false, readOnlyOrder = false) {
   const required = task.requiredChecks ?? [];
   if (checks.some(check => check.requiredId && !required.some(row => row.id === check.requiredId)))
     throw new HostError("bad_request", "必须验收项不属于当前任务，请读取 task_get。");
@@ -57,9 +67,15 @@ export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accep
     const check = matches[0];
     if (matches.length !== 1 || !check || check.criterion !== row.criterion)
       throw new HostError("bad_request", "请原样逐项提交 requiredId 和 criterion，不能漏项、重复或替换：" + row.criterion);
+    if (readOnlyOrder && row.runtime && check.status === "verified")
+      throw new HostError("conflict", "只读核对不能替代共享实测：" + row.criterion);
     // Old repair cards predate the runtime flag. Only allow exact known runtime conditions there.
     const deferred = sharedRuntime && !!check.deferTo && check.status === "unverified" &&
       (row.runtime || repairChecks("fix").slice(2).includes(row.criterion));
-    if (accepting && check.status !== "verified" && !deferred) throw new HostError("conflict", "必须验收项尚未验证，请退回补证：" + row.criterion);
+    // A gap report is still available for static checks. It cannot count as verified.
+    const manual = readOnlyOrder && !row.runtime && check.status === "needs-human";
+    if (accepting && check.status !== "verified" && !deferred && !manual) throw new HostError("conflict", "必须验收项尚未验证，请退回补证：" + row.criterion);
   }
+  if (sharedRuntime && checks.some(check => sharedRunCriterion(check.criterion) && check.status === "verified"))
+    throw new HostError("conflict", "[共享实测] 条件不能提前标为通过，请保留 unverified 和 deferTo=shared，交由共享验收运行。");
 }
