@@ -76,6 +76,29 @@ input.worktree-switch[type="checkbox"]:disabled { cursor: default; opacity: .65;
 .action-menu button:disabled .menu-key { opacity: 0.5; }
 
 /* Dialogs (lib/Modal.tsx) and the danger buttons (were in settings/settings.css) */
+/* 先在责任链和设置窗口使用皮肤推导的控件尺寸，保留图标、头像和开关的形状。 */
+.modal:is(.rc-modal, .settings-modal) { border-radius: var(--r-window); }
+.modal:is(.rc-modal, .settings-modal) :is(.btn-primary, .btn-ghost, .btn-attention, .btn-outline-attention) { border-radius: var(--r-btn); }
+:root:not([data-skin]) .modal:is(.rc-modal, .settings-modal) { --r-btn: 7px; }
+
+/* 两个可分栏的工作窗口共用层次和选中色，其他弹窗继续沿用当前皮肤。 */
+:root:where(:not([data-skin]), [data-skin="default-light"]) .modal:is(.rc-modal, .settings-modal) {
+  --primary: light-dark(#006f66, #67dcc7);
+  --primary-hover: light-dark(#00574e, #89e8d9);
+  --on-primary: light-dark(#fff, #092e28);
+  --action-fill: var(--primary);
+  --action-fill-hover: var(--primary-hover);
+  --tint: light-dark(#ddf4f0, #203b3b);
+  --panel: light-dark(#fff, #1c2127);
+  --panel-raised: light-dark(#f6f8fa, #242a32);
+  --bg-nav: light-dark(#f3f6f8, #171c22);
+  --bg: var(--bg-nav);
+  --border: light-dark(#dfe6ea, #353e47);
+  --text-dim: light-dark(#596873, #aab7c4);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 72px #020b1540, 0 4px 10px #020b151c;
+}
+
 .modal-backdrop { position: fixed; inset: 0; background: rgba(6, 8, 12, 0.45); backdrop-filter: blur(2px); display: flex; align-items: flex-start; justify-content: center; padding-top: 80px; z-index: 50; }
 .modal { width: 560px; max-width: calc(100vw - 40px); max-height: calc(100vh - 120px); overflow: auto; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--panel); box-shadow: 0 20px 48px var(--shadow), 0 4px 12px var(--shadow-soft); padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 /* Focus goes into the dialog when it opens (lib/Modal.tsx); no ring around the whole box. */

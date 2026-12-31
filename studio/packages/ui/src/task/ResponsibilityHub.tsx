@@ -152,10 +152,9 @@ export function ResponsibilityHub({ link, kind, id, sessionId, onOpen, onContact
           createdAt={tasks.find(t => t.id === current.rootId)?.createdAt}
           reports={kind === "order" ? [] : deliveries?.filter(row => row.taskId === current.rootId) ?? []}
           profiles={profiles} onInside={() => { select(current.rootId); setInside(current.rootId); }}
-          drafts={drafts.current} progress={progress} setProgress={setProgress} onReview={showReview}>
+          owner={owner} drafts={drafts.current} progress={progress} setProgress={setProgress} onReview={showReview}>
           {append && !current.followUp && <button type="button" className="btn-ghost small" onClick={() => { close(); append(); }}>在群里追加要求</button>}
           {kind === "task" && !current.nodes[0]?.lead && current.origin.kind !== "order" && workflow}
-          {owner}
         </ChainView>}
     </ResponsibilityDialog>}
   </>;
@@ -202,8 +201,8 @@ function WorkingHistory({ link, tasks, profiles, chain, taskId, onOpen, expanded
   </>;
 }
 
-function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onReview, progress, setProgress, profiles, onInside, createdAt, reports, drafts, children }: {
-  createdAt?: string; reports: DeliveryTimelineEntry[]; drafts: FollowDrafts; children: ReactNode;
+function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onReview, progress, setProgress, profiles, onInside, createdAt, reports, drafts, owner, children }: {
+  createdAt?: string; reports: DeliveryTimelineEntry[]; drafts: FollowDrafts; owner: ReactNode; children: ReactNode;
   profiles: readonly ModelProfile[]; onInside(): void;
   chain: ResponsibilityChain; link: HostLink; scope: { kind: string; id: string }; onOpen: HubProps["onOpen"]; onContact?: HubProps["onContact"];
   reload(): void; onClose(): void; onReview(resultId?: string): void;
@@ -230,12 +229,21 @@ function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onR
       <div className="rc-intro">
         <div className="rc-heading" data-complete={root.column === "done"} data-attention={!!(actions.length || outcome?.pendingReview || outcome?.supplement || root.issue)}>
           <span className="rc-document">{outcome ? <FileCheck2 size={26}/> : <FolderClock size={26}/>}</span>
-          <div><div className="rc-line"><strong>{status}</strong>
+          <div><h3>{root.title}</h3><div className="rc-line"><strong>{status}</strong>
             {report && <small>第 {report.version} 版 · {when(report.createdAt)} 提交</small>}
-          </div><h3>{root.title}</h3></div>
+          </div></div>
         </div>
         {nodes.filter(n => !!n.issue).map(n => <p className="rc-issue" key={n.id}>{n.issue}</p>)}
       </div>
+      <div className="rc-line rc-open">
+        {outcome && chain.mode && !outcome.supplement && <button className="btn-primary small" type="button" onClick={() => onReview(report?.id)}>
+          <ListChecks size={15}/>{outcome.pendingReview ? "查看交付与验收" : "查看交付"} · {outcome.status}</button>}
+        {outcome?.supplement && <><button className="btn-primary small" type="button" data-testid="responsibility-supplement" onClick={() => onReview()}>补验本版交付</button>
+          <small>其他任务正在等待本版验收。可先查看证据，再决定是否确认。</small></>}
+        {root.lead && <button type="button" className={outcome ? "btn-ghost small" : "btn-primary small"} onClick={onInside}><GitFork size={14}/>进入主控系统</button>}
+        <button type="button" className={root.lead || outcome ? "btn-ghost small" : "btn-primary small"} onClick={() => onOpen(root.id, chain.followUp?.sessionId ?? root.sessionId)}>打开任务会话<ArrowUpRight size={13}/></button>
+      </div>
+      {owner}
       {progress.filter(p => p.rootId === root.id && byId.has(p.taskId)).map(p =>
         <div key={p.id} className="rc-request" role={p.error ? "alert" : "status"} data-testid="responsibility-operation-progress">
           <div className="rc-sender">
@@ -246,8 +254,7 @@ function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onR
           {p.error && <p className="rc-issue">{p.error}</p>}
         </div>)}
       {actions.length > 0 && <section className="rc-requests" aria-label="等你处理">
-        <h4>等你处理 <span>{actions.length}</span></h4>
-        {actions.map(action => <ResponsibilityRequestCard key={action.revision} action={action} node={byId.get(action.taskId)!} profiles={profiles}
+        {actions.map(action => <ResponsibilityRequestCard autoFocus={false} key={action.revision} action={action} node={byId.get(action.taskId)!} profiles={profiles}
           onOperation={(id, state, error) => {
             if (state === "finished") return clearProgress(id);
             if (action.request.kind !== "operation") return;
@@ -266,14 +273,6 @@ function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onR
       </section> : !actions.length && <section className="rc-summary">
         {root.requirement ? <><h4>交办要求</h4><div className="rc-goal">{root.requirement}</div></> : <p>{root.status}，可打开任务会话查看详情。</p>}
       </section>}
-      <div className="rc-line rc-open">
-        {outcome && chain.mode && !outcome.supplement && <button className="btn-primary small" type="button" onClick={() => onReview(report?.id)}>
-          <ListChecks size={15}/>{outcome.pendingReview ? "查看交付与验收" : "查看交付"} · {outcome.status}</button>}
-        {outcome?.supplement && <><button className="btn-primary small" type="button" data-testid="responsibility-supplement" onClick={() => onReview()}>补验本版交付</button>
-          <small>其他任务正在等待本版验收。可先查看证据，再决定是否确认。</small></>}
-        {root.lead && <button type="button" className={outcome ? "btn-ghost small" : "btn-primary small"} onClick={onInside}><GitFork size={14}/>进入主控系统</button>}
-        <button type="button" className={root.lead || outcome ? "btn-ghost small" : "btn-primary small"} onClick={() => onOpen(root.id, chain.followUp?.sessionId ?? root.sessionId)}>打开任务会话<ArrowUpRight size={13}/></button>
-      </div>
       {children}
     </article>
     <aside className="rc-journey" aria-label="流转时间线">

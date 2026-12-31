@@ -19,7 +19,8 @@ export function ResponsibilityActor({ node, profiles }: { node: ResponsibilityNo
   </span>;
 }
 
-export function ResponsibilityRequestCard({ link, scope, action, node, profiles, reload, onClose, onOpen, onOperation }: {
+export function ResponsibilityRequestCard({ link, scope, action, node, profiles, reload, onClose, onOpen, onOperation, autoFocus }: {
+  autoFocus?: boolean;
   profiles: readonly ModelProfile[];
   link: HostLink; scope: { kind: string; id: string }; action: ResponsibilityAction; node: ResponsibilityNode;
   reload(): void; onClose(): void; onOpen(id: string, sessionId?: string): void;
@@ -72,7 +73,7 @@ export function ResponsibilityRequestCard({ link, scope, action, node, profiles,
       </div>
     </div> : <QuestionCard inlineTask link={link} sessionId={sessionId} item={request.item} onClose={onClose}
       onReply={async reply => { try { await send({ kind: "question", reply }); return null; } catch (e) { return e instanceof Error ? e.message : "请核对原会话。"; } }} />)}
-    {request.kind === "decision" && <DecisionPrompt link={link} onClose={onClose} onAnswer={answer => send({ kind: "decision", answer })}
+    {request.kind === "decision" && <DecisionPrompt autoFocus={autoFocus} link={link} onClose={onClose} onAnswer={answer => send({ kind: "decision", answer })}
       decision={{ ...request.decision, state: "open", taskId, answer: null, answeredAt: null }} />}
     {error && (request.kind === "approval" || request.kind === "question" && request.item.source === "plan-review") && <div className="form-error" role="alert">{error}</div>}
   </article>;

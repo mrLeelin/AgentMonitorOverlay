@@ -25,6 +25,14 @@ describe("responsibility window", () => {
     expect(restored.map).toBe(start.map + 51);
     expect(fitLayout(prefs, desktop, true).width).toBe(restored.maxW);
   });
+  it("compacts only the initial diagram and preserves manual heights", () => {
+    const initial = fitLayout({}, desktop);
+    expect(initial.map).toBe(150);
+    expect(fitLayout({}, { width: 680, height: 710 }).map).toBe(126);
+    for (const map of [104, 190, 312]) {
+      expect(fitLayout(readLayout({ map }), desktop).map).toBe(map);
+    }
+  });
   it("recovers from invalid storage and clamps extreme movement", () => {
     const prefs = readLayout({ width: "600", height: NaN, ratio: Infinity, dx: 5000, dy: -5000 });
     expect(prefs).toEqual({ dx: 5000, dy: -5000 });

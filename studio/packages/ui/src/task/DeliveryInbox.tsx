@@ -211,15 +211,19 @@ export function useDeliveryTimeline(props: Props) {
       <ClipboardCheck size={14} aria-hidden="true"/><span>{label}</span>{kind !== "group" && !!current.length && label === "交付记录" && <b>（{current.length}）</b>}{kind !== "group" && !!unread.length && <i aria-label={unread.length + " 项未读"}/>}{!single && <ChevronDown size={12}/>}
     </button>}
     {active && (picked && task ? <DeliveryReport key={picked.id} row={picked} task={task} props={props} close={close} compare={active.compare}/> :
-      <Modal portal label="交付记录" className="delivery-inbox" testId="delivery-inbox-dialog" onClose={close}>
+      <Modal portal label="交付记录" movable={kind !== "group"} className={kind === "group" ? "delivery-inbox group-sheet" : "delivery-inbox"} backdropClassName={kind === "group" ? "group-sheet-layer" : ""} testId="delivery-inbox-dialog" onClose={close}>
         <header><Inbox size={18} aria-hidden="true"/><strong>交付记录</strong><span>{pending.length} 项待验收</span>
           <button type="button" className="btn-ghost small" aria-label="关闭交付记录" onClick={close}><X size={16}/></button></header>
+        {kind === "group" && <p className="side-note">仅你可见，验收意见发回原任务。</p>}
         {active.result && <p role="alert">这份交付的入口或任务已变化，请回原任务核对。</p>}
         {!active.result && !current.length && <p className="side-note">尚未提交交付。提交后可以在此查看成果和各版验收记录。</p>}
         {!!current.length && <DeliveryList rows={current} unread={unread} open={open} locate={locate}/>}
       </Modal>)}
   </>;
-  return { cards, inbox, rows, available: !!rows.length, pendingCount: pending.length,
+  const groupReports = kind === "group" ? new Map(current.filter(r=>!history(r)).map(r=>[r.taskId, {
+    pending: needsReview(r), accepted: r.state === "accepted", summary: r.summary, version: r.version, open: () => open(r),
+  }])) : undefined;
+  return { cards, inbox, rows, groupReports, available: !!rows.length, pendingCount: pending.length,
     acceptedCount: current.filter(r => r.state === "accepted" && !history(r)).length };
 }
 

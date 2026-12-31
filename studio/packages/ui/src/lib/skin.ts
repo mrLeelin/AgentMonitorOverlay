@@ -769,6 +769,8 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
   const ldLink = (k: keyof SkinLinkColors) => (l.links[k] === d.links[k] ? l.links[k] : `light-dark(${l.links[k]}, ${d.links[k]})`);
   const density = DENSITY[skin.density];
   const r = skin.radius;
+  // 与按钮共用皮肤的圆角档位。外层窗口和卡片逐级放大，窄输入框保留较小弧度。
+  const cardRadius = Math.round(r * 1.125);
   const ui = SKIN_UI_FONTS[skin.uiFont].css;
   const lc = skin.linkConfig ?? DEFAULT_LINK_CONFIG;
   const vars: [string, string][] = [
@@ -857,6 +859,9 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
     ["--r-m", `${r}px`],
     ["--r-l", `${Math.round(r * 1.4)}px`],
     ["--r-btn", `${r}px`],
+    ["--r-window", `${Math.round(r * 1.5)}px`],
+    ["--r-card", `${cardRadius}px`],
+    ["--r-field", `${Math.min(7, r)}px`],
     ["--ctl-s", `${density.s}px`],
     ["--ctl", `${density.m}px`],
     ["--ctl-l", `${density.l}px`],
@@ -868,8 +873,7 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
   out.push(`:root[data-skin]:not(#amo-no-skin), :root[data-skin]:not(#amo-no-skin) body {\n${vars.map(([k, v]) => `  ${k}: ${v};`).join("\n")}\n}`);
   // 对话区：workbench.css 在深色下单独写死了底色、正文和代码块，这里一起接过来。
   // 设置窗口有自己的一套底色（settings.css 的 .modal.settings-modal），也接到皮肤上。
-  const settingsRadius = Math.min(18, Math.max(8, Math.round(r * 1.12)));
-  out.push(`:root[data-skin] .modal.settings-modal { --settings-canvas: ${ld("bgSolid")}; --settings-card: ${ld("panel")}; --settings-card-hover: ${ld("raised")}; --settings-well: ${ld("chip")}; --settings-active: ${ld("selected")}; --settings-border: ${ld("line")}; --settings-border-strong: ${ld("lineStrong")}; --settings-divider: ${ld("line")}; --settings-radius: ${settingsRadius}px; }`);
+  out.push(`:root[data-skin] .modal.settings-modal { --settings-canvas: ${ld("bgSolid")}; --settings-card: ${ld("panel")}; --settings-card-hover: ${ld("raised")}; --settings-well: ${ld("chip")}; --settings-active: ${ld("selected")}; --settings-border: ${ld("line")}; --settings-border-strong: ${ld("lineStrong")}; --settings-divider: ${ld("line")}; --settings-radius: ${cardRadius}px; }`);
   out.push(`:root[data-skin] .thread-col { background: ${ld("chat")}; --chat-file-link: ${ldLink("file")}; --chat-mention: ${ldLink("task")}; }`);
   out.push(`:root[data-skin] .thread-col .msg-agent { color: ${ld("reply")}; }`);
   out.push(`:root[data-skin] .thread-col .msg-agent .md-code:not(a *) { background: ${ld("codeBg")}; border-color: ${ld("codeBorder")}; color: ${ld("codeInk")}; }`);
@@ -885,9 +889,8 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
     out.push(`:root[data-skin] :is(.settings-kpi-card[aria-pressed="true"], .settings-kpi-card.is-selected, .settings-visual-card[aria-checked="true"], .card[aria-current="true"], .card.selected, .canvas-card.selected) { background: var(--panel); border: 1.5px solid var(--primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent), 0 0 16px color-mix(in srgb, var(--primary) 12%, transparent); }`);
   }
   if (r >= 14) {
-    out.push(`:root[data-skin] :is(.stats-card, .duty-item, .bot-request) { border-radius: ${settingsRadius}px; }`);
+    out.push(`:root[data-skin] :is(.stats-card, .duty-item, .bot-request) { border-radius: ${cardRadius}px; }`);
     out.push(`:root[data-skin] :is(.card, .canvas-card) { border-radius: ${Math.min(16, r)}px; }`);
-    out.push(`:root[data-skin] .settings-search .field { border-radius: 999px; }`);
     out.push(`:root[data-skin] .md-table-wrap { border: 1px solid ${ld("line")}; border-radius: 12px; overflow: hidden; }`);
     out.push(`:root[data-skin] .md-table th, :root[data-skin] .md-table td { border-left: 0; border-right: 0; border-top: 0; border-bottom: 1px solid ${ld("line")}; }`);
     out.push(`:root[data-skin] .md-table tr:last-child td { border-bottom: 0; }`);

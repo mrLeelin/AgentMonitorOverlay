@@ -82,6 +82,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
   });
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const nav = useRef<HTMLElement>(null);
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = terms.length > 0;
   const entries = workbenchEntries(settings);
@@ -109,6 +110,22 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
     </div>
   );
   const size = useDialogSize("amo.settings.size", 640, 420);
+
+  // 窗口缩小时底部入口始终固定，保持当前页签可见，不干预手动滚动和分组折叠。
+  useLayoutEffect(() => {
+    const list = nav.current;
+    if (!list || !page) return;
+    const reveal = () => {
+      const tab = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!tab || tab.closest("[inert]")) return;
+      const bounds = list.getBoundingClientRect(), item = tab.getBoundingClientRect();
+      if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+      else if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [page]);
 
   useLayoutEffect(() => {
     if (page === "plugins" && content.current && pluginList.current) content.current.scrollTop = pluginList.current.top;
@@ -234,7 +251,7 @@ export function SettingsDialog({ link, state, settings, page: target, startBotId
                 }}><IconX /></button>}
               </div>
             </div>
-            <nav className="settings-nav" aria-label="设置分类" onKeyDown={(e) => {
+            <nav ref={nav} className="settings-nav" aria-label="设置分类" onKeyDown={(e) => {
               const target = e.target as HTMLElement;
               if (!["ArrowDown", "ArrowUp", "Home", "End", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
               const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")].filter((b) => !b.closest("[inert]"));

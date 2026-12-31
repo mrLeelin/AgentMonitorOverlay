@@ -14,6 +14,10 @@
   --r-m: 3px;
   --r-l: 4px;
   --r-btn: 3px;
+  /* 默认皮肤不注入自定义样式，这里对应「标准」档。 */
+  --r-window: 11px;
+  --r-card: 8px;
+  --r-field: 7px;
   --ctl-s: 26px;
   --ctl: 30px;
   --ctl-l: 36px;

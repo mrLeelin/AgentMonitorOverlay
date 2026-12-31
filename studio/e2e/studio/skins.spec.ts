@@ -6,6 +6,37 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
+test("设置表单和工作树按同一皮肤切换圆角，重开保留", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const open = page.getByRole("button", { name: "设置", exact: true });
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  await open.click();
+  for (const [name, win, card, field, action] of [
+    ["胶囊感", "24px", "18px", "7px", "16px"],
+    ["直角", "0px", "0px", "0px", "0px"],
+  ] as const) {
+    await selectSettingsPage(dialog, "外观皮肤");
+    await dialog.getByTestId("skin-card-carbon-cyan").click();
+    await dialog.getByRole("tab", { name: "形态进阶" }).click();
+    await dialog.getByRole("radiogroup", { name: "圆角", exact: true }).getByRole("radio", { name, exact: true }).click();
+    await dialog.getByTestId("skin-save").click();
+    await selectSettingsPage(dialog, "项目与目录");
+    const group = dialog.getByRole("region", { name: "默认路径", exact: true });
+    await expect(dialog).toHaveCSS("border-top-left-radius", win);
+    await expect(group.locator(".settings-card-body")).toHaveCSS("border-top-left-radius", card);
+    await expect(group.locator("#settings-default-folder")).toHaveCSS("border-top-left-radius", field);
+    await expect(group.getByRole("button", { name: "保存" })).toHaveCSS("border-top-left-radius", action);
+    await screenshot(app, "studio", "skin-radius-directory-" + name, page);
+    await selectSettingsPage(dialog, "工作树管理");
+    await dialog.getByRole("button", { name: "关闭设置" }).click();
+    await open.click();
+    await expect(dialog.getByTestId("wt-kpi-grid").locator(".settings-kpi-card").first()).toHaveCSS("border-top-left-radius", card);
+    await expect(dialog.locator(".worktree-search-input")).toHaveCSS("border-top-left-radius", field);
+    await screenshot(app, "studio", "skin-radius-worktrees-" + name, page);
+  }
+});
+
 test("skins: preview all five link styles and restore saved references after reload", async () => {
   studio = await launchStudio();
   const { page, app } = studio;

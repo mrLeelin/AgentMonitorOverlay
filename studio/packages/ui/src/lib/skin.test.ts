@@ -50,6 +50,21 @@ describe("skin colours", () => {
 });
 
 describe("compileSkinCss", () => {
+  it.each([
+    [0, 0, 0, 0],
+    [4, 6, 5, 4],
+    [7, 11, 8, 7],
+    [12, 18, 14, 7],
+    [16, 24, 18, 7],
+  ])("derives window, card and field corners from radius %i", (radius, windowRadius, card, field) => {
+    const css = compileSkinCss(skin({ radius }));
+    expect(css).toContain(`--r-window: ${windowRadius}px;`);
+    expect(css).toContain(`--r-card: ${card}px;`);
+    expect(css).toContain(`--settings-radius: ${card}px;`);
+    expect(css).toContain(`--r-field: ${field}px;`);
+    expect(css).toContain(`--r-btn: ${radius}px;`);
+  });
+
   it("writes nothing for the default skin, so the workbench looks as it does without skins", () => {
     expect(compileSkinCss(builtin("default"))).toBe("");
   });
