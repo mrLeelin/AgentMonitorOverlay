@@ -11,6 +11,7 @@ import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { isTaskEffectivelyReadOnly } from "../../store/execution-policy.js";
+import { reviewRoot, withinReviewPath } from "../repository/review-repository.js";
 
 const run = promisify(execFile);
 const schema = z.object({
@@ -68,8 +69,10 @@ export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "wo
         service.botLeads.assertOrdinarySession(s.id);
         if (s.options.permission === "read-only" || !task.managerTaskId || taskExecutionPermission(store, task.id) !== "workspace-write") throw denied("此执行卡没有写权限。");
         const owned = taskOwnership(store, task.id)?.ownedPaths;
-        if (owned?.length && paths.some(p => !owned.some(o => p === o || p.startsWith(o.replace(/\/$/, "") + "/")))) throw denied("文件超出本卡派工范围。");
         const order = directory.order;
+        const sharedUnity = order?.sharedCheckout;
+        const covers = (owner: string, path: string) => owner === path || !(sharedUnity && owner.endsWith(".meta")) && path.startsWith(owner.replace(/\/$/, "") + "/");
+        if (owned?.length && paths.some(path => !owned.some(owner => covers(owner, path)))) throw denied("文件超出本卡派工范围。");
         if (order && (action === "commit" || order.originalDirectory !== undefined)) throw denied("猩球工单只能在独立工作树暂存验收文件，由交付流程生成版本。");
         const workspace = store.getWorkspace(s.workspaceId);
         if (!workspace || workspace.archivedAt) throw denied("找不到当前任务的可用项目。");
@@ -93,13 +96,21 @@ export function taskGitTools(service: FeatureHost<"botLeads" | "taskPlans" | "wo
         }
       };
       const files = async (...args: string[]) => (await git(...args, "-z", "--", ...paths)).split("\0").filter(Boolean);
-      if (relative(cwd, realpathSync((await git("rev-parse", "--show-toplevel")).trim()))) throw denied("任务目录必须是 Git 工作树根目录。");
+      const root = realpathSync((await git("rev-parse", "--show-toplevel")).trim());
+      const prefix = relative(root, cwd);
+      if (prefix) {
+        // Only the verified shared checkout can mirror a nested registration. No commits or wider path grants.
+        const order = workOrder(store, session.taskId);
+        if (action !== "stage" || !order?.sharedCheckout || !taskOwnership(store, session.taskId)?.ownedPaths?.length ||
+            !withinReviewPath(root, cwd) || prefix !== relative(reviewRoot(order.projectPath), realpathSync(order.projectPath)))
+          throw denied("请使用与登记项目一致的共享执行目录或 Git 工作树根目录。");
+      }
       const allowed = new Set(paths);
       const tracked = await files("ls-files", "--cached");
       if (tracked.some(p => !allowed.has(p))) throw denied("路径包含其他已跟踪文件，请逐个列出文件。");
-      const staged = () => files("diff", "--cached", "--no-renames", "--name-only");
+      const staged = () => files("diff", "--relative", "--cached", "--no-renames", "--name-only");
       const before = await staged();
-      const edited = await files("diff", "--no-renames", "--name-only");
+      const edited = await files("diff", "--relative", "--no-renames", "--name-only");
       if (edited.some(p => before.includes(p)) || before.some(p => !tracked.includes(p) && lstatSync(join(cwd, p), { throwIfNoEntry: false }))) {
         // The shared order freezer reads the worker filesystem through its own index. Keep partial staging intact
         // and stage any remaining untracked/non-partial paths without raising a spurious read-only error.

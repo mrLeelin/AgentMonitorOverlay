@@ -672,6 +672,32 @@ it("rejects ambiguous and overlapping fixture directories and ignores a candidat
   expect(integrationCommit(repo, base, changed)).toBe(changed);
 });
 
+it.each([false, true])("checks meta only under the registered Unity Assets root (merged: %s)", async merged => {
+  const { repo, worker, record, git, write } = fixture();
+  const unity = "Game/Assets/Tools/Assets/Tests", docs = "Game/Tools/Assets/Tests";
+  for (const folder of ["Game/Packages", "Game/ProjectSettings", "Game/Assets", ".amo"]) mkdirSync(join(repo, folder), { recursive: true });
+  write("Game/Assets/Main.asset", "asset");
+  write("Game/Packages/manifest.json", "{}");
+  write("Game/ProjectSettings/ProjectVersion.txt", "version");
+  git("add", "--", "Game");
+  const baseCommit = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [unity, docs] }));
+  const target = merged ? record("extra.txt", "upstream") : baseCommit;
+  reviewGit(worker, ["checkout", "--detach", baseCommit]);
+  const changedPaths = ["asset.bin", "release.md", docs + "/Notes.txt"];
+  const freeze = () => prepareReviewCommit(repo, { taskId: "t", sessionId: "s", cwd: worker, baseCommit, changedPaths },
+    target, "refs/amo/test/fixture-root", () => {});
+  mkdirSync(join(worker, docs), { recursive: true });
+  writeFileSync(join(worker, docs, "Notes.txt"), "not imported by Unity");
+  reviewGit(worker, ["add", "--", docs]);
+  const candidate = await freeze();
+  expect(git("show", candidate + ":" + docs + "/Notes.txt")).toBe("not imported by Unity");
+  mkdirSync(join(worker, unity), { recursive: true });
+  writeFileSync(join(worker, unity, "Case.cs"), "probe");
+  reviewGit(worker, ["add", "--", unity]);
+  changedPaths.push(unity + "/Case.cs");
+  await expect(freeze()).rejects.toThrow(/Game\/Assets\/Tools\/Assets\/Tests\.meta/);
+}, 30_000);
+
 it.each([false, true])("checks the complete test folder before pinning, including ignored root meta (merged: %s)", async merged => {
   const { repo, worker, record, git } = fixture();
   const dir = "Client/Assets/QA/Combat", sub = dir + "/Nested", file = sub + "/Case.cs";

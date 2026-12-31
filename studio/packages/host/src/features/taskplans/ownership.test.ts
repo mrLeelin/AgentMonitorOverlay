@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { ModelProfile, PlannedTask, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -83,6 +83,14 @@ describe("task plan ownership & phase validation", () => {
 
     const addTurn = (sessionId: string, id: string) =>
       store.appendItem({ id, sessionId, createdAt: new Date().toISOString(), type: "turn", turnId: id, state: "running", startedAt: new Date().toISOString() });
+
+    // An automatic permission grant is restricted to one project. Check directory ownership separately
+    // on a confirmed legacy proposal, without transferring the lead's grant to another workspace.
+    const confirmPaths = (id: string, tasks: PlannedTask[]) => {
+      store.putTaskPlan({ id, topicId: topic.id, fromTaskId: leadTask.id, fromSessionId: leadSession.id, state: "open",
+        createdAt: new Date().toISOString(), decidedAt: null, summary: "跨项目路径核对", tasks });
+      return service.taskPlans.accept(id, { run: false });
+    };
 
     beforeEach(() => {
       root = mkdtempSync(join(tmpdir(), "amo-studio-test-ownership-"));
@@ -310,15 +318,21 @@ describe("task plan ownership & phase validation", () => {
       });
       expect(dedicated.state).toBe("accepted");
 
-      // Different projects can write the same relative path in parallel.
-      const crossProject = await service.taskPlans.propose(leadSession.id, {
+      // The same relative path in different projects passes the ownership check, but a new automatic
+      // cross-project grant must be refused and leave no half-created tasks.
+      const count = store.listTasks().length;
+      await expect(service.taskPlans.propose(leadSession.id, {
         summary: "跨项目同相对路径",
         operationKey: "cross-project",
         tasks: [
           { key: "A", title: "alpha 改", project: "alpha", phase: "impl", permission: "workspace-write", ownedPaths: ["src/index.ts"] },
           { key: "B", title: "beta 改", project: "beta", phase: "impl", permission: "workspace-write", ownedPaths: ["src/index.ts"] },
         ],
-      });
+      })).rejects.toThrow(/当前任务不在本人授权的本地任务范围内/);
+      expect(store.listTasks()).toHaveLength(count);
+      const crossProject = await confirmPaths("legacy-cross-project", [alpha, beta].map(ws => ({
+        key: ws.name, title: ws.name + " 改", workspaceId: ws.id, phase: "impl", executionPermission: "workspace-write", ownedPaths: ["src/index.ts"], dependsOn: [],
+      })));
       expect(crossProject.state).toBe("accepted");
 
       // Legacy parallel writable cards with neither phase nor ownedPaths stay accepted when no active card owns paths in the same directory.
@@ -358,7 +372,6 @@ describe("task plan ownership & phase validation", () => {
       })).rejects.toThrow(/写入路径重叠：Assets\/Hotfix\/Home\.cs/);
 
       // A keptInPlace task under a shared-tree project stays in the project folder and does not collide with the shared tree.
-      initRepo(beta.path);
       const betaBase = initRepo(beta.path);
       const oldBeta = store.createTask({ title: "留在原目录的旧卡", workspaceId: beta.id, topicId: topic.id, managerTaskId: leadTask.id });
       keepInPlace(store, oldBeta.id);
@@ -366,11 +379,9 @@ describe("task plan ownership & phase validation", () => {
       service.store.setKv(`task.ownership:${oldBeta.id}`, JSON.stringify({ phase: "impl", ownedPaths: ["Assets/Hotfix/Beta.cs"] }));
       service.taskPlans.worktrees.assignLeadTree(leadTask.id, beta.id, betaBase);
 
-      const inSharedTree = await service.taskPlans.propose(leadSession.id, {
-        summary: "共享树新卡不与原目录旧卡冲突",
-        operationKey: "kept-in-place-no-false-conflict",
-        tasks: [{ key: "B1", title: "共享树改 Beta.cs", project: "beta", phase: "impl", permission: "workspace-write", ownedPaths: ["Assets/Hotfix/Beta.cs"] }],
-      });
+      const inSharedTree = await confirmPaths("kept-in-place-no-false-conflict", [
+        { key: "B1", title: "共享树改 Beta.cs", workspaceId: beta.id, phase: "impl", executionPermission: "workspace-write", ownedPaths: ["Assets/Hotfix/Beta.cs"], dependsOn: [] },
+      ]);
       expect(inSharedTree.state).toBe("accepted");
     }, 20_000);
   });

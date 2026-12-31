@@ -16,7 +16,7 @@ export const UNITY_GUIDES = {
   "unity-plan": [
     '仅查版本、读文件等无需运行的工单，所有执行卡用 permission="read-only"，completionCriteria 每项一行，按 order-delivery 逐项交付。需共享运行的条件标 [共享实测]，不能通过只读检查标为已验证。',
     MIXED_PROJECT_GUIDANCE,
-    "总主控派工前用 team_unity_verification(action=plan) 按 checks 规划正式批次。将 fixtures 的 fixturePaths、assemblies 和按序编号的完成条件给原实现卡。缺少方法时由该卡在核准范围内补离线 PlayMode 主用例及必要测试程序集。history 只供 git show 核对依赖。仅隔离范围无法确认、缺授权或需求不明时提问。",
+    "总主控派工前用 team_unity_verification(action=plan) 按 checks 规划正式批次。按 fixtures.fixturePaths 确认本次隔离目录，从 fixtures.ownedPaths 选取该目录和同级 .meta，一起列入原实现卡的 ownedPaths。把 assemblies 和按序编号的完成条件交给该卡。缺少方法时在核准范围内补离线 PlayMode 主用例及必要测试程序集。history 只供 git show 核对依赖。仅隔离范围无法确认、缺授权或需求不明时提问。",
     "主干界面和玩法由同一张卡完成，正式入口同分辨率首屏对齐列为首项，最终核对整局操作、同分辨率画面和实际复用入口。多步交互对照原文、附件列出操作和可见结果，逐项标 videoStep 并保留 deferTo。共用文件按依赖串行。" + visual,
     SHARED_CANDIDATE_GUIDANCE + '正式共享验收即使只有静态检查也要有可运行入口。测试实现见 amo_guide({section:"unity-test"})，提交候选见 amo_guide({section:"unity-submit"})。',
     "纯逻辑可传 logic.sources（执行树相对路径）及 logic.cases（method、args、expected），由执行卡确认源码无副作用后在分配目录用独立 Windows PowerShell 进程预检。主控不运行项目代码。只用通过的实际结果作补充，仍须冻结验收。",
@@ -36,7 +36,7 @@ export const UNITY_GUIDES = {
     "每个可见步骤在 acceptanceChecks 上填 videoStep 和 deferTo。逐张查看 screenshotPaths，通过报告逐项提交 videoRanges。单图填 0–0，独立截图起止可相同，多帧按本次帧索引填写。visualAudit 有疑点时查看原帧，白块或漏步退回，符合设计时在 visualReview 写起止帧和依据。",
   ].join("\n"),
   "unity-submit": [
-    "仅一张直属实现卡且有待共享验证项时，Host 在执行卡提交后提前冻结并运行。earlyUnity.state 为 pending 时结束本轮等通知。通过后用 status 核对运行、逐项断言与画面，复核源码、完整入口、预编译和 GUID 后验收原卡。汇总沿用原顺序、入口和文件，同版可沿用原 runId，仍须核对并 report。多卡或未提前运行时先验源码，整单汇总后运行。",
+    "单实现卡提前运行时，pending 就结束本轮等通知。收到通过通知后读齐原卡证据，核对源码、隔离范围、GUID、status 的断言和原图。status 有 reportFields 时用其中的 resultId 和 runId 调一次 report，填写 passed、verdict 及必要的 videoRanges、visualReview。Host 依此接收或退回原卡，通过后同版自动汇总并生成报告，无需另调 task_review_result 或 task_submit_result。多卡或未提前运行时先验源码，整单汇总后运行。",
     SHARED_CANDIDATE_GUIDANCE + "总主控用 task_submit_result 提交。PlayMode 填 playModeFile（工作树相对 .cs 路径）、playModeCheckCount（全部 CHECK 数，含静态项，和条件逐项对应）和 unityPlayModeTest（执行卡确认的命名空间.类.方法）。仅已有可实测截图的 Editor 静态入口可用 unityEditorMethod，缺入口标未验证。",
     kit + "需要框架时填 unityRequireFramework=true，按 outcome.framework.loaded 核对加载和清理回执。",
     "独立的附加用例填 unityAdditionalTests，完整 NUnit 方法名不加 UnityTests.PlayMode. 前缀。仅主方法写断言和画面证据，批量画面验收将 READY、CHECK、COMPLETE 原文同时记入主方法 NUnit output 和 Editor 日志，夹具不支持时只跑主方法。附加用例不能改变流程、依赖顺序或重复写证据，每项均须通过。",

@@ -19,6 +19,8 @@ import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, requestedPaths, TaskPlanWorktrees } from "./worktrees.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
+import { fixturePolicy } from "../unityproject/fixture-policy.js";
+import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeOwner, usesLeadTree } from "../../store/lead-tree.js";
 import { isBotDelivery } from "../checkout/bot-delivery-state.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
@@ -535,6 +537,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     if (plan.fromTaskId && (!manager || !manager.lead || manager.archivedAt || manager.remote || manager.topicId !== topicId)) throw new HostError("conflict", "提案来源主控已失效或离开范围，请重新提案后确认。");
     const term = manager && returnedToCaller ? this.assertLead(plan.fromSessionId, manager.id, expectedTerm) : null;
     const plane = manager ? this.checkOrderPlan(manager.id, plan.planePlanHash, kept) : undefined;
+    if (plane?.sharedCheckout) includeFixtureMeta(plane, kept);
     // 总主控的共享执行树 (2026-12-02): cards work in the top lead's checkout of their project. A project without one yet gets
     // it now at its current HEAD, still owned by the top lead; a project that is not a Git repository runs in place. A top
     // lead that turned the tree off keeps everyone in the project folder.
@@ -1383,6 +1386,22 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
 
   worktreeIntegrations(taskId: Id) { return this.worktrees.view(taskId); }
   verifyWorktrees(task: Task, session: Session, input: unknown) { return this.worktrees.verifyDelivery(task, session, input); }
+}
+
+// A Unity folder's sidecar is a sibling. Grant it only to the owner of that exact approved fixture root.
+function includeFixtureMeta(order: WorkOrder, tasks: PlannedTask[]) {
+  const owners = tasks.filter(t => !t.lead && !t.leadBotId && t.phase !== "review" && t.executionPermission === "workspace-write" &&
+    t.ownedPaths?.some((p, _, paths) => /(?:^|\/)Assets\//.test(p) && !p.endsWith(".meta") && !paths.includes(p + ".meta")));
+  if (!owners.length) return;
+  const project = resolveUnityLayout(order.projectPath, order.baseCommit);
+  if (!project) return;
+  const { ownership } = fixturePolicy(order.projectPath, order.baseCommit, project.directory, [], true);
+  for (const owner of owners) {
+    const paths = owner.ownedPaths!;
+    const missing = ownership.flatMap(({ path, meta }) => meta && paths.includes(path) && !paths.includes(meta) ? [meta] : []);
+    // The 100-path input cap was enforced above. Validate generated paths separately, before the final conflict check.
+    if (missing.length) owner.ownedPaths = [...paths, ...normalizeOwnedPaths(missing)!].sort();
+  }
 }
 
 function optionalText(v: unknown, what: string, max: number): string | undefined {

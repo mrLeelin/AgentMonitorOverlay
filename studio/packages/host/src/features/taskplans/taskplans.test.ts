@@ -12,6 +12,8 @@ import { type CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { workerGuidance } from "../../guidance/work-order.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
+import { taskOwnership } from "../../store/task-ownership.js";
+import { unityFixturePlan } from "../teamtasks/unity-fixtures.js";
 import { writeWorktreeSettings } from "../checkout/settings.js";
 import { Store } from "../../store/store.js";
 import { saveExecutionPolicy, readExecutionPolicy } from "../../store/execution-policy.js";
@@ -646,6 +648,67 @@ describe("task plans (拆任务提案)", () => {
     expect(() => add("v1")).toThrow("已批准");
     expect(members()).toHaveLength(1);
   });
+
+  it.each(["manifest", "gitignore", "nested"])("assigns a shared Unity fixture meta only to the exact writable owner (%s)", async source => {
+    const repo = source === "nested" ? root : alpha.path;
+    const prefix = source === "nested" ? "alpha/" : "";
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();
+    const dir = "Game/Assets/Feature/Tests", meta = dir + ".meta";
+    git("init", "-q");
+    for (const folder of ["Game/Assets/Feature", "Game/Packages", "Game/ProjectSettings", ".amo"]) mkdirSync(join(alpha.path, folder), { recursive: true });
+    writeFileSync(join(alpha.path, "Game/Packages/manifest.json"), "{}");
+    writeFileSync(join(alpha.path, "Game/ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1");
+    writeFileSync(join(alpha.path, "Game/Assets/Feature/View.cs"), "class View {}");
+    writeFileSync(join(repo, ".gitignore"), prefix + dir + "/\n" + prefix + meta + "\n");
+    const other = source === "manifest" ? ["Game/Tools/Assets/Tests"] : [];
+    if (source === "manifest") writeFileSync(join(repo, ".amo/acceptance.json"), JSON.stringify({ fixturePaths: [dir, ...other] }));
+    git("add", ".gitignore", prefix + "Game", ...(source === "manifest" ? [".amo/acceptance.json"] : []));
+    git("commit", "-qm", "fixture");
+    const base = git("rev-parse", "HEAD"), at = new Date().toISOString();
+    expect(await unityFixturePlan(alpha.path, base, base)).toMatchObject({ fixturePaths: [prefix + dir, ...other], ownedPaths: [dir, meta, ...other] });
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
+      VALUES ('fixture-job', 'fixture-request', 'fixture', 'fixture', 'fixture', 'fixture', ?, '', '{}', ?, 'v1', ?, 1)`).run(alpha.id, leadTask.id, at);
+    store.db.prepare(`INSERT INTO plane_bot_approvals
+      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('fixture-job', 'v1', 'approve', '{}', ?, ?, ?, '{}', ?)`).run(base, alpha.id, alpha.path, at);
+    registerPlaneSharedUnity(store, leadTask.id);
+    const write = { model: "GPT Sol", permission: "workspace-write", requiredPaths: ["Game/Assets/Feature"] };
+    const extra = source === "manifest" ? [...other, ...Array.from({ length: 97 }, (_, i) => "Game/Assets/Feature/More" + i + ".cs")] : [];
+    const ownedPaths = [dir, "Game/Assets/Feature/View.cs", ...extra];
+    const input = { summary: "单卡与配套文件", operationKey: "fixture-ownership", tasks: [
+      { ...write, key: "owner", title: "隔离验证", ownedPaths },
+      { ...write, key: "child", title: "子目录", ownedPaths: [dir + "/A"], dependsOn: ["owner"] },
+      { ...write, key: "inspect", title: "只读", permission: "read-only" },
+    ] };
+    const plan = await service.taskPlans.propose(leadSession.id, input, { deferStart: source === "manifest" });
+    const paths = plan.created!.map(card => taskOwnership(store, card.taskId)?.ownedPaths);
+    expect(paths).toEqual([[dir, meta, "Game/Assets/Feature/View.cs", ...extra].sort(), [dir + "/A"], undefined]);
+    if (source === "manifest") await expect(service.taskPlans.propose(leadSession.id, { summary: "超限", tasks: [
+      { ...write, key: "too-many", title: "超限", ownedPaths: [...ownedPaths, "Extra.cs"] },
+    ] })).rejects.toThrow("100");
+    expect((await service.taskPlans.propose(leadSession.id, input, { deferStart: true })).id).toBe(plan.id);
+    expect(store.listTaskPlans()).toHaveLength(1);
+    if (source !== "manifest") {
+      const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0]!;
+      expect(session?.cwd).toBeTruthy();
+      await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+      const stage = amoToolsFor(service, { sessionId: session.id }).find(t => t.name === "task_git")!;
+      mkdirSync(join(session.cwd!, dir), { recursive: true });
+      writeFileSync(join(session.cwd!, meta), "fileFormatVersion: 2\nguid: 2b7a31a7778345249b45988b8053f488\nfolderAsset: yes\n");
+      for (const path of [meta + "/other", dir + "2.meta", "Game/Assets/Feature/View.cs.meta"]) {
+        expect((await stage.run({ action: "stage", paths: [path], force: true })).content[0]!.text).toContain("文件超出本卡派工范围");
+      }
+      const result = await stage.run({ action: "stage", paths: [meta], force: true });
+      expect(result.isError, result.content[0]!.text).not.toBe(true);
+      expect(JSON.parse(result.content[0]!.text).staged).toEqual([meta]);
+      expect(git("-C", session.cwd!, "diff", "--cached", "--name-only")).toBe(prefix + meta);
+      expect(git("diff", "--cached", "--name-only")).toBe("");
+      const repeat = await stage.run({ action: "stage", paths: [meta], force: true });
+      expect(JSON.parse(repeat.content[0]!.text).staged).toEqual([meta]);
+      expect((await stage.run({ action: "commit", paths: [meta], message: "forbidden" })).isError).toBe(true);
+    }
+  }, 20000);
 
   it("uses the configured runtime and effort for shared Unity and reports an actually unavailable channel", async () => {
     const git = (...args: string[]) => execFileSync("git", ["-C", alpha.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();

@@ -32,7 +32,7 @@ export async function unityFixturePlan(path: string, base: string, target: strin
   try {
     const project = resolveUnityLayout(path, base, target);
     if (!project) throw new HostError("conflict", "批准的版本没有可识别的 Unity 工程。");
-    const { fixturePaths, source } = fixturePolicy(path, target, project.directory);
+    const { fixturePaths, ownership, source } = fixturePolicy(path, target, project.directory);
     if (target !== base && JSON.stringify(fixturePaths) !== JSON.stringify(fixturePolicy(path, base, project.directory).fixturePaths))
       throw new HostError("conflict", "远端验收专用目录已变化，请先核实本单的隔离范围。");
     const current: Reference = candidate ? { commit: candidate, source: "candidate" } : { commit: target, source: "target" };
@@ -45,8 +45,9 @@ export async function unityFixturePlan(path: string, base: string, target: strin
       if (assemblies.length) break;
     }
     return { target, projectDirectory: project.directory, source, fixturePaths, assemblies,
+      ownedPaths: ownership.flatMap(({ path, meta }) => meta ? [path, meta] : [path]),
       ...(unavailable.length ? { unreadableCommits: unavailable } : {}),
-      guidance: "路径相对 Git 根目录。将隔离目录和程序集线索交给原实现卡，按当前版本核对依赖、GUID 和预编译。Assets 下的验收专用目录本身、子目录和文件都要交付配套 .meta，被忽略的文件也须逐项纳入交付清单。history 仅供 git show 只读参考，不能代替本单入口或实测。没有合适入口时在批准目录内补齐本单离线用例及测试程序集。禁止改忽略规则、添加框架或写入正式业务目录。" };
+      guidance: "ownedPaths 相对登记项目目录，其余路径相对 Git 根目录。将隔离目录和程序集线索交给原实现卡，按当前版本核对依赖、GUID 和预编译。Assets 下的验收专用目录本身、子目录和文件都要交付配套 .meta，被忽略的文件也须逐项纳入交付清单。history 仅供 git show 只读参考，不能代替本单入口或实测。没有合适入口时在批准目录内补齐本单离线用例及测试程序集。禁止改忽略规则、添加框架或写入正式业务目录。" };
   } catch (error) {
     return { target, fixturePaths: [], assemblies: [], blocked: error instanceof HostError ? error.message : "无法核对固定提交的隔离范围，禁止猜测目录。请先核对 Git 和登记路径。" };
   }

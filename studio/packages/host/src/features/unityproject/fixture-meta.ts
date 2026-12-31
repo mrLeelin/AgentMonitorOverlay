@@ -2,6 +2,7 @@ import { git } from "../repository/git.js";
 import { HostError } from "../../core/shared.js";
 import { gitConfig } from "../repository/review-repository.js";
 import { FrozenInputs } from "./frozen-inputs.js";
+import { unityAssetFixture } from "./fixture-policy.js";
 import { literalDirectory } from "./unity-project.js";
 
 // Only proven metadata defects should return an implementation. Git I/O failures are not evidence of a defect.
@@ -11,21 +12,23 @@ export class FixtureMetaError extends HostError {
 
 // Validate the actual merged objects, including ignored folders. A missing folder meta cannot
 // be reconstructed from the files below it without inventing a GUID outside the delivery.
-export async function verifyFixtureMetas(root: string, commit: string, dirs: readonly string[]) {
-  try { await inspectFixtureMetas(root, commit, dirs); }
+export async function verifyFixtureMetas(root: string, commit: string, dirs: readonly string[], unityDirectory?: string) {
+  try { await inspectFixtureMetas(root, commit, dirs, unityDirectory); }
   catch (error) {
     if (error instanceof FixtureMetaError) throw error;
     throw new HostError("conflict", error instanceof Error ? error.message : "无法核实验收专用目录。");
   }
 }
 
-async function inspectFixtureMetas(root: string, commit: string, dirs: readonly string[]) {
+async function inspectFixtureMetas(root: string, commit: string, dirs: readonly string[], unityDirectory?: string) {
   const projects = new Map<string, string[]>();
   for (const dir of dirs) {
     const match = /^(?:(.+)\/)?Assets\/.+$/.exec(dir);
     if (!match) continue;
     if (!literalDirectory(dir)) throw new Error("验收专用目录不合法。");
-    const project = match[1] ?? "";
+    // A Tools/Assets folder is not imported. Keep the legacy check when no Unity project was identified.
+    if (unityDirectory !== undefined && !unityAssetFixture(dir, unityDirectory)) continue;
+    const project = unityDirectory ?? match[1] ?? "";
     const group = projects.get(project) ?? [];
     group.push(dir);
     projects.set(project, group);

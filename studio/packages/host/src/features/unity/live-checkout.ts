@@ -6,6 +6,7 @@ import { git } from "../repository/git.js";
 import { gitConfig, withinReviewPath } from "../repository/review-repository.js";
 import { eligibleChanges, embeddedTestAssembly, maxScripts } from "./resident-transition.js";
 import type { ProjectionChange } from "./external-editmode.js";
+import type { LegacyFolderMeta } from "./legacy-fixture-output.js";
 
 const invoke = (checkout: string, ...args: string[]) => git(checkout, [...gitConfig, ...args], 4 * 1024 * 1024, 30_000);
 const safeCommit = (id: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id);
@@ -123,7 +124,7 @@ export async function checkLiveTree(checkout: string, cwd: string, commit: strin
   await inspectEditorOutput(checkout, cwd, commit, false);
 }
 
-export async function inspectEditorOutput(checkout: string, cwd: string, commit: string, stopped: boolean) {
+export async function inspectEditorOutput(checkout: string, cwd: string, commit: string, stopped: boolean, legacy?: LegacyFolderMeta) {
   if (!safeCommit(commit) || !withinReviewPath(checkout, cwd) || relative(checkout, await realpath(checkout)) ||
       relative(cwd, await realpath(cwd)) || !(await lstat(join(checkout, ".git"))).isFile() ||
       (await invoke(checkout, "rev-parse", "--abbrev-ref", "HEAD")).trim() !== "HEAD" ||
@@ -135,6 +136,8 @@ export async function inspectEditorOutput(checkout: string, cwd: string, commit:
   const materials = new Map<string, string>();
   for (const row of inputs) {
     const name = row.slice(3);
+    if (legacy?.commit === commit && name === legacy.name && row.startsWith("!! ") && await ordinary(checkout, name) &&
+        await readFile(join(checkout, name), "utf8") === legacy.contents) continue;
     if (/^(?:!!|\?\?) /.test(row) && allowed.some(prefix => name.startsWith(prefix))) {
       if (relative(join(checkout, name), await realpath(join(checkout, name)))) throw new Error("后台缓存目录存在重定向。");
       continue;
@@ -149,6 +152,7 @@ export async function inspectEditorOutput(checkout: string, cwd: string, commit:
     throw new UnknownEditorOutput("常驻验收树存在额外改动，不能复用：" + name.slice(0, 240), row.startsWith(" D ") ? name : undefined);
   }
   if (materials.size) throw new MaterialChanges(materials);
+  if (legacy && !ignored.has(legacy.name)) throw new UnknownEditorOutput("旧版验收目录的元数据已变化：" + legacy.name);
   return inputs;
 }
 

@@ -34,8 +34,9 @@ import type { WarmProgress } from "./resident-unity.js";
 import { UnityStandby } from "./standby.js";
 import { activeStandby, baselineRows, UnityRelocations, type MoveRequest } from "./relocation.js";
 import { readBindings } from "../../store/review-checkouts.js";
-import { checkLiveTree, incompatibleProjection, liveChanges, MaterialChanges, repinLiveTree, syncLiveTree, UnknownEditorOutput } from "./live-checkout.js";
+import { checkLiveTree, incompatibleProjection, inspectEditorOutput, liveChanges, MaterialChanges, repinLiveTree, syncLiveTree, UnknownEditorOutput } from "./live-checkout.js";
 import { archiveTeamOutput } from "./team-output.js";
+import { legacyFolderMeta } from "./legacy-fixture-output.js";
 import { editModeLayout, type ProjectionChange } from "./external-editmode.js";
 import { intactScreenshots, savedScreenshot, testScreenshotPaths, verifiedScreenshots } from "./screenshots.js";
 import { inspectRun, runDetailFile } from "./run-detail.js";
@@ -1182,7 +1183,7 @@ export class SharedUnityReviews {
     if (!teamTest(run) || !run.base || run.fixtureChecked === run.commit) return;
     try {
       const dirs = fixturePolicy(run.path, run.base, run.unityDirectory ?? "", [], true).fixturePaths;
-      await verifyFixtureMetas(reviewRoot(run.path), run.commit, dirs);
+      await verifyFixtureMetas(reviewRoot(run.path), run.commit, dirs, run.unityDirectory);
     } catch (error) {
       if (error instanceof FixtureMetaError) throw error;
       throw new UnityReviewFailure("environment", error instanceof Error ? error.message : "无法读取验收专用目录。");
@@ -2052,7 +2053,9 @@ export class SharedUnityReviews {
     if (!version || !isAbsolute(run.editor) || !unityEditorCandidates(version).some(path => !relative(path, run.editor)) ||
         commitTree(checkout, run.commit) !== run.tree) throw conflict("无法核对隔离版本或本机安装的 Unity，请检查工程与 Editor 安装位置。");
     lockEditor(cwd);
-    try { await checkLiveTree(checkout, cwd, run.commit); }
+    const legacy = await legacyFolderMeta(checkout, cwd, run.commit, run, this.directory(run));
+    const inspect = () => legacy ? inspectEditorOutput(checkout, cwd, run.commit, false, legacy) : checkLiveTree(checkout, cwd, run.commit);
+    try { await inspect(); }
     catch (error) {
       const verify = () => {
         authorized();
@@ -2064,12 +2067,12 @@ export class SharedUnityReviews {
       const recovery = join(directory, "environment-recovery", "standby-" + randomUUID());
       if (teamTest(run)) {
         if (!(error instanceof UnknownEditorOutput)) throw error;
-        await archiveTeamOutput(checkout, cwd, run.commit, recovery, verify);
+        await archiveTeamOutput(checkout, cwd, run.commit, recovery, verify, legacy, true);
       } else {
         const restored = await restoreTrackedEditorModifications(cwd, run.commit, join(recovery, "editor-modified"), { verify });
         if (!restored.length) throw error;
       }
-      await checkLiveTree(checkout, cwd, run.commit);
+      await inspect();
     }
     authorized();
     lockEditor(cwd);
@@ -2077,7 +2080,7 @@ export class SharedUnityReviews {
     await this.background.warm(directory, target, signal, validatingMove);
     authorized();
     this.assertSharedCheckout(source, checkout);
-    await checkLiveTree(checkout, cwd, run.commit);
+    await inspect();
     authorized();
     if (!this.background.resident.canReuse(target)) throw conflict("预热完成时隔离工程或进程身份已变化。");
   }
@@ -2107,7 +2110,9 @@ export class SharedUnityReviews {
           if (reviewRef(checkout) !== previous || reviewBranch(checkout)) throw new UnknownEditorOutput("恢复期间验收树已换版。");
         };
         const library = relative(checkout, join(cwd, "Library")).replaceAll("\\", "/");
-        await archiveTeamOutput(checkout, cwd, previous, recovery, verify);
+        const legacy = owner && owner.id !== run.id && owner.commit === previous
+          ? await legacyFolderMeta(checkout, cwd, previous, owner, this.directory(owner)) : undefined;
+        await archiveTeamOutput(checkout, cwd, previous, recovery, verify, legacy);
         verifyTree(checkout, library, previous);
         verify();
         if (previous !== commit) {

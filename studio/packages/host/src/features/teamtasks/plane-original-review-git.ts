@@ -6,6 +6,7 @@ import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { fixturePolicy, isFixtureFile } from "../unityproject/fixture-policy.js";
 import { verifyFixtureMetas } from "../unityproject/fixture-meta.js";
+import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 export { fixturePolicy, isFixtureFile };
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { promisify } from "node:util";
@@ -389,6 +390,7 @@ async function mergeDelivery(sandbox: string, base: string, left: string, snapsh
 export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: EvidenceCheck, dirs = fixturePaths(cwd, target), remote = false, resolutions?: ReviewResolution[]): Promise<string> {
   const inputs = "cwd" in evidence ? [evidence] : evidence;
   if (!inputs.length) throw conflict("找不到可接入的工作树交付。");
+  const unityDirectory = dirs.some(dir => /(?:^|\/)Assets\//.test(dir)) ? resolveUnityLayout(cwd, target)?.directory : undefined;
   const root = repository(cwd, "--show-toplevel"), scratch = mkdtempSync(join(tmpdir(), "amo-plane-review-"));
   try {
     const single = inputs.length === 1 && inputs[0];
@@ -398,7 +400,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
       if (!pin.startsWith("refs/amo/")) throw conflict("验收版本只能固定在 AMO 专用引用下。");
       const tree = await snapshotDelivery(root, repository(single.cwd, "--show-toplevel"), single, target, scratch, "index-0", assertEvidence, dirs, remote);
       const candidate = single.changedPaths?.length ? await commit(root, tree, target, "AMO Plane original project review") : target;
-      await verifyFixtureMetas(root, candidate, dirs);
+      await verifyFixtureMetas(root, candidate, dirs, unityDirectory);
       await assertEvidence();
       await asyncGit(root, ["update-ref", "--no-deref", pin, candidate]);
       return candidate;
@@ -418,7 +420,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
     const declared = new Set(inputs.flatMap(row => row.changedPaths ?? []));
     const extra = paths(await asyncGit(sandbox, ["diff", "--no-renames", "--name-only", "-z", target, candidate, "--"])).find(file => !declared.has(file));
     if (extra) throw conflict(`合入目标版本后会改动交付清单外的文件：${extra}。请退回重新核对。`);
-    await verifyFixtureMetas(sandbox, candidate, dirs);
+    await verifyFixtureMetas(sandbox, candidate, dirs, unityDirectory);
     await assertEvidence();
     await asyncGit(root, ["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", sandbox, `${candidate}:${pin}`]);
     return candidate;

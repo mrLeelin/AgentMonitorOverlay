@@ -4,10 +4,75 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import { reviewGit } from "../repository/review-repository.js";
-import { checkLiveTree, incompatibleProjection, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
+import { checkLiveTree, incompatibleProjection, inspectEditorOutput, liveChanges, repinLiveTree, syncLiveTree } from "./live-checkout.js";
+import { legacyFolderMeta } from "./legacy-fixture-output.js";
+import type { UnityReviewRun } from "./shared-review.js";
 import { editModeLayout, editModeProjection } from "./external-editmode.js";
 import { isolateInterruptedLibrary } from "./library-recovery.js";
 import { archiveTeamOutput } from "./team-output.js";
+
+it("warms an older failed team checkout only with its exact import receipt, then archives the meta on handoff", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-legacy-output-"));
+  const repo = join(dir, "source"), tree = join(dir, "checkout"), cwd = join(tree, "Client");
+  const evidence = join(dir, "evidence"), recovery = join(dir, "recovery");
+  const git = (...args: string[]) => reviewGit(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args]).trim();
+  const path = "Assets/QA/Tests", folder = "Client/" + path, name = folder + ".meta", source = folder + "/Probe.cs";
+  const file = join(tree, name), guid = "a".repeat(32);
+  const contents = "fileFormatVersion: 2\nguid: " + guid + "\nfolderAsset: yes\nDefaultImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n";
+  try {
+    mkdirSync(join(repo, folder), { recursive: true });
+    mkdirSync(evidence);
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitignore"), folder + "/\n" + name + "\n");
+    git("add", ".gitignore");
+    git("commit", "-qm", "approved target");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(join(repo, source), "class Probe {}");
+    git("add", "-f", source);
+    git("commit", "-qm", "old candidate");
+    const commit = git("rev-parse", "HEAD");
+    git("worktree", "add", "--detach", tree, commit);
+    const started = Date.now() - 1000;
+    writeFileSync(file, contents);
+    const row: UnityReviewRun = { id: "previous", state: "failed", item: "test", jobId: "job", taskId: "task", key: "key",
+      path: repo, project: cwd, resultId: "result", editor: "Unity.exe", seconds: 20, automated: true, requestSource: "team",
+      method: "UnityTests.PlayMode.Test.Probe.Open", base, commit, unityTestSource: source, unityDirectory: "Client", started,
+      finishedAt: Date.now() + 60_000, report: { pid: 123, released: true, nunit: "failed" } };
+    const proof = (run = row) => legacyFolderMeta(tree, cwd, commit, run, evidence);
+    const log = join(evidence, "editor.log");
+    const line = "Start importing " + path + " using Guid(" + guid + ") (DefaultImporter) -> (artifact id: 'test')";
+    writeFileSync(join(evidence, "launch.json"), JSON.stringify({ cwd, runId: row.id, commit, automated: true, method: row.method }));
+    writeFileSync(join(evidence, "owner.json"), JSON.stringify({ hostRunId: row.id }));
+    writeFileSync(join(evidence, "status.json"), JSON.stringify({ report: { pid: 123 } }));
+    expect(await proof()).toBeUndefined();
+    writeFileSync(log, line);
+    expect(await proof({ ...row, id: "another" })).toBeUndefined();
+    expect(await proof({ ...row, fixtureChecked: commit })).toBeUndefined();
+    expect(await proof({ ...row, finishedAt: started })).toBeUndefined();
+    const legacy = await proof();
+    expect(legacy).toEqual({ commit, name, contents });
+    const standby = () => inspectEditorOutput(tree, cwd, commit, false, legacy);
+    await standby();
+    await expect(checkLiveTree(tree, cwd, commit)).rejects.toThrow("Tests.meta");
+    writeFileSync(file, contents.replace(guid, "b".repeat(32)));
+    expect(await proof()).toBeUndefined();
+    await expect(standby()).rejects.toThrow("Tests.meta");
+    writeFileSync(file, contents.replace("userData: ", "userData: custom"));
+    expect(await proof()).toBeUndefined();
+    writeFileSync(file, contents);
+    const extra = join(tree, folder, "Extra.cs");
+    writeFileSync(extra, "unexpected");
+    await expect(standby()).rejects.toThrow("额外改动");
+    unlinkSync(extra);
+    await archiveTeamOutput(tree, cwd, commit, recovery, () => {}, legacy, true);
+    expect(readFileSync(file, "utf8")).toBe(contents);
+    await archiveTeamOutput(tree, cwd, commit, recovery, () => {}, legacy);
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(join(recovery, readdirSync(recovery)[0]!, "files", name), "utf8")).toBe(contents);
+    expect(reviewGit(tree, ["rev-parse", "HEAD"]).trim()).toBe(commit);
+    expect(row.report?.nunit).toBe("failed");
+  } finally { removeTempDir(dir); }
+}, 30_000);
 
 it("archives recognized output only, preserves unknown ignored files, and never overwrites a concurrent write", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-team-output-"));

@@ -7,6 +7,10 @@ import { literalDirectory } from "./unity-project.js";
 const conflict = (message: string) => new HostError("conflict", message);
 const fixtureManifest = ".amo/acceptance.json";
 
+export function unityAssetFixture(dir: string, project: string) {
+  return dir.startsWith((project ? project + "/" : "") + "Assets/");
+}
+
 // Some older projects explicitly ignored a single private test subtree before manifests existed.
 // Never infer policy from a checkout, from a project name, or merely from a folder named Tests.
 function migratingFixtures(root: string, target: string, project: string): string[] {
@@ -48,7 +52,12 @@ export function fixturePolicy(cwd: string, target: string, sharedProject?: strin
   // Mixed deliveries can also include declared fixtures of a sibling service.
   const fixturePaths = [...scoped, ...dirs.filter(dir => !scoped.includes(dir) && (!prefix || dir.startsWith(prefix + "/")) &&
     changes.some(file => isFixtureFile(file, [dir])))];
-  return { fixturePaths, source: entry ? "manifest" as const : "gitignore" as const };
+  // Git evidence stays relative to the repository. Dispatch and task_git are relative to the registered project.
+  const ownership = fixturePaths.map(dir => {
+    const path = prefix ? dir.slice(prefix.length + 1) : dir;
+    return { path, meta: sharedProject !== undefined && unityAssetFixture(dir, sharedProject) ? path + ".meta" : undefined };
+  });
+  return { fixturePaths, ownership, source: entry ? "manifest" as const : "gitignore" as const };
 }
 
 export const isFixtureFile = (path: string, dirs: readonly string[]) =>

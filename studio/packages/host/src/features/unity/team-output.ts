@@ -6,6 +6,7 @@ import { gitConfig, withinReviewPath } from "../repository/review-repository.js"
 import { inspectEditorOutput, UnknownEditorOutput } from "./live-checkout.js";
 import { archiveSequenceEditorOutput } from "./generated.js";
 import { literalDirectory } from "../unityproject/unity-project.js";
+import type { LegacyFolderMeta } from "./legacy-fixture-output.js";
 
 const statIfPresent = (path: string) => lstat(path).catch((error: NodeJS.ErrnoException) => {
   if (error.code !== "ENOENT") throw error;
@@ -47,11 +48,12 @@ async function fingerprint(path: string) {
 
 // The Host holds the checkout lease. Never clean by glob, unconditionally reset the index,
 // or restore over another writer. Only move recognized output on the checkout's own volume.
-export async function archiveTeamOutput(checkout: string, cwd: string, commit: string, archive: string, verify: () => void) {
+export async function archiveTeamOutput(checkout: string, cwd: string, commit: string, archive: string, verify: () => void,
+  legacy?: LegacyFolderMeta, keepForStandby = false) {
   verify();
   const marker = join(dirname(checkout), "pending-editor-output.json");
   await resumeMovedFiles(checkout, cwd, commit, marker, verify);
-  const inspect = () => inspectEditorOutput(checkout, cwd, commit, true);
+  const inspect = () => inspectEditorOutput(checkout, cwd, commit, true, legacy);
   const rows = await inspect().catch(async error => {
     if (!(error instanceof UnknownEditorOutput) || !error.missingMeta?.endsWith(".asset.meta")) throw error;
     verify();
@@ -63,7 +65,7 @@ export async function archiveTeamOutput(checkout: string, cwd: string, commit: s
   const entries = [];
   for (const row of rows) {
     const name = row.slice(3);
-    if (name.startsWith(library)) continue;
+    if (name.startsWith(library) || keepForStandby && name === legacy?.name) continue;
     const source = join(checkout, name);
     if (!withinReviewPath(cwd, source)) throw new UnknownEditorOutput("生成物超出当前工程。");
     entries.push({ name, tracked: row.startsWith(" M "), digest: await fingerprint(source) });
