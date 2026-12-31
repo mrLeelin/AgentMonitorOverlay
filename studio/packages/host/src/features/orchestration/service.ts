@@ -1,10 +1,10 @@
-import { workOrder } from "../../store/work-order.js";
+import { unchangedOrderTrees, workOrder } from "../../store/work-order.js";
 import { assertBotTaskEnabled } from "../botdata/data.js";
 import { pinTestScope, taskFilePins, type PreparedDiffs, type TestTreeSnapshot } from "../checkout/snapshot.js";
 import { taskTestPaths } from "./test-scope.js";
 import { TestPreviews, testChangeSummary } from "../checkout/test-preview.js";
 import { prepareTaskFiles, type TestSnapshot } from "../checkout/prepare-snapshot.js";
-import { enforceRequired } from "../botdata/task-brief.js";
+import { enforceRequired, orderCriteria, sharedRunCriterion } from "../botdata/task-brief.js";
 import type { DeliveryReturnTarget, HostEvent, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { recheckFiles } from "./recheck-files.js";
@@ -535,8 +535,13 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const current = this.planeWorkerEvidence(task, scope.planHash, !!scope.usesWorktree);
     const worktrees = result.worktrees ?? [];
     if (task.id === scope.rootTaskId && scope.sharedTree) {
-      if (worktrees.length === 1 && JSON.stringify(result.planeWorkerResultIds) === JSON.stringify(this.planeWorkerResultIds(current))) return;
-      throw new HostError("conflict", "共享执行树的下级交付已换版，请重新汇总本轮改动。");
+      if (worktrees.length !== 1 || JSON.stringify(result.planeWorkerResultIds) !== JSON.stringify(this.planeWorkerResultIds(current)))
+        throw new HostError("conflict", "共享执行树的下级交付已换版，请重新汇总本轮改动。");
+      // Recheck pending submissions made by an older Host before accepting them.
+      if (result.independentVerification && worktrees[0]!.changedPaths?.length === 0 &&
+          (!unchangedOrderTrees(scope.baseCommit, [...worktrees, ...current]) || !this.verifiedReadOnlyOrder(task, result.acceptanceChecks ?? [])))
+        throw new HostError("conflict", "只读工单的权限、工作树或验收条件已变化，请重新核对后提交。");
+      return;
     }
     if (current.length !== worktrees.length || current.some((row) => !worktrees.some((recorded) => row.taskId === recorded.taskId && row.resultId === recorded.resultId && row.changeDigest === recorded.changeDigest))) {
       throw new HostError("conflict", "执行交付已换版，请退回并重新汇总实际工作树。");
@@ -547,10 +552,41 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     return [...new Set(rows.flatMap((row) => row.resultId ?? []))].sort();
   }
 
+  private verifiedReadOnlyOrder(task: Task, checks: readonly TaskAcceptanceCheck[]): boolean {
+    const complete = (rows: readonly TaskAcceptanceCheck[]) => rows.length > 0 &&
+      rows.every(row => row.status === "verified" && !!row.detail.trim() && !row.deferTo && !row.videoStep &&
+        !row.testEvidence?.binding && !sharedRunCriterion(row.criterion));
+    const { descendants } = this.deliveryTree(task.id);
+    if (!complete(checks) || descendants.some(child => !child.lead && taskExecutionPermission(this.store, child.id) !== "read-only")) return false;
+    const summary = checks.map(row => row.criterion);
+    for (const child of descendants) {
+      const result = this.results(child.id).at(-1);
+      const rows = result?.acceptanceChecks ?? [];
+      if (result?.state !== "accepted" || result.reviewedBy !== "manager" || !result.verification.trim() || !complete(rows)) return false;
+      const required = child.requiredChecks;
+      if (required?.some(row => row.runtime)) return false;
+      if (required?.length) enforceRequired(child, rows, true, true);
+      // Older assignments only stored completionCriteria in the accepted plan. The
+      // editable task description and the reporting agent cannot redefine that scope.
+      const assignment = required?.length ? undefined : this.store.acceptedAssignment(child.id);
+      if (!required?.length && !assignment) throw new HostError("conflict", `无法核实「${child.title}」原派工的完成标准，请核对工单。`);
+      const criteria = required?.length ? required.map(row => row.criterion) : orderCriteria(assignment?.completionCriteria ?? "");
+      const submitted = rows.map(row => row.criterion);
+      for (const criterion of criteria) {
+        if (sharedRunCriterion(criterion)) throw new HostError("conflict", "只读报告不能代替共享实测：" + criterion);
+        const workerIndex = submitted.indexOf(criterion);
+        if (workerIndex < 0) throw new HostError("conflict", `请退回「${child.title}」并按原派工逐项补证：${criterion}`);
+        submitted.splice(workerIndex, 1);
+        const index = summary.indexOf(criterion);
+        if (index < 0) throw new HostError("conflict", "总交付须逐项保留只读卡的完成标准：" + criterion);
+        summary.splice(index, 1);
+      }
+    }
+    return true;
+  }
+
   private assertOrderReportEvidence(task: Task, base: string, trees: readonly TaskWorktreeEvidence[], checks: readonly TaskAcceptanceCheck[]): void {
-    // A clean aggregate cannot hide worker edits reverted before the lead submitted the report.
-    if (!trees.length || trees.some(tree => tree.headCommit !== base || tree.baseCommit !== base ||
-        tree.workingTreeDirty !== false || tree.changedPaths?.length !== 0 || !tree.changeDigest || tree.integrations?.length))
+    if (!unchangedOrderTrees(base, trees))
       throw new HostError("conflict", "核对报告要求所有执行卡和汇总工作树都在批准基准上且无改动。");
     const sources = this.deliveryTree(task.id).descendants.map(t => this.results(t.id).at(-1));
     const outstanding = sources.flatMap(r => r?.acceptanceChecks ?? []).filter(c => c.status !== "verified");
@@ -1096,19 +1132,22 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (plane && current.lead && !snapshot) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !plane.sharedTree, prepared);
       const children = current.lead ? this.deliveryTree(current.id).direct.map(child => this.results(child.id).at(-1)!) : [];
       const hasCandidate = !!plane && plane.sharedCheckout;
-      const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !unityEditorMethod && !acceptanceChecks.some(row => row.deferTo) &&
-        !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
-        this.verification.independent(plane.projectPath, plane.baseCommit, snapshot.changedPaths);
-      // Legacy agents may still send reportOnly. Missing runtime evidence is a fact about the
-      // submission, not a choice of destination. Preserve normal Unity candidates and deferred runs.
       const hasEntry = unityPlayModeTest !== undefined || unityEditorMethod !== undefined || input?.unityReviewTaskId !== undefined ||
         input?.playModeFile !== undefined || input?.playModeMethod !== undefined || input?.playModePreview !== undefined || input?.playModeCheckCount !== undefined;
-      const reportOnly = input?.reportOnly === true || !!(hasCandidate && sharedRoot && deliveryBody && !hasEntry &&
+      // A completed read-only check uses normal acceptance and board delivery. The manual
+      // report route is reserved for unresolved checks, even for older reportOnly callers.
+      const reportScope = hasCandidate && sharedRoot && plane.approved && currentTerm?.source.kind === "plane" &&
+        currentTerm.source.jobId === plane.jobId && !hasEntry && !!snapshot && !!workers?.length && !!workerIds?.length;
+      const readOnlyOrder = reportScope && unchangedOrderTrees(plane.baseCommit, [snapshot, ...workers]) &&
+        this.verifiedReadOnlyOrder(current, acceptanceChecks);
+      const independent = readOnlyOrder || (hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !unityEditorMethod && !acceptanceChecks.some(row => row.deferTo) &&
+        !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
+        this.verification.independent(plane.projectPath, plane.baseCommit, snapshot.changedPaths));
+      const reportOnly = (!readOnlyOrder && input?.reportOnly === true) || !!(hasCandidate && sharedRoot && deliveryBody && !hasEntry &&
         acceptanceChecks.some(row => row.status === "needs-human") && !acceptanceChecks.some(row => row.deferTo) &&
         children.some(child => child.acceptanceChecks?.some(row => row.status === "needs-human")));
       if (reportOnly) {
-        if (!hasCandidate || !plane.approved || !sharedRoot || !currentTerm || currentTerm.source.kind !== "plane" || currentTerm.source.jobId !== plane.jobId ||
-            !workerIds?.length || !snapshot || !workers?.length || !deliveryBody?.trim() || hasEntry)
+        if (!reportScope || !deliveryBody?.trim())
           throw new HostError("bad_request", "仅当前共享工单的总主控可单独提交核对报告。请提供完整报告正文，不混用工程验收入口。");
         this.assertOrderReportEvidence(current, plane.baseCommit, [snapshot, ...workers], acceptanceChecks);
       }
@@ -1138,7 +1177,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       // Missing shared evidence is checked first. Ordinary deliveries keep their own validation errors first.
       if (botVerification) this.verification.assertScope(unityPlayModeTest, true, acceptanceChecks.some(check => !!check.deferTo));
       if (hasCandidate && !current.lead) {
-        enforceRequired(current, acceptanceChecks, true, true);
+        enforceRequired(current, acceptanceChecks, true, true, taskExecutionPermission(this.store, current.id) === "read-only");
         assertReviewChecks(acceptanceChecks, ownership?.testScope ?? requested, true);
       }
       if (localLead && !current.managerTaskId && acceptanceChecks.some(c => c.status === "failed"))
@@ -2049,7 +2088,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         const scope = workOrder(this.store, current.id);
         const sharedRuntime = !!scope && scope.sharedCheckout;
         const checks = currentLatest.acceptanceChecks ?? [];
-        enforceRequired(current, checks, true, sharedRuntime);
+        enforceRequired(current, checks, true, sharedRuntime, sharedRuntime && taskExecutionPermission(this.store, current.id) === "read-only");
         assertReviewChecks(checks, taskOwnership(this.store, current.id)?.testScope, sharedRuntime);
       }
       if (accept) this.releaseAcceptance?.(currentLatest);

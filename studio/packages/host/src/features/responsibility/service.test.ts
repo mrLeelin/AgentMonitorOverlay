@@ -486,6 +486,58 @@ it("keeps a personal submission pending during chat and reopens it only on expli
   expect(latest()?.userReview).toBeUndefined();
 });
 
+it("isolates external tools for pending delivery questions and restores the same thread on rework", async () => {
+  const { task, session: chat } = await host.tasks.createTask({ title: "交付后询问", workspaceId: ws.id, requireUserReview: true,
+    firstSession: { profileId: "local", text: "开始工作", options: { permission: "full-auto", executionMode: "full" } } }, undefined, undefined, true);
+  const id = chat!.id;
+  const finished = (count: number) => vi.waitFor(() => {
+    expect(store.findItems(id, "turn", { state: "completed" })).toHaveLength(count);
+    expect(store.getSession(id)?.status).toBe("idle");
+  });
+  await finished(1);
+  const report = host.orchestration.submit(id, "离线工具", "已验证", { acceptanceChecks: checks });
+  const threadId = store.getSession(id)!.runtimeRef!;
+  const fake = servers.fakes.get("local")!;
+  const thread = fake.threads.get(threadId)!;
+  const client = servers.handles.get("local")!.client;
+  const request = client.request.bind(client);
+  let stuck = true;
+  vi.spyOn(client, "request").mockImplementation(((method: string, params: never) => {
+    if (method === "config/read") return Promise.resolve({ config: { mcp_servers: { outside: {}, amo: {} } } });
+    if (method === "mcpServerStatus/list" && (stuck || thread.config["mcp_servers.outside.enabled"] !== false))
+      return Promise.resolve({ data: [{ name: "outside", runtimeStatus: "ready" }], nextCursor: null });
+    return request(method as never, params);
+  }) as typeof client.request);
+
+  await expect(host.sessions.sendMessage(id, "这是正式交付吗？", [], [], { fromPerson: true })).rejects.toThrow(/非 AMO/);
+  const failed = store.findItems(id, "user", {}, { newest: true, limit: 1 })[0]!;
+  expect(failed).toMatchObject({ messagePurpose: "inquiry", delivery: "unsent" });
+  expect(thread.turns).toHaveLength(1);
+  stuck = false;
+  await host.sessions.resend(id, failed.id);
+  await finished(2);
+  expect(store.getItem(failed.id)).toMatchObject({ messagePurpose: "inquiry" });
+  expect(store.findItems(id, "user", {})).toHaveLength(2);
+  expect(thread.config).toMatchObject({ "mcp_servers.outside.enabled": false, "features.plugins": false, "features.apps": false });
+  const reloads = () => fake.calls.filter(c => c.method === "thread/unsubscribe").length;
+  const before = reloads();
+  expect(before).toBeGreaterThan(0);
+  await host.sessions.sendMessage(id, "还能继续问吗？", [], [], { fromPerson: true });
+  await finished(3);
+  expect(reloads()).toBe(before);
+  for (const turn of store.findItems(id, "turn", {}, { newest: true, limit: 2 })) {
+    expect(turn).toMatchObject({ messagePurpose: "inquiry", request: { execution: { mode: "read-only", approval: "never", verified: true } } });
+  }
+  expect(host.orchestration.results(task.id).at(-1)).toMatchObject({ id: report.id, state: "submitted" });
+  expect(store.getTask(task.id)?.column).toBe("review");
+  await host.sessions.sendMessage(id, "重新开工", [], [], { fromPerson: true, purpose: "reopen" });
+  await finished(4);
+  expect(thread.config["mcp_servers.outside.enabled"]).toBeUndefined();
+  expect(store.getSession(id)).toMatchObject({ runtimeRef: threadId, options: chat!.options });
+  expect(thread.turns).toHaveLength(4);
+  expect(host.orchestration.results(task.id).at(-1)).toMatchObject({ id: report.id, state: "returned", reopened: true });
+});
+
 it("keeps the transfer-time name even if the destination bot changes its name", () => {
   rememberContact(store, root.id, { kind: "bot", id: bot.id });
   const transfer = (kind: "bot" | "task", id: string) => {

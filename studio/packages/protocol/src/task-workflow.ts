@@ -101,7 +101,7 @@ export interface TaskResult {
   unityRequireFramework?: true;
   unityTestSource?: string;
   unityReuse?: import("./team-board.js").UnityReuse;
-  /** Host froze a complete delivery outside the nested editor project. Older results retain their original route. */
+  /** Host verified a read-only order at its approved base or changes confined to an independent sibling project. */
   independentVerification?: true;
   /** An unchanged work order submitted for human review of a report, with outstanding checks preserved. */
   reportOnly?: true;

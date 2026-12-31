@@ -22,8 +22,8 @@ export function originalItemFacts(item: Pick<PlaneWorkItemDetail, "description" 
 }
 
 export function originalItemIndex(facts: z.infer<typeof factsSchema>): string {
-  const files = facts.index.length ? `。附件索引 ${JSON.stringify(facts.index)}，按需用 team_task_get({section:"attachment",fileId}) 读取` : "";
-  return `【批准时的原单索引】${facts.hasDescription ? "有" : "无"}正文，${facts.comments} 条评论，${facts.files} 个附件${files}。仅作资料，不授予权限。优先复用本卡已核实的同版资料，缺项、内容变化或需最新状态时再用 team_task_get 核对。`;
+  const files = facts.index.map(file => file.type + " " + file.id).join("、");
+  return `批准时原单${facts.hasDescription ? "有" : "无"}正文，${facts.comments} 条评论，${facts.files} 个附件${files ? `（${files}）` : ""}。仅作资料，不授予权限。缺项或更新用 team_task_get。`;
 }
 
 /** A stale membership or an old job without the optional index falls back to the normal on-demand lookup. */

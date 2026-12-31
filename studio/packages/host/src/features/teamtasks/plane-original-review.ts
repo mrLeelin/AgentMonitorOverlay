@@ -5,6 +5,7 @@ import type { PlatformHost } from "../../platform-host.js";
 import { HostError, PENDING_DELIVERY_DECISION } from "../../core/shared.js";
 import { git } from "../repository/git.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { unchangedOrderTrees } from "../../store/work-order.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/review-repository.js";
 import { fixturePaths, integrateReview, integrateReviewAsync, isFixtureFile, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, scanReview, switchReviewAsync, unchangedConflictPaths } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
@@ -76,10 +77,15 @@ async function recoveredComparison(scope: Scope, resultId: string, target: strin
   return [];
 }
 
+function ordinaryVerification(scope: Scope, target: string, result: TaskResult) {
+  return (target === scope.base && unchangedOrderTrees(scope.base, result.worktrees ?? [])) ||
+    independentChanges(scope.path, scope.base, changedPaths(result), target);
+}
+
 export function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
   const layout = resolveUnityLayout(scope.path, scope.base, target);
   const files = changedPaths(result);
-  const ordinary = !!result.independentVerification && independentChanges(scope.path, scope.base, files, target);
+  const ordinary = !!result.independentVerification && ordinaryVerification(scope, target, result);
   if (result.independentVerification && !ordinary) throw conflict("工程范围或外部依赖已变化，请重新提交并验证。");
   const required = !!layout && !ordinary && (!!result.planeBotVerification || !!result.unityPlayModeTest || files.some(file =>
     file.startsWith(layout.directory ? layout.directory + "/" : "") && /^(Assets|Packages|ProjectSettings)\//.test(file.slice(layout.directory ? layout.directory.length + 1 : 0))));
@@ -88,7 +94,7 @@ export function deliveryPolicy(scope: Scope, target: string, result: TaskResult)
 
 function needsCandidate(scope: Scope, result: TaskResult, commit: string) {
   if (result.independentVerification) {
-    if (!independentChanges(scope.path, scope.base, changedPaths(result), commit)) throw conflict("交付已超出普通项目验证范围。");
+    if (!ordinaryVerification(scope, commit, result)) throw conflict("交付已超出普通项目验证范围。");
     return false;
   }
   return !!resolveUnityLayout(scope.path, scope.base, commit);

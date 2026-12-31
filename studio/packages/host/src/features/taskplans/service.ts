@@ -1,4 +1,4 @@
-import { freezeBrief, repairChecks } from "../botdata/task-brief.js";
+import { freezeBrief, orderCriteria, repairChecks, sharedRunCriterion } from "../botdata/task-brief.js";
 import { assertAutoMember, collaborators } from "../botdata/team-choice.js";
 import { groupGrant } from "../orchestration/group-recheck.js";
 import { bindPractices, plannedPractices } from "../botdata/experience.js";
@@ -658,13 +658,16 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
           const releaseFix = t.key === "fix" && plan.operationId?.startsWith("key:release-");
           const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(t.title, origin, !!releaseFix);
           const runtimeChecks = plane?.sharedCheckout ? criteria.slice(2) : [];
-          if (criteria.length && t.completionCriteria && !releaseFix) {
+          if (plane?.sharedCheckout && !t.lead && t.executionPermission === "read-only" && t.completionCriteria) {
+            criteria.push(...orderCriteria(t.completionCriteria));
+            runtimeChecks.push(...criteria.filter(sharedRunCriterion));
+          } else if (criteria.length && t.completionCriteria && !releaseFix) {
             const lines = runtimeChecks.length ? t.completionCriteria.split(/\r?\n/) : [t.completionCriteria];
             for (const line of lines) for (let start = 0; start < line.length; start += 900) {
               const condition = line.slice(start, start + 900).trim();
               if (!condition) continue;
               criteria.push(condition);
-              if (runtimeChecks.length && line.trimStart().startsWith("[共享实测]")) runtimeChecks.push(condition);
+              if (runtimeChecks.length && sharedRunCriterion(line)) runtimeChecks.push(condition);
             }
           }
           freezeBrief(this.store, created, origin, criteria, runtimeChecks);
@@ -854,8 +857,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
   startInstruction(task: Task): string {
     if (task.firstMessage) return task.firstMessage;
     if (!task.description) return task.title;
-    const preview = textPreview(task.description);
-    return preview === task.description ? preview : `${preview}\n开工前用 task_get({taskId:"${task.id}",section:"description"}) 读取本卡的要求和完成条件。`;
+    // The role card already carries the contract preview. Never abbreviate an explicit opening message.
+    return task.description.length <= 180 ? task.description : `开工前用 task_get({taskId:"${task.id}",section:"description"}) 读取本卡的要求和完成条件。`;
   }
 
   private reference(result: TaskResult) {

@@ -17,6 +17,7 @@ import type { OrderDispatchInput } from "../../plugins/orders.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
 import { ORDER_CHAT_INSTRUCTION, inOrderWorktree, orderWorkerSession, isolatedOrderOwner } from "../../store/work-order-identity.js";
+import { unchangedOrderTrees } from "../../store/work-order.js";
 import { planeWorktreeRetentionDays } from "../../store/retention.js";
 import { assertPlaneManagedBase, planeGitHead, planeManagedScope, planeProjectPathBlocked, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { git, parseNameStatus } from "../repository/git.js";
@@ -25,13 +26,11 @@ import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProject
 import { checkCheckoutMode, resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { previewSparsePaths } from "../checkout/sparse.js";
 import type { Workspace, WorktreeCheckoutMode } from "@amo-studio/protocol";
-import { sharedDispatchGuidance } from "../../guidance/work-order.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
-import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
-import { TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
+import { botUnityInstruction, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
 import { verifiedRunCheck } from "../orchestration/acceptance-checks.js";
 import { bindingIssues, failureStreak, reworkDocument, reworkInstruction, videoRequirements, videoDocument, type ReworkReview, type VideoRanges } from "./unity-rework.js";
-import { MILESTONE_GUIDANCE } from "../guide/guide.js";
+import { SELF_TEST_DECLARATION } from "../guide/guide.js";
 import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, PlaneUnityRun, TaskAcceptanceCheck } from "@amo-studio/protocol";
@@ -84,8 +83,7 @@ const INTAKE_RETRIES_KEY = "plane-bot.intake-retries";
 const TICKET_CHAT_ARCHIVE_REPAIR_KEY = "plane-bot.ticket-chat-archive-repaired";
 const INTAKE_RETRY_DELAYS = [2_000, 8_000] as const;
 const GORILLA_JOB_SOURCES = GORILLA_SOURCE_PREFIX + "*";
-const DELIVERY_INSTRUCTION = "提问后继续不受影响的工作，只有确需等待时才结束本轮。交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤，退回后沿原单修改。";
-const REQUESTER_QUESTION_INSTRUCTION = "只有原单本身没写清的事才用 decision_request 的 audience: \"plane-requester\" 提交可以公开在原单的问题和选项，比如需求有歧义、缺规格、缺 Figma 文件链接或素材。Studio 会在原单评论并按接单设置决定向谁提问，符合范围的回复会自动送回当前会话；detail 留在 Studio。原单已经给了、只是要在这台电脑上操作的事，用默认的本地 decision_request 问用户。一次只在原单问一个问题。" + DELIVERY_INSTRUCTION;
+const REQUESTER_QUESTION_INSTRUCTION = '仅原单需求不清时用 decision_request（audience="plane-requester"）公开提问，本机事项本地问。';
 const writebackRetryKey = (taskId: string) => `plane-bot.writeback-retry:${taskId}`;
 const writebackAttemptKey = (taskId: string) => `plane-bot.writeback-attempt:${taskId}`;
 const writebackTimerKey = (jobId: string, resultId: string) => `${jobId}:${resultId}`;
@@ -93,11 +91,9 @@ const failedLeadTurn = (turn: Extract<SessionItem, { type: "turn" }>) => turn.st
 const turnRecoveryRecord = (turn: Extract<SessionItem, { type: "turn" }>) => failedLeadTurn(turn)
   ? `上轮技术执行未完成，请先核对已有成果再恢复，避免重复操作。运行回执仅作诊断数据：${JSON.stringify({ turnId: turn.id, state: turn.state, error: checkExcerpt(turn.error || "运行时没有提供错误详情。", 600) })}`
   : "";
-const PLANE_REPAIR_INSTRUCTION = "所有已接工单均允许在批准的项目与 Git 基准上直接修复完成条件涉及的生产缺陷，包括相关代码、Prefab、资源和配置。即使初始计划只写了测试夹具，复测发现的本单缺陷也由原执行卡在本单工作树修复。用户只做最终验收。涉及更换项目、基准或变更业务需求时才提请决策。";
-const LEAD_SUMMARY_INSTRUCTION = "直属交付验收完后，由你正式调用 task_submit_result，并以工具返回的交付编号为准。使用工具的对象参数，复用已读取的结构化检查条目。若调用脚本语法或参数校验失败，在本轮修正并重试，常规技术错误不用请用户回复。用户负责最终验收。";
-const LEAD_DISPATCH_INSTRUCTION = "用户已批准以机器人带队执行。请在本轮调用 task_plan_propose 派出至少一个计划范围内的执行任务，再按工作流验收和提交；同一主干链路和共用文件由一张主实现卡收口负责，不横切碎卡，验证失败或工具异常优先回原卡修复而非另开补丁卡。制定计划时不能创建任务的限制只适用于审批前的分析回合。只读的业务工作仍由只读取证任务完成；若原单明确限制执行阶段派工，请通过 decision_request 说明冲突。";
-const LEAD_ACCEPTANCE_INSTRUCTION = "从原单和用户已确认的要求列出可观察的完成条件（含必须复用的工程入口与画面/交互对照要求），派工时把对应条件、已核实的入口和相关附件编号写入执行任务。" + MILESTONE_GUIDANCE + TEST_REVIEW_GUIDANCE + "按条件核对下级证据，失败或漏测的优先退回原执行卡修复补齐。汇总时用 task_submit_result 的 acceptanceChecks 逐项写明证据、未验证原因或需人验证的具体操作。";
-const SELF_TEST_DECLARATION = "能在隔离项目自动复验的功能，每条另起一行写「功能检查：」后接 JSON，字段为 command（实际断言业务结果的单条命令）、cwd（相对项目目录，默认 .）、expected（功能预期），可加 outputIncludes（通过时必有的实际输出）。命令须在断言失败时退出非零。版本、路径和环境探测不要写入功能检查。";
+const PLANE_REPAIR_INSTRUCTION = "原执行卡可修复批准范围内的生产缺陷，变更范围先确认。";
+const LEAD_DISPATCH_INSTRUCTION = '本轮用 task_plan_propose 派工，逐项验收后用 task_submit_result 汇总。细则按需查 amo_guide({section:"order"})。';
+const LEAD_SUMMARY_INSTRUCTION = '用 task_submit_result 提交本版候选，参数错误在本轮修正并重试。提交字段和验证步骤查 amo_guide({section:"unity-submit"})。';
 type UnityRepairPaths = { repairPaths?: string[]; newRepairPaths?: string[] };
 type BotReportReceipt = PlaneUnityBotReport & UnityRepairPaths & {
   runId: string; documentDigest: string; acceptanceChecks?: TaskAcceptanceCheck[]; failureSignature?: string; planHash?: string;
@@ -146,16 +142,14 @@ function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awa
 }
 
 
-const planeLeadTree = (sparse: boolean) => "开工时已在批准基准上为本单建好一棵独立工作树。你的主控会话就在这棵树里只读运行，可以查看文件和 Git 状态。修改、测试和构建都派给执行卡。所有执行卡共用这棵树，不要另建工作树，也不用 integrateFrom。"
-  + sharedDispatchGuidance(sparse) + "。修改同一批文件的卡用 dependsOn 排成先后，不要同时派。汇总以这棵树的实际改动为准。";
-
 // The job's tree is a checkout of its base: a project folder the base records as a file cannot be in it (2026-12-02).
 const projectPathBlockedMessage = (path: string) => `Git 基准里的「${path}」不是文件夹，独立工作树里放不下这个项目。请先提交把它改成文件夹的改动，再重新交给 Bot 或重新分析后批准。`;
 
 function planeExecutionInstruction(job: JobRow, leadTree: boolean, sparse: boolean): string {
-  return job.use_worktree
-    ? (leadTree ? planeLeadTree(sparse) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、GIF 或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
-    : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。此工单不暂存、不提交，不要求执行卡操作 Git 索引。涉及同一文件的任务应串行执行。需独占工具时由可写执行卡负责人按该工具的指引排队。";
+  const scope = !job.use_worktree ? "原目录执行，省略 execution，保留已有改动，不暂存、不提交。"
+    : !leadTree ? "执行卡使用批准基准上的独立工作树，汇总时核对前置改动。"
+    : `共用已建工作树（${sparse ? "按需检出，缺文件填 requiredPaths" : "完整检出"}），省略 execution，不另建树。`;
+  return "主控只读，修改、测试和构建交执行卡。同文件用 dependsOn 串行。" + scope;
 }
 
 // A new analysis can return the same words, so bind the decision to this request and baseline.
@@ -1951,20 +1945,17 @@ export class PlaneBotJobs {
       const at = new Date().toISOString();
       const dispatchFacts = originalItemFacts(liveItem);
       const text = [
-        claimedItem ? "【猩球机器人接单】用户已将本单交给你负责。根据原单制定计划并通过 task_plan_propose 派工，跟进、验证并汇总下级交付。" : `【用户批准的 工单计划】${approvedPlanReference(job.plan_hash!)}`,
-        claimedItem ? REQUESTER_QUESTION_INSTRUCTION : LEAD_DISPATCH_INSTRUCTION,
+        `${claimedItem ? "【猩球机器人接单】" : "【用户批准的 工单计划】"}${liveItem.number} · ${textPreview(liveItem.title.replace(/\s+/g, " "))}`,
         `【批准的执行范围】\n项目：${workspace.name}（${workspace.id}）\n目录：${workspace.path}\nGit 基准：${job.base_commit}`,
-        PLANE_REPAIR_INSTRUCTION,
-        this.target(job) ? `汇总需列执行结果、实际改动和整体验证。摘要面向猩球发起人，请写明业务结果和验收步骤，内部路径和日志只放验证记录。由 Studio 统一交付到 origin/${job.start_branch}，不得自行切换分支、合入或推送。`
-          : "汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回猩球。",
-        LEAD_ACCEPTANCE_INSTRUCTION,
-        LEAD_SUMMARY_INSTRUCTION,
-        planeExecutionInstruction(job, leadTree, sparse),
-        sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree, sparse) : SHARED_UNITY_INSTRUCTION)
-          : job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
-        `【猩球原单资料】${liveItem.number} · ${textPreview(liveItem.title)}\n${liveItem.url}\n${claimedItem ? approvedPlanReference(job.plan_hash!) : "原单正文及评论见 team_task_get。"}`,
+        (claimedItem ? "按原单制定计划，" : "") + LEAD_DISPATCH_INSTRUCTION,
+        planeExecutionInstruction(job, leadTree, sparse) + PLANE_REPAIR_INSTRUCTION,
+        this.target(job) ? `由 Studio 统一交付到 origin/${job.start_branch}，不得自行切换分支、合入或推送。摘要仅写业务结果和验收步骤，内部路径和日志只放验证记录。`
+          : "由 Studio 在用户验收后写回猩球。",
+        claimedItem ? REQUESTER_QUESTION_INSTRUCTION : "",
+        sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree) : SHARED_UNITY_INSTRUCTION) : "",
+        approvedPlanReference(job.plan_hash!),
         originalItemIndex(dispatchFacts),
-      ].join("\n\n");
+      ].filter(Boolean).join("\n");
       let rootTaskId = current.root_task_id, topicId = target.topicId;
       const operationId = `plane-plan:${job.id}:${job.plan_hash}`;
       if (rootTaskId) {
@@ -2404,8 +2395,7 @@ export class PlaneBotJobs {
           const summary = this.leadSummary(job);
           if (dispatch) await this.continueLead(job, dispatch);
           else if (summary?.automatic) await this.host.sessions.inbox.put(summary.session.id, summary.text,
-            undefined, summary.messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
-              reusable: [[LEAD_SUMMARY_INSTRUCTION, "逐项核对已验收证据，用 task_submit_result 提交，等用户最终验收。"]] } });
+            undefined, summary.messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation" } });
           else {
             const recovery = this.leadRecovery(job);
             if (recovery) await this.host.sessions.inbox.put(recovery.session.id, recovery.text,
@@ -2555,14 +2545,11 @@ export class PlaneBotJobs {
       failure,
       LEAD_DISPATCH_INSTRUCTION,
       PLANE_REPAIR_INSTRUCTION,
-      LEAD_ACCEPTANCE_INSTRUCTION,
       planeExecutionInstruction(job, leadTree, sparse),
       sharedUnity && !this.verification ? "本单原定的共享验收当前不可用，保留未验证项，不要改用原工程。" :
-        scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(leadTree, sparse) : sharedUnity ? SHARED_UNITY_INSTRUCTION :
-        job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
+        scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(leadTree) : sharedUnity ? SHARED_UNITY_INSTRUCTION : "",
       `【批准的范围】\nGit 基准：${job.base_commit}\n项目目录：${job.planned_project_path}\n${approvedPlanReference(job.plan_hash!)}`,
-    ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
-      reusable: [[LEAD_ACCEPTANCE_INSTRUCTION, "沿用本工单的验收规则，按原单和已确认要求逐项派工、核对证据，保留失败和未验证项。"]] } });
+    ].filter(Boolean).join("\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation" } });
   }
 
   private clearStallTimer(jobId: string): void {
@@ -2752,7 +2739,7 @@ export class PlaneBotJobs {
     const messageId = `${LEAD_SUMMARY}${job.id}:${createHash("sha256").update(JSON.stringify([job.plan_hash, term?.termId, previous?.id, basis.resultIds])).digest("hex")}`;
     const text = needsRework
       ? `【Studio 自动继续 Unity 返工】验收结果 ${previous.id} 已记录失败，尚无新执行交付。\n${UNITY_REWORK_INSTRUCTION}\n${PLANE_REPAIR_INSTRUCTION}`
-      : `【Studio 自动继续提交候选】当前下级交付已验收，这一版尚无待验收候选。\n${LEAD_SUMMARY_INSTRUCTION}\n${BOT_UNITY_SUBMISSION}`;
+      : `【Studio 自动继续提交候选】当前下级交付已验收，这一版尚无待验收候选。\n${LEAD_SUMMARY_INSTRUCTION}`;
     if (pendingId) return pendingId === messageId ? { session, messageId, text, automatic: false } : undefined;
     if (this.host.sessions.inbox.held(session.id).length) return;
     const [turn] = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
@@ -2844,8 +2831,7 @@ export class PlaneBotJobs {
         now.failure,
         reviewNotice,
         text,
-      ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation",
-        reusable: [[SELF_TEST_DECLARATION, "可自动复验的项目仍按原格式填写功能检查，断言实际业务结果。"]] } });
+      ].filter(Boolean).join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true, communication: { kind: "continuation" } });
     } finally {
       this.changed(job.item_id, job.task_id);
     }
@@ -2860,7 +2846,7 @@ export class PlaneBotJobs {
       "请在当前独立工作树执行用户已批准的计划，先核实问题，再修改和验证。完成后查找并调用 AMO 的 task_submit_result 提交摘要和验证证据，等待人工验收。不要提交 Git、推送或回写猩球。",
       PLANE_REPAIR_INSTRUCTION,
       "按已批准计划的完成条件填写 acceptanceChecks，逐项说明验证证据、未验证原因或需要人工验证的具体操作。",
-      `若计划没有指定自动复验，在交付的验证记录中补充。 ${SELF_TEST_DECLARATION}`,
+      '若计划未指定自动复验，按 amo_guide({section:"order-delivery"}) 补充验证记录。',
       approvedPlanReference(job.plan_hash!),
       `【猩球原单资料】${item.number} · ${textPreview(item.title)}\n${item.url}\n需要实时正文、评论或附件时使用 team_task_get。`,
     ].filter(Boolean).join("\n\n");
@@ -3048,7 +3034,9 @@ export class PlaneBotJobs {
         t.integrations?.some(receipt => receipt.prerequisiteTaskId === other.taskId && receipt.prerequisiteResultId === other.resultId)));
       if (!tree || !tree.changeDigest || tree.baseCommit !== scope.base || tree.workspaceId && tree.workspaceId !== job.workspace_id)
         throw new HostError("conflict", "缺少与批准基准一致的独立工作树快照，无法确认交付范围。");
-      const previous = job.sent_result_id && this.store.getKv(pushKey(job.id, job.sent_result_id))?.value;
+      // A read-only follow-up must never replay a reverse delta against a previous push.
+      const readOnlyOrder = result.independentVerification && unchangedOrderTrees(scope.base, trees);
+      const previous = !readOnlyOrder && job.sent_result_id && this.store.getKv(pushKey(job.id, job.sent_result_id))?.value;
       const previousResultId = previous && previous === tree.cwd ? job.sent_result_id! : undefined;
       if (tree.changedPaths?.length || previousResultId) {
         const strict = this.requiresSharedUnityEvidence(taskId, result);

@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type SessionForkOptions, type StudioBot, type Task, type Workspace, type WorktreeCheckoutMode } from "@amo-studio/protocol";
+import { Check, Send, X } from "lucide-react";
 import { BotAvatar } from "../bots/BotAvatar.js";
+import { useModelSummary } from "../bots/BotSettingsSections.js";
 import { gorillaProjectFromSource, intakeDeliveryForProject, type IntakeDelivery } from "@amo-studio/protocol";
 import { CheckoutModePicker, checkoutHint, checkoutLabel } from "../worktrees/CheckoutModePicker.js";
 import { useWorktreeLocations, worktreeKey, worktreeTitle } from "../worktrees/locations.js";
@@ -325,6 +327,22 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
   </section>;
 }
 
+function IntakeBotChoice({ link, bot, profile, selected, disabled, onSelect }: {
+  link: HostLink; bot: StudioBot; profile?: ModelProfile; selected: boolean; disabled: boolean; onSelect(advance: boolean): void;
+}) {
+  const model = useModelSummary(link, bot, profile);
+  return <button type="button" className="plane-bot-choice" aria-pressed={selected} disabled={disabled}
+    title={[bot.name, bot.purpose, model.description].filter(Boolean).join(" · ")} onClick={() => onSelect(false)} onDoubleClick={() => onSelect(true)}>
+    <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={34} />
+    <span className="plane-bot-choice-copy">
+      <strong className="plane-bot-choice-name">{bot.name}</strong>
+      {bot.purpose && <small className="plane-bot-choice-meta">{bot.purpose}</small>}
+    </span>
+    {model.content}
+    <span className="plane-bot-choice-check" aria-hidden="true">{selected && <Check size={13} />}</span>
+  </button>;
+}
+
 export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, profiles, projectId, beforeStart, onOpen, onClose }: {
   link: HostLink; item: { id: string; number: string; title: string }; source: string; viewerId: string;
   projects: readonly Workspace[]; profiles?: readonly ModelProfile[]; projectId?: string | null; topicId?: string;
@@ -341,6 +359,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const settings = useSettings(link);
   const executionHintId = useId();
   const [step, setStep] = useState<"bot" | "project">("bot");
+  const stepContent = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (stepContent.current) stepContent.current.scrollTop = 0; }, [step]);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -368,7 +388,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     }
     return !declined || bot.permission == null || bot.permission === "plan" || bot.permission === "read-only";
   }) ?? [];
-  const matchingBots = available.filter((bot) => fuzzyMatch(bot.name, botSearch));
+  const matchingBots = available.filter((bot) => fuzzyMatch(bot.name, botSearch) || !!bot.purpose && fuzzyMatch(bot.purpose, botSearch));
   const matchingProjects = projects.filter((project) => fuzzyMatch(project.name, projectSearch));
   const choosing = !job || !!declined;
   const boardId = gorillaProjectFromSource(source);
@@ -441,45 +461,31 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/gorilla/cards/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
   const selectedBot = available.find((bot) => bot.id === botId);
   const selectedProject = projects.find((project) => project.id === workspaceId);
-  const botMeta = (bot: StudioBot) => {
-    const profileName = profiles?.find((entry) => entry.id === bot.profileId)?.label;
-    return profileName || bot.purpose?.trim() || "";
-  };
-  return <Modal portal label="交给 Bot" className={`team-return-modal plane-bot-intake${choosing ? " plane-bot-intake-choosing" : ""}${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
+  return <Modal portal label="交给 Bot" className={`team-return-modal plane-bot-intake${choosing ? " plane-bot-intake-choosing plane-intake-wizard" : ""}${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
     {!choosing && <><h2 className="modal-title">交给 Bot</h2><p>{item.number} · {item.title}</p></>}
-    {choosing && <div className="plane-intake-layout">
-      <aside className="plane-intake-aside">
-        <div className="plane-intake-ticket">
-          <span className="plane-intake-ticket-badge">{item.number}</span>
-          <p className="plane-intake-ticket-title" title={item.title}>{item.title}</p>
-        </div>
-        <h2 className="modal-title">交给机器人</h2>
-        <p className="side-note plane-intake-intro">{target ? "选择接单机器人，再确认项目绑定的验收分支。" : "为这项任务选择接单机器人和本地项目。"}</p>
+    {choosing && <>
+      <header data-dialog-grip="" className="plane-intake-heading">
+        <Send size={18} aria-hidden="true" /><h2 className="modal-title">交给机器人</h2>
+        <span>{item.number}</span>
+        <button type="button" className="plane-bot-review-close" aria-label="关闭向导" onClick={onClose}><X size={16} /></button>
+      </header>
+      <div className="plane-intake-content" ref={stepContent}>
         <div className="plane-intake-steps" role="tablist" aria-label="接单步骤">
           <button type="button" role="tab" aria-selected={step === "bot"} className="plane-intake-step" data-active={step === "bot"} data-done={!!selectedBot && step !== "bot"} disabled={busy} onClick={() => setStep("bot")}>
-            <span className="plane-intake-step-num" aria-hidden="true">
-              {selectedBot && step !== "bot"
-                ? <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>
-                : "01"}
-            </span>
-            <span className="plane-intake-step-copy">
-              <strong>选择机器人</strong>
-              <small>{selectedBot && <BotAvatar botId={null} name={selectedBot.name} avatar={selectedBot.avatar} size={16} />}{selectedBot ? selectedBot.name : "待选择"}</small>
-            </span>
+            <span className="plane-intake-step-num" aria-hidden="true">{selectedBot && step !== "bot" ? <Check size={14} /> : "1"}</span>
+            <strong>选择机器人</strong>
           </button>
-          <button type="button" role="tab" aria-selected={step === "project"} className="plane-intake-step" data-active={step === "project"} data-done={!!selectedProject && step !== "project"} disabled={busy || !botId} onClick={() => setStep("project")}>
-            <span className="plane-intake-step-num" aria-hidden="true">
-              {selectedProject && step !== "project"
-                ? <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>
-                : "02"}
-            </span>
-            <span className="plane-intake-step-copy">
-              <strong>{target ? "确认交付" : "选择项目"}</strong>
-              <small>{selectedProject ? selectedProject.name : "待选择"}</small>
-            </span>
+          <button type="button" role="tab" aria-selected={step === "project"} className="plane-intake-step" data-active={step === "project"} disabled={busy || !botId} onClick={() => setStep("project")}>
+            <span className="plane-intake-step-num" aria-hidden="true">2</span>
+            <strong>{target ? "确认交付" : "选择项目"}</strong>
           </button>
         </div>
-      </aside>
+        <p className="plane-intake-subject" title={item.title}>{item.title}</p>
+        {step === "project" && selectedBot && <div className="plane-intake-assignee">
+          <BotAvatar botId={selectedBot.id} name={selectedBot.name} avatar={selectedBot.avatar} size={24} />
+          <strong>{selectedBot.name}</strong>
+          <button type="button" className="link-btn" disabled={busy} onClick={() => setStep("bot")}>更换</button>
+        </div>}
       <div className="plane-intake-main">
       {step === "bot" && <>
         <div className="plane-intake-head">
@@ -494,25 +500,14 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
             <svg className="plane-intake-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
               <circle cx="7.2" cy="7.2" r="4.8" /><path d="m11 11 3 3" />
             </svg>
-            <input className="field" type="search" aria-label="搜索机器人" placeholder="搜索机器人名称…" value={botSearch} disabled={busy} onChange={(event) => setBotSearch(event.target.value)} />
+            <input className="field" type="search" aria-label="搜索机器人" placeholder="搜索机器人名称或职责…" value={botSearch} disabled={busy} onChange={(event) => setBotSearch(event.target.value)} />
           </div>
           <div className="plane-bot-picker" role="group" aria-label="接单机器人">
             {!bots && <span className="side-note plane-intake-empty">正在加载机器人…</span>}
             {bots && available.length > 0 && !matchingBots.length && <span className="side-note plane-intake-empty">没有找到匹配的机器人</span>}
-            {matchingBots.map((bot) => {
-              const meta = botMeta(bot);
-              const pressed = botId === bot.id;
-              return <button key={bot.id} type="button" className="plane-bot-choice" aria-pressed={pressed} disabled={busy} title={meta ? `${bot.name} · ${meta}` : bot.name} onClick={() => setSelectedBotId(bot.id)} onDoubleClick={() => { setSelectedBotId(bot.id); setStep("project"); }}>
-                <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={38} />
-                <span className="plane-bot-choice-copy">
-                  <strong className="plane-bot-choice-name">{bot.name}</strong>
-                  {meta && <small className="plane-bot-choice-meta">{meta}</small>}
-                </span>
-                <span className="plane-bot-choice-check" aria-hidden="true">
-                  {pressed && <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>}
-                </span>
-              </button>;
-            })}
+            {matchingBots.map((bot) => <IntakeBotChoice key={bot.id} link={link} bot={bot}
+              profile={profiles?.find(profile => profile.id === bot.profileId)} selected={botId === bot.id} disabled={busy}
+              onSelect={advance => { setSelectedBotId(bot.id); if (advance) setStep("project"); }} />)}
           </div>
           {selectedBot && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：<BotAvatar botId={null} name={selectedBot.name} avatar={selectedBot.avatar} size={16} /> {selectedBot.name}</span>}
         </div>
@@ -585,7 +580,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
           </label>}
           {branchState?.error && <p className="team-return-error" role="alert">{branchState.error} <button type="button" className="btn-ghost small" onClick={reloadBranches}>重试</button></p>}
           <label className="plane-intake-worktree">
-            <input type="checkbox" checked={useWorktree} disabled={busy || !!target} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
+            <input className="worktree-switch" type="checkbox" checked={useWorktree} disabled={busy || !!target} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
             <span>创建独立工作树（worktree）</span>
           </label>
           {useWorktree && globalMode && <div className="plane-intake-mode">
@@ -601,7 +596,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
         <p className="side-note">机器人可以接多张工单。执行名额已满时，新单会排队，有空位后自动开工。</p>
       </>}
       </div>
-    </div>}
+      </div>
+    </>}
     {job && <p role="status">{planeBotStatus(job)}</p>}
     {job && !choosing && <PlaneBotExecutionLocation job={job} />}
     {job?.state === "awaiting-user" && <p className="side-note">打开机器人对话答复这张工单。</p>}
@@ -614,17 +610,6 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     {job && <PlaneBotWritebackHistory job={job} />}
     {(error || job?.error) && <p className="team-return-error" role="alert">{error || job?.error}</p>}
     <div className={`settings-row end${choosing ? " plane-intake-footer" : ""}`}>
-      {choosing && <div className="plane-intake-summary">
-        <span className="plane-intake-summary-pill" data-filled={!!selectedBot}>
-          {selectedBot ? <BotAvatar botId={null} name={selectedBot.name} avatar={selectedBot.avatar} size={16} /> : <span className="plane-intake-summary-dot" aria-hidden="true" />}
-          <span>{selectedBot?.name ?? "未选择机器人"}</span>
-        </span>
-        <span className="plane-intake-summary-sep" aria-hidden="true">/</span>
-        <span className="plane-intake-summary-pill" data-filled={!!selectedProject}>
-          <span className="plane-intake-summary-dot" aria-hidden="true" />
-          <span>{selectedProject?.name ?? "未选择项目"}</span>
-        </span>
-      </div>}
       <button type="button" className="btn-ghost small" onClick={onClose}>{job ? "关闭" : "取消"}</button>
       {job?.taskId && <button type="button" className="btn-primary small" onClick={() => onOpen(job.taskId!)}>打开执行任务</button>}
       {job && <PlaneBotCanvasLink job={job} />}

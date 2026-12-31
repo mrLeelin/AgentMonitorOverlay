@@ -1,8 +1,14 @@
-import { GORILLA_SOURCE_PREFIX, type Id } from "@amo-studio/protocol";
+import { GORILLA_SOURCE_PREFIX, type Id, type TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import { isOrderWorker, isolatedOrderTask } from "./work-order-identity.js";
 import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "./plane-bot.js";
 import type { Store } from "./store.js";
+
+/** A clean aggregate cannot hide worker edits reverted before the lead submitted the report. */
+export function unchangedOrderTrees(base: string, trees: readonly TaskWorktreeEvidence[]): boolean {
+  return trees.length > 0 && trees.every(tree => tree.headCommit === base && tree.baseCommit === base &&
+    tree.workingTreeDirty === false && tree.changedPaths?.length === 0 && !!tree.changeDigest && !tree.integrations?.length);
+}
 
 /** An order already owns its root during intake, before an approved plan exists. */
 export function isWorkOrderTask(store: Store, id: Id): boolean {
@@ -34,11 +40,13 @@ export function hasOpenBotOrders(store: Store, botId: Id): boolean {
 }
 
 /** Patrol needs only a task for deduplication and the readable fields of each outstanding order. */
-export function ordersForPatrol(store: Store, botId: Id) {
+export function ordersForPatrol(store: Store, botId: Id, visibleProjects?: readonly Id[]) {
+  const scope = visibleProjects ? JSON.stringify(visibleProjects) : null;
   const rows = store.db.prepare(`SELECT j.item_data AS item, j.error, t.id AS taskId FROM plane_bot_jobs j
     LEFT JOIN tasks t ON t.id = COALESCE(j.root_task_id, j.task_id)
     WHERE j.bot_id = ? AND j.source GLOB ? AND j.archived_at IS NULL AND j.declined_at IS NULL AND (j.error IS NOT NULL OR t.column_name = 'review')
-    ORDER BY j.rowid DESC LIMIT 10`).all(botId, GORILLA_SOURCE_PREFIX + "*") as { item: string; error: string | null; taskId: Id | null }[];
+      AND (? IS NULL OR j.workspace_id IN (SELECT value FROM json_each(?)))
+    ORDER BY j.rowid DESC LIMIT 10`).all(botId, GORILLA_SOURCE_PREFIX + "*", scope, scope) as { item: string; error: string | null; taskId: Id | null }[];
   return rows.map(({ item, error, taskId }) => {
     let data: { number?: unknown; title?: unknown } | null = null;
     try { data = JSON.parse(item); } catch { /* A broken title must not hide the error. */ }

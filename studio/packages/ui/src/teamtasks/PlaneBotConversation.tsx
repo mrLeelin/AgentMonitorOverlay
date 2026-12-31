@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
+import { Ticket } from "lucide-react";
 import { planeBotTopicTaskCount, planeTicketChatJobId, type PlaneBotAttention, type PlaneBotExecutionChoice, type PlaneBotJob, type Session, type StudioBot, type Task } from "@amo-studio/protocol";
-import { IconChevronDown, IconChevronRight, IconPlan } from "../chat/icons.js";
+import { IconChevronDown, IconChevronRight, IconPlan, IconReply } from "../chat/icons.js";
 import { ApprovalCard } from "../chat/Transcript.js";
 import { QuestionCard } from "../chat/questions/QuestionCard.js";
 import { DecisionCard } from "../collab/DecisionPanel.js";
@@ -116,7 +117,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
   const decisionPreview = job.decisions?.[0]?.question;
   const needsReplan = planeBotNeedsReplan(job);
   const needsUser = job.state === "awaiting-user" && !job.awaitingRequester;
-  const next = canArchiveTopic ? "查看工单" : needsReplan ? "处理基准变化" : plan ? "查看计划" : needsUser ? "答复 Bot" : job.delivery?.reportOnly ? "查看报告" : job.state === "review" ? "验收交付" : "查看工单";
+  const next = canArchiveTopic ? "查看工单" : needsReplan ? "处理基准变化" : plan ? "查看计划" : needsUser ? <><IconReply />答复 Bot</> : job.delivery?.reportOnly ? "查看报告" : job.state === "review" ? "验收交付" : "查看工单";
   const act = async (operation: () => Promise<PlaneBotJob | { ok: true }>) => {
     setError(""); setBusy(true);
     try {
@@ -191,22 +192,27 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
   const showOpenChat = !inTicketChat && !!job.botTaskId && !!job.botSessionId && !!planeTicketChatJobId(job.botSessionId);
   const openChatPrimary = showOpenChat && !splitDelivery && !canArchiveTopic && !job.canRetry && !plan && !needsReplan;
   const hasCanvasLink = !!job.rootTaskId && !!job.topicId && !!window.amo?.openInWorkbench;
+  const answering = needsUser && !job.delivery && !!job.decisions?.length;
+  const tracking = job.state === "executing" && !!job.activity && !job.delivery;
+  const decisions = job.decisions?.map((decision) => <DecisionCard key={decision.id} link={link} decision={decision} workOrder={answering} />);
   return <>{!onClose && <li className="plane-bot-conversation-job" data-attention={planeBotNeedsAttention(job)} data-testid="plane-bot-conversation-job">
-    <div className="plane-bot-delivery-copy">
+    <div className="plane-bot-conversation-heading">
       <strong className="plane-bot-conversation-title" title={job.item.title}>{job.item.title}</strong>
       <div className="plane-bot-conversation-meta">
-        <span>猩球 · {job.item.number}</span>
+        <span className="plane-bot-conversation-number"><Ticket size={14} aria-hidden="true" />猩球 · {job.item.number}</span>
         <span className="plane-bot-delivery-status" role="status" data-state={job.state}>{status}</span>
       </div>
-      {decisionPreview && <span className="plane-bot-conversation-question" title={decisionPreview}>{decisionPreview}</span>}
     </div>
+    {decisionPreview && <span className="plane-bot-conversation-question" title={decisionPreview}>{decisionPreview}</span>}
     <div className="plane-bot-conversation-actions">
       {failedArchiveButton}
       {resume}
       {workers.length === 1 && <button type="button" className="btn-primary small" title={workers[0]!.title} onClick={() => openWorker(workers[0]!)}>打开执行卡</button>}
-      <button type="button" className={`btn-${needsReplan || plan || needsUser || job.state === "review" ? "primary" : "ghost"} small`} aria-haspopup="dialog" onClick={() => setOpen(true)}>{next}</button>
+      <button type="button" className="btn-ghost small plane-bot-conversation-open" data-emphasis={needsReplan || plan || needsUser || job.state === "review"} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {next}
+      </button>
     </div></li>}
-    {open && <PlaneBotReviewDialog label="Bot 工单" title={job.delivery ? job.item.title : identity} badge={job.delivery ? undefined : job.item.number} subtitle={job.delivery ? ticketLabel : job.item.title} status={status} statusTone={statusTone}
+    {open && <PlaneBotReviewDialog label="Bot 工单" className={answering ? "plane-bot-answer" : tracking ? "plane-bot-tracking" : undefined} title={job.delivery ? job.item.title : identity} badge={job.delivery ? undefined : job.item.number} subtitle={job.delivery ? ticketLabel : job.item.title} status={status} statusTone={statusTone}
       hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={awaitingReview}
       tabMeta={splitDelivery ? { ...planeReviewTabMeta(job), order: { job, link, tasks, open: id => { close(); onOpen(id); } } } : undefined} onClose={close}
       footerLeft={!splitDelivery && hasCanvasLink ? <PlaneBotCanvasLink job={job} /> : undefined}
@@ -218,7 +224,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
         {job.state === "paused" && !archiveReason && task && !task.archivedAt && <button type="button" className="btn-ghost small"
           onClick={() => { close(); onOpen(task.id, task.botLead?.kind === "appointed" ? task.botLead.term.sessionId ?? undefined : undefined); }}>{rootTaskId ? "打开主控" : "打开任务"}</button>}
         {resume}
-        {showOpenChat && <button type="button" className={`btn-${openChatPrimary ? "primary" : "ghost"} small plane-bot-chat-btn`}
+        {showOpenChat && <button type="button" className={`btn-${openChatPrimary && !answering ? "primary" : "ghost"} small plane-bot-chat-btn`}
           onClick={() => { close(); onOpen(job.botTaskId!, job.botSessionId!); }}>
           {openChatPrimary && <svg className="plane-bot-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
           打开工单聊天
@@ -228,7 +234,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
       </>}>
       {(reviewTarget, openTab, view, orderResource) => <>
         {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="btn-ghost small" onClick={onReload}>重试</button></p>}
-        {!splitDelivery && stateBanner && <div className="plane-bot-alert-card" data-tone={stateBanner.tone} role={stateBanner.tone === "error" ? "alert" : "status"}>
+        {!splitDelivery && stateBanner && !(tracking && stateBanner.tone === "running") && <div className="plane-bot-alert-card" data-tone={stateBanner.tone} role={stateBanner.tone === "error" ? "alert" : "status"}>
           {stateBanner.tone === "running"
             ? <span className="plane-bot-alert-pulse" aria-hidden="true" />
             : stateBanner.tone === "success"
@@ -245,6 +251,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
           orderResource={orderResource} onOpenSource={() => openTab("source")}
           separatePlaneReview={!!job.originalReview} waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} unityRun={job.originalReview?.unity?.current} splitDelivery={splitDelivery}
           deliveryTarget={job.deliveryTarget} reportJob={job} originalReview={job.originalReview} onJobChange={onUpdate} onOpenDiagnostics={() => openTab("diagnostics")} />}
+        {answering && decisions}
         {!splitDelivery && <PlaneJobActivity job={job} />}
         {!splitDelivery && <PlaneBotExecutionLocation job={job} layout="grid" />}
         {hasTopic && !archiveReason && !needsReplan && !job.reapproval && <p className="side-note plane-bot-diag-aside-item plane-bot-policy-note" data-review-pane={splitDelivery ? "diagnostics" : undefined}>
@@ -258,7 +265,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
         {plan && <PlaneBotPlan key={job.planHash} link={link} job={job} busy={busy} approve={(execution) => decide(true, execution)} decline={() => decide(false)} />}
         {!archiveReason && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/replan",
           { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
-        {job.decisions?.map((decision) => <DecisionCard key={decision.id} link={link} decision={decision} sessionTitle={botName} />)}
+        {!answering && decisions}
         {job.requests?.map((item) => item.type === "approval"
           ? <ApprovalCard key={item.id} item={item} busy={busy} onApprove={(_, decision) => void act(() => call(link, "POST /api/approvals/:approvalId", { approvalId: item.approvalId }, { sessionId: item.sessionId, decision }))} />
           : activeQuestion === item.id ? <QuestionCard key={item.id} link={link} sessionId={item.sessionId} item={item} onClose={() => setActiveQuestion(null)} />

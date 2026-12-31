@@ -36,7 +36,7 @@ export function GorillaTodoDialog({ link, card, projects, topics, onClose, onOpe
   }
 
   return <Modal portal labelledBy="gorilla-todo-title" className="create-dialog gorilla-todo" backdropClassName="create-dialog-backdrop" busy={saving} onClose={onClose}>
-    <div className="create-dialog-head">
+    <div data-dialog-grip="" className="create-dialog-head">
       <h2 id="gorilla-todo-title">创建本地待办</h2>
       <button type="button" className="create-dialog-close" aria-label="关闭" disabled={saving} onClick={onClose}><IconX /></button>
     </div>

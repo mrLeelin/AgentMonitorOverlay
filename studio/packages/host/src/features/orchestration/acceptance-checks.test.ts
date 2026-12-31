@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Task, TaskAcceptanceCheck, TaskResult } from "@amo-studio/protocol";
-import { enforceRequired, repairChecks } from "../botdata/task-brief.js";
+import { enforceRequired, orderCriteria, repairChecks, sharedRunCriterion } from "../botdata/task-brief.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, verifiedRunCheck } from "./acceptance-checks.js";
 
 const pending = { criterion: "父界面绑定", status: "unverified" as const, detail: "等候选" };
@@ -107,4 +107,25 @@ it("defers only frozen runtime checks on a shared repair, never the source check
   expect(() => enforceRequired(task, rows, true, true)).not.toThrow();
   rows[0] = { ...rows[0]!, status: "unverified", deferTo: "shared-unity" };
   expect(() => enforceRequired(task, rows, true, true)).toThrow(/必须验收项/);
+});
+
+it.each(["[共享实测]", "2. [共享实测]", "- [ ] ［共享实测］", "• 【共享实测】"])("preserves marked runtime criteria with %s", prefix => {
+  const criterion = prefix + " 验证首屏";
+  expect(orderCriteria("确认版本\r\n\n  " + criterion + "\r")).toEqual(["确认版本", criterion]);
+  expect(sharedRunCriterion(criterion)).toBe(true);
+  const task = { requiredChecks: [{ id: "a", criterion, runtime: true }] } as Task;
+  const row = { requiredId: "a", criterion, detail: "只读源码" };
+  expect(() => enforceRequired(task, [{ ...row, status: "verified" }], true, true, true)).toThrow("共享实测");
+  expect(() => enforceRequired(task, [{ ...row, status: "unverified", deferTo: "shared" }], true, true, true)).not.toThrow();
+  expect(() => enforceRequired(task, [{ ...row, status: "needs-human" }], true, true, true)).toThrow();
+});
+
+it("preserves human review for a static read-only check without excusing a failed or missing condition", () => {
+  const task = { requiredChecks: [{ id: "a", criterion: "核对文档" }] } as Task;
+  const row = { requiredId: "a", criterion: "核对文档", detail: "等待本人确认" };
+  expect(() => enforceRequired(task, [{ ...row, status: "needs-human" }], true, true, true)).not.toThrow();
+  expect(() => enforceRequired(task, [{ ...row, status: "failed" }], true, true, true)).toThrow();
+  expect(() => enforceRequired(task, [], true, true, true)).toThrow();
+  expect(() => orderCriteria("x\n".repeat(101))).toThrow("100 条");
+  expect(() => orderCriteria("x".repeat(1001))).toThrow("1000 字");
 });

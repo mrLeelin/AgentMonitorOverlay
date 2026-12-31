@@ -693,15 +693,16 @@ describe("task plans (拆任务提案)", () => {
       const plan = await service.taskPlans.propose(leadSession.id, { ...input, tasks: [{ ...input.tasks[0], effort: "high" }] }, { deferStart: true });
       expect(plan.tasks).toMatchObject([{ profileId: "p-plain", options: { model: "fake-model", effort: "low" } }]);
       const workerCard = roleCardFor(service, { taskId: plan.created![0]!.taskId, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "deepseek", title: "修一次简单校验" });
-      expect(workerCard).toContain("AMO_UNITY_RUN_ID");
-      expect(workerCard).toContain("不提供独立 Windows 用户");
+      expect(workerCard).toContain('amo_guide({section:"unity-test"})');
+      expect(workerCard).toContain("不另建工程或直接启动 Unity");
+      expect(workerCard).not.toMatch(/AMO_UNITY_RUN_ID|独立 Windows 用户/);
       const workerId = plan.created![0]!.taskId;
       expect(service.taskPlans.worktrees.hasSparse(workerId)).toBe(true);
       expect(workerGuidance(store, { taskId: workerId }, workerCard)).toEqual({ text: "" });
-      expect(workerGuidance(store, { taskId: workerId }, "自定义角色")?.text).toContain("AMO_UNITY_RUN_ID");
+      expect(workerGuidance(store, { taskId: workerId }, "自定义角色")?.text).toContain('amo_guide({section:"unity-test"})');
       const peer = { taskId: workerId, startedBy: "owner" };
       expect(workerGuidance(store, peer, "同卡只读助手")).toBeUndefined();
-      expect(roleCardFor(service, { ...peer, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "codex" })).not.toContain("AMO_UNITY_RUN_ID");
+      expect(roleCardFor(service, { ...peer, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "codex" })).not.toContain("unity-test");
       expect(workerGuidance(store, { taskId: leadTask.id })).toBeUndefined();
       expect(workerGuidance(store, worker)).toBeUndefined();
     } finally {

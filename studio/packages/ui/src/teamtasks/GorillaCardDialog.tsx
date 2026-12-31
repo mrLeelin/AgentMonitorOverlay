@@ -35,9 +35,10 @@ export function GorillaCardDialog({ target, onClose }: { target: GorillaBoardRef
     setState("signing-in");
     void api?.signIn().catch(() => setState("unavailable"));
   };
-  return <Modal portal label={`猩球原单 ${target.key}`} onClose={onClose} backdropClassName="gorilla-card-backdrop"
+  return <Modal movable={state !== "open"} portal label={`猩球原单 ${target.key}`} onClose={onClose} backdropClassName="gorilla-card-backdrop"
     className={state === "open" ? "gorilla-card-open" : "gorilla-card-status"}>
     {state !== "open" && <>
+      <header><strong>猩球原单 {target.key}</strong></header>
       <p role={state === "unavailable" ? "alert" : "status"}>
         {!api?.openCard ? "当前窗口不支持原单弹窗，请在新版 AMO Studio 桌面客户端中打开。" :
           state === "loading" ? `正在打开猩球原单 ${target.key}…` :

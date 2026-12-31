@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CircleAlert, CircleDot, Clock3, RefreshCw } from "lucide-react";
 import type { PlaneBotJob, PlaneWorkerActivity } from "@amo-studio/protocol";
 
 const stages: Record<PlaneWorkerActivity["stage"], string> = {
@@ -26,13 +27,26 @@ export function PlaneJobActivity({ job, compact = false }: { job: PlaneBotJob; c
     {[elapsed, failed, urgent && stages[urgent.stage]].filter(Boolean).join(" · ")}
   </span>;
   return <section className="plane-activity" aria-label="工单执行情况">
-    <header><strong>执行情况</strong><span>{elapsed}</span>{failed && <b>{failed}</b>}</header>
-    {workers.map(w => <div key={w.taskId} data-stage={w.stage}>
-      <span className="plane-activity-phase">{stages[w.stage]}</span>
-      <strong>{w.title}</strong>
-      {w.since !== undefined && <span className="plane-activity-counts">
-        {w.readOnly ? "只读任务已用 " + duration(w.since) : duration(w.since) + "内未观察到文件修改"} · 工具调用 {w.calls} 次 · 上下文压缩 {w.compactions} 次
-      </span>}
-    </div>)}
+    <header><strong>执行情况</strong><span>{elapsed}</span></header>
+    {failed && <b className="plane-activity-failed"><CircleAlert size={16} aria-hidden="true" />{failed}</b>}
+    {workers.map(w => {
+      const Icon = w.stage === "observe" ? CircleDot : w.stage === "switching" ? RefreshCw : w.stage === "waiting" ? Clock3 : CircleAlert;
+      return <div key={w.taskId} data-stage={w.stage}>
+        <Icon size={16} aria-hidden="true" />
+        <strong>{w.title}</strong>
+        <span className="plane-activity-phase">{stages[w.stage]}</span>
+        {w.since !== undefined && <span className="plane-activity-duration">
+          {w.readOnly ? "只读任务已用 " + duration(w.since) : duration(w.since) + "内未观察到文件修改"}
+        </span>}
+      </div>;
+    })}
+    {workers.some(w => w.calls !== undefined || w.compactions !== undefined) && <details className="plane-activity-technical">
+      <summary>技术详情</summary>
+      {workers.map(w => (w.calls !== undefined || w.compactions !== undefined) && <div className="plane-activity-counts" key={w.taskId}>
+        <span>{w.title}</span>
+        {w.calls !== undefined && <span>工具调用 {w.calls} 次</span>}
+        {w.compactions !== undefined && <span>上下文压缩 {w.compactions} 次</span>}
+      </div>)}
+    </details>}
   </section>;
 }

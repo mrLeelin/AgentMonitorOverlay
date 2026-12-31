@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice, type TaskResult } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, splitRoleUpdate, type ModelProfile, type PlaneBotExecutionChoice, type TaskResult } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../repository/git.js";
@@ -19,6 +19,7 @@ import { Store } from "../../store/store.js";
 import { GorillaTeamBoard } from "../gorilla/board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
+import { messageBudgets } from "../../core/communication.js";
 import { workerGuidance } from "../../guidance/work-order.js";
 import { writeWorktreeSettings } from "../checkout/settings.js";
 import { leadPatchScope } from "../taskfiles/lead-patch-scope.js";
@@ -362,11 +363,11 @@ it("keeps both saved Unity order modes protected across plugin disable and enabl
   store.setKv(mode, "2");
   const worker = store.createTask({ title: "核对执行指引", workspaceId: workspace.id, managerTaskId: root.id });
   const guide = () => workerGuidance(store, { taskId: worker.id })?.text ?? "";
-  expect(guide()).toContain("AMO_UNITY_RUN_ID");
+  expect(guide()).toContain('amo_guide({section:"unity-test"})');
   expect(jobs.canVerifyUnity(session.id)).toBe(true);
   const reviews = jobs.unityReviews;
   await host.internalPlugins.change("unity", { action: "disable" });
-  expect(guide()).not.toContain("AMO_UNITY_RUN_ID");
+  expect(guide()).not.toContain("unity-test");
   if (process.platform === "win32") {
     const intake = await jobs.intake(otherItemId, { ...request, useWorktree: true });
     expect(intake).toMatchObject({ state: "failed", taskId: null, error: expect.stringContaining("完整的 Unity 验收") });
@@ -379,7 +380,7 @@ it("keeps both saved Unity order modes protected across plugin disable and enabl
   store.setKv(mode, "1");
   expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/装配 Unity/);
   await host.internalPlugins.change("unity", { action: "enable" });
-  expect(guide()).toContain("AMO_UNITY_RUN_ID");
+  expect(guide()).toContain('amo_guide({section:"unity-test"})');
   expect(jobs.unityReviews).toBe(reviews);
   expect(() => jobs.assertSharedUnityAcceptance(root.id, result, true)).toThrow(/保存对应截图或 GIF/);
   store.setKv(mode, "2");
@@ -549,14 +550,18 @@ async function proposeAsLead(
 }
 
 it.skipIf(process.platform !== "win32")("keeps a full Unity checkout shared across the order without relaxing its verification", async () => {
-  const { host, jobs, request, repo, git, store, servers } = prepare(undefined, undefined, false);
+  const { host, jobs, request, repo, git, store, servers, item } = prepare(undefined, undefined, false);
   for (const name of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, name));
   writeFileSync(join(repo, "Assets/sample.txt"), "base");
   writeFileSync(join(repo, "Packages/manifest.json"), "{}");
   writeFileSync(join(repo, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
   git("add", ".");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Unity");
-  servers.fakes.set("test", await startFakeAppServer({ script: ctx => ctx.agentMessage("已核对。") }));
+  const turns: string[] = [];
+  servers.fakes.set("test", await startFakeAppServer({ script: ctx => {
+    turns.push(ctx.userText);
+    return ctx.agentMessage("已核对。");
+  } }));
   writeWorktreeSettings(store, { checkoutMode: "sparse" });
   await expect(jobs.intake(itemId, { ...request, useWorktree: false, checkoutMode: "full" })).rejects.toThrow(/检出方式/);
   const order = await jobs.intake(itemId, { ...request, useWorktree: true, checkoutMode: "full" });
@@ -566,8 +571,25 @@ it.skipIf(process.platform !== "win32")("keeps a full Unity checkout shared acro
     const session = store.getSession(host.botLeads.currentTerm(root)?.sessionId ?? "");
     expect(session?.status).toBe("idle");
     expect(session?.cwd).toBeTruthy();
+    expect(turns[0]).toContain("【猩球机器人接单】");
     return session!;
   }, { timeout: 25_000 });
+  const kickoff = splitRoleUpdate(turns[0]!).text;
+  // A longer OS temp path should not change the allowance for the generated instructions.
+  expect(kickoff.replace(repo, "project").length).toBeLessThan(messageBudgets.assignment);
+  for (const key of [item.number, item.title, order.baseCommit!, request.workspaceId, repo, order.planHash!, "approved-plan", "task_plan_propose", "task_submit_result", "主控只读", "完整检出", "plane-requester", 'amo_guide({section:"order"})', "unity-plan"]) expect(kickoff).toContain(key);
+  expect(kickoff).not.toMatch(/AMO_UNITY_|playModeFile|frame-index|unityReuse|repairPaths|功能检查：|工单详情。/);
+  const leadTools = amoToolsFor(host, { sessionId: lead.id });
+  const get = leadTools.find(t => t.name === "team_task_get")!;
+  const approved = await get.run({ section: "approved-plan", planHash: order.planHash });
+  expect(JSON.parse(approved.content[0]!.text)).toMatchObject({ planHash: order.planHash, text: item.title + "\n\n" + item.description });
+  const guide = leadTools.find(t => t.name === "amo_guide")!;
+  expect(guide.readOnly).toBe(true);
+  expect((await guide.run({ section: "order" })).content[0]!.text).toContain("completionCriteria");
+  expect((await guide.run({ section: "unity-plan" })).content[0]!.text).toContain("fixturePaths");
+  expect((await guide.run({ section: "unity-submit" })).content[0]!.text).toContain("unityPlayModeTest");
+  expect((await guide.run({ section: "unity-rework" })).content[0]!.text).toContain("correct-repair-paths");
+  expect(roleCard(host, lead.id)).not.toMatch(/AMO_UNITY_RUN_ID|frame-index|仅给确实依赖结果/);
   expect(jobs.canVerifyUnity(lead.id)).toBe(true);
   expect(host.taskPlans.worktrees.hasSparse(root)).toBe(false);
   expect(readFileSync(join(lead.cwd!, "Assets/sample.txt"), "utf8")).toBe("base");
@@ -575,9 +597,120 @@ it.skipIf(process.platform !== "win32")("keeps a full Unity checkout shared acro
   const plan = await proposeAsLead(host, store, lead.id, { summary: "核对", tasks: [{ title: "检查文件", firstMessage: "核对文件" }] });
   const child = plan.created![0]!.taskId;
   await vi.waitFor(() => expect(store.listSessions({ taskId: child })[0]?.cwd).toBe(lead.cwd), waitOptions);
-  expect(workerGuidance(store, { taskId: child })?.text).toContain("AMO_UNITY_RUN_ID");
-  expect(workerGuidance(store, { taskId: child })?.text).not.toContain("task_worktree_add_paths");
+  const worker = store.listSessions({ taskId: child })[0]!;
+  const opening = workerGuidance(store, { taskId: child })?.text;
+  expect(opening).toContain('amo_guide({section:"unity-test"})');
+  expect(opening).not.toMatch(/AMO_UNITY_RUN_ID|task_worktree_add_paths/);
+  const workerTools = amoToolsFor(host, { sessionId: worker.id });
+  const workerGuide = workerTools.find(t => t.name === "amo_guide")!;
+  expect((await workerGuide.run({ section: "unity-test" })).content[0]!.text).toContain("AMO_UNITY_RUN_ID");
+  expect((await workerGuide.run({ section: "unity-visual" })).content[0]!.text).toContain("screenshots.json");
+  expect(workerTools.some(t => t.name === "team_unity_verification")).toBe(false);
 }, 60_000);
+
+it.skipIf(process.platform !== "win32").each(["ordinary", "legacy report", "manual", "writable", "runtime", "legacy criteria"])("checks a bound Unity version order without running Unity or pushing (%s)", async scenario => {
+  const { host, jobs, request, repo, git, store, servers } = prepare(undefined, undefined, false);
+  for (const folder of ["Client/Assets", "Client/Packages", "Client/ProjectSettings"]) mkdirSync(join(repo, folder), { recursive: true });
+  writeFileSync(join(repo, "Client/Assets/entry.txt"), "base");
+  writeFileSync(join(repo, "Client/Packages/manifest.json"), "{}");
+  const versionFile = "Client/ProjectSettings/ProjectVersion.txt";
+  const version = "m_EditorVersion: 6000.0.1f1";
+  writeFileSync(join(repo, versionFile), version);
+  git("add", "--", "Client");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "client");
+  const origin = seedOrigin(git), before = git("rev-parse", "HEAD");
+  const delivery = { branch: "main", mode: scenario === "manual" ? "manual" as const : "auto" as const };
+  store.setKv("team-board:intake-center", JSON.stringify({ version: 2, enabled: false, assignments: [],
+    scopes: [{ id: "demo", workspaceId: request.workspaceId, conditions: { enabled: true, keywords: [], requesters: [], projectIds: [project], delivery } }] }));
+  const sent: string[] = [];
+  vi.spyOn(host.teamTasks.board, "finishPlaneBotItem").mockImplementation(async input => { sent.push(input.summary); return "receipt"; });
+  servers.fakes.set("test", await startFakeAppServer({ script: ctx => ctx.agentMessage("只读核对") }));
+  const job = await jobs.intake(itemId, { ...request, useWorktree: true, checkoutMode: "full", startBranch: delivery.branch, expectedDelivery: delivery });
+  const id = job.rootTaskId!;
+  await host.botLeads.flush();
+  const lead = host.botLeads.currentTerm(id)!.sessionId!;
+  const extra = scenario === "runtime" ? "[共享实测] 验证启动首屏" : "核对文件路径";
+  const completionCriteria = ["ordinary", "runtime", "legacy criteria"].includes(scenario) ? "确认版本\r\n  " + extra : undefined;
+  const plan = await proposeAsLead(host, store, lead, { summary: "检查", tasks: [{ title: "核对版本", firstMessage: "读取版本", completionCriteria, permission: scenario === "writable" ? "workspace-write" : "read-only" }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  expect(readFileSync(join(worker.cwd!, versionFile), "utf8")).toBe(version);
+  const acceptanceChecks = [{ criterion: "确认版本", status: "verified" as const, detail: version }];
+  const api = host.orchestration;
+  if (scenario === "legacy criteria") store.db.prepare("DELETE FROM kv WHERE key = ?").run("task.brief:" + worker.taskId);
+  const required = store.getTask(worker.taskId!)!.requiredChecks ?? [];
+  if (completionCriteria && scenario !== "legacy criteria") {
+    const first = { ...acceptanceChecks[0]!, requiredId: required[0]?.id };
+    expect(() => api.submit(worker.id, version, versionFile, { acceptanceChecks: [first] })).toThrow(extra);
+    expect(required.map(row => row.criterion)).toEqual(["确认版本", extra]);
+    expect(() => api.submit(worker.id, version, versionFile, { acceptanceChecks: [first, first] })).toThrow("重复");
+    expect(() => api.submit(worker.id, version, versionFile, { acceptanceChecks: [first, { ...first, requiredId: required[1]!.id }] })).toThrow("替换");
+    acceptanceChecks.push({ criterion: extra, status: "verified", detail: scenario === "runtime" ? "仅核对源码，未启动 Unity。" : versionFile });
+  }
+  const workerChecks = acceptanceChecks.map((row, i) => ({ ...row, requiredId: required[i]?.id }));
+  if (scenario === "runtime") {
+    expect(required[1]?.runtime).toBe(true);
+    expect(() => api.submit(worker.id, version, versionFile, { acceptanceChecks: workerChecks })).toThrow("共享实测");
+    expect(api.results(worker.taskId!)).toEqual([]);
+    expect(sent).toEqual([]);
+    return;
+  }
+  const leaf = api.submit(worker.id, version, versionFile, { acceptanceChecks: workerChecks });
+  await vi.waitFor(() => api.review(lead, leaf.id, true, "版本一致"), waitOptions);
+  await vi.waitFor(() => expect(store.getSession(lead)?.status).toBe("idle"), waitOptions);
+  const send = amoToolsFor(host, { sessionId: lead }).find(tool => tool.name === "task_submit_result")!;
+  const input = { summary: version, verification: versionFile, acceptanceChecks };
+  const report = { ...input, deliveryBody: version, reportOnly: true };
+  if (scenario === "legacy criteria" || scenario === "ordinary") {
+    const partial = await send.run({ ...input, acceptanceChecks: [acceptanceChecks[0]] });
+    expect(partial.isError).toBe(true);
+    expect(partial.content[0]!.text).toContain(extra);
+    expect(api.results(id)).toEqual([]);
+    expect(sent).toEqual([]);
+    if (scenario === "legacy criteria") return;
+  }
+  if (scenario === "writable") {
+    expect((await send.run(input)).content[0]!.text).toContain("team_unity_verification");
+    expect((await send.run(report)).isError).toBe(true);
+    expect(api.results(id)).toEqual([]);
+    expect(sent).toEqual([]);
+    return;
+  }
+  expect((await send.run({ ...report, acceptanceChecks: [{ ...acceptanceChecks[0], status: "needs-human" }] })).isError).toBe(true);
+  const entry = join(worker.cwd!, "Client/Assets/entry.txt");
+  writeFileSync(entry, "dirty");
+  expect((await send.run(report)).isError).toBe(true);
+  writeFileSync(entry, "base");
+  if (scenario === "legacy report") {
+    // Simulate an older push on this checkout. A fresh report must not enter the Git replay queue.
+    if (!job.jobId) throw new Error("missing job id for legacy report");
+    store.db.prepare("UPDATE plane_bot_jobs SET sent_result_id = ? WHERE id = ?").run("prior", job.jobId);
+    store.setKv(`plane-delivery-push:${job.jobId}:prior`, worker.cwd!);
+  }
+  const filed = await send.run(scenario === "legacy report" ? report : input);
+  expect(filed.isError, filed.content[0]!.text).toBeFalsy();
+  if (scenario === "manual") {
+    await vi.waitFor(() => expect(jobs.keepsHostAlive).toBe(false), waitOptions);
+    expect(sent).toEqual([]);
+    const pending = api.results(id).at(-1)!;
+    expect(pending.state).toBe("submitted");
+    const prepared = await jobs.originalReview(id, { action: "prepare", resultId: pending.id });
+    expect(prepared.originalReview).toMatchObject({ state: "ready", commit: before });
+    await api.reviewByUserAsync(id, pending.id, true, "版本已核对");
+  }
+  await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 20000 });
+  const result = api.results(id).at(-1)!;
+  expect(result).toMatchObject({ state: "accepted", reviewedBy: scenario === "manual" ? "user" : "automation", independentVerification: true, planeWorkerResultIds: [leaf.id] });
+  expect(result.reportOnly).toBeUndefined();
+  expect(result.planeBotVerification).toBeUndefined();
+  expect(sent[0]).toContain(version);
+  expect(sent[0]).toContain("无代码推送");
+  expect(sent[0]).toContain(scenario === "manual" ? "人工验收通过" : "自动核验通过");
+  expect(gitAt(origin, "rev-parse", "main")).toBe(before);
+}, 60000);
 
 it.skipIf(process.platform !== "win32").each(["return", "receive", "submit", "resubmit", "reopen"])("files an unchanged Unity order report for explicit disposition without passing gameplay (%s)", async action => {
   const { host, jobs, request, repo, git, store, servers, writes, root, close } = prepare(undefined, undefined, false);
@@ -751,7 +884,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     // Its instructions and first message agree: a card names the paths it needs that are not checked out yet.
     const said = JSON.stringify(fake.calls.filter((call) => call.method === "thread/start" || call.method === "turn/start"));
     expect(said).toContain("只在执行卡要用还没检出的路径时");
-    expect(said).toContain("所有已接工单均允许在批准的项目与 Git 基准上直接修复完成条件涉及的生产缺陷");
+    expect(said).toContain("原执行卡可修复批准范围内的生产缺陷");
+    expect(said).toContain("unity-plan");
     expect(said).not.toContain("派工时省略 execution");
     const parallel = name === "Second";
     const proposal = await proposeAsLead(host, store, lead.id, { summary: name, tasks: [task, { key: "second", title: "第二个执行任务", dependsOn: ["first"] },
@@ -854,8 +988,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
         expect(recoveries()).toHaveLength(1);
         const recovery = recoveries()[0];
         expect(recovery).toMatchObject({ type: "user", text: expect.stringContaining("本轮修正并重试") });
-        expect(recovery).toMatchObject({ text: expect.stringContaining("unityPlayModeTest") });
-        expect(recovery).not.toMatchObject({ text: expect.stringMatching(/第一次派执行卡|开工时已建好/) });
+        expect(recovery).toMatchObject({ text: expect.stringContaining('amo_guide({section:"unity-submit"})') });
+        expect(recovery).not.toMatchObject({ text: expect.stringMatching(/首次派卡|开工时已建好|unityPlayModeTest|AMO_UNITY_RUN_READY|frame-index/) });
         const view = await jobs.forTask(rootTaskId);
         expect(view).toMatchObject({ state: "failed", error: expect.stringContaining("仍未提交 Unity 验收候选") });
       }, later);
@@ -1923,6 +2057,7 @@ it("bounds the approved attachment index and excludes content, filenames, links 
     ],
   });
   const index = originalItemIndex(facts);
+  expect(index).toContain("批准时原单");
   expect(index).toContain("23 个附件");
   expect(index).toContain("img_01");
   expect(index).toContain("视频");
@@ -2270,6 +2405,11 @@ it("reuses only the current approved job index in worker startup without a board
   await host.botLeads.flush();
   const leadId = host.botLeads.currentTerm(rootTaskId!)!.sessionId!;
   expect(roleCard(host, leadId)).toContain("原目录工单不暂存、不提交");
+  const [kickoff] = store.listItems(leadId).flatMap(i => i.type === "user" ? [i.text] : []);
+  expect(kickoff).toContain("原目录执行");
+  expect(kickoff).toContain("不暂存、不提交");
+  expect(kickoff).toContain("img_fixture");
+  expect(kickoff).not.toMatch(/unity-plan|unity-test|private-name|AMO_UNITY_RUN_ID/);
   boardCall.mockClear();
   const { created } = await proposeAsLead(host, store, leadId, { summary: "核对并修改", tasks: [
     { title: "功能", permission: "workspace-write", firstMessage: "检查首屏" },
@@ -2483,8 +2623,12 @@ it.each(["auto", "manual", "read-only", "retarget", "invalid"] as const)("delive
   const lead = await vi.waitFor(() => {
     const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
     expect(session?.status).toBe("idle");
+    expect(store.findItems(session!.id, "user").length).toBeGreaterThan(0);
     return session!;
   }, waitOptions);
+  const [kickoff] = store.listItems(lead.id).flatMap(i => i.type === "user" ? [i.text] : []);
+  expect(kickoff).toContain(`由 Studio 统一交付到 origin/${branch}`);
+  expect(kickoff).toContain("不得自行切换分支、合入或推送");
   const proposal = await proposeAsLead(host, store, lead.id, { summary: "核对", tasks: [{ title: "处理附件", firstMessage: "核对附件" }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
@@ -3385,7 +3529,8 @@ it.each([["completed", "full"], ["failed", "full"], ["interrupted", "full"], ["c
   expect(leadTurns).toHaveLength(2);
   for (const turn of leadTurns) {
     expect(turn.text.includes("requiredPaths")).toBe(mode === "sparse");
-    expect(turn.text).not.toContain("team_unity_verification");
+    expect(turn.text).toContain('amo_guide({section:"order"})');
+    expect(turn.text).not.toMatch(/team_unity_verification|unity-plan|功能检查：|frame-index|outputIncludes/);
   }
   expect(leadTurns[1]).toMatchObject({ thread: leadTurns[0]!.thread });
   expect(leadTurns[1]!.text).toContain(continuation);
@@ -3455,7 +3600,9 @@ it("keeps a Plane root in progress when its first reply has no delivery and show
   expect(movedToReview).not.toHaveBeenCalled();
   expect(store.getTask(rootTaskId!)?.column).toBe("doing");
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "executing" });
-  expect(store.findItems(session.id, "user")).toContainEqual(expect.objectContaining({ text: expect.stringContaining("从上述批准的原项目目录只读取证") }));
+  const guide = amoToolsFor(host, { sessionId: session.id }).find(tool => tool.name === "amo_guide")!;
+  expect((await guide.run({ section: "order" })).content[0]!.text).toContain("从批准的原项目目录只读取证");
+  expect((await guide.run({ section: "order-delivery" })).content[0]!.text).toContain("功能检查：");
   expect(host.orchestration.results(rootTaskId!)).toEqual([]);
   expect(host.tasks.updateTask(rootTaskId!, { column: "review" }).column).toBe("doing");
 
@@ -4603,7 +4750,9 @@ it.skipIf(process.platform !== "win32")("keeps a frozen service-only delivery in
     return session!;
   }, waitOptions);
   const sent = servers.fakes.get("test")!.calls.filter(call => call.method === "turn/start" || call.method === "thread/start");
-  expect(sent.some(call => JSON.stringify(call.params).includes("混合仓库先按任务范围选择验证工具"))).toBe(true);
+  expect(sent.some(call => JSON.stringify(call.params).includes("unity-plan"))).toBe(true);
+  const guide = amoToolsFor(host, { sessionId: lead.id }).find(tool => tool.name === "amo_guide")!;
+  expect((await guide.run({ section: "unity-plan" })).content[0]!.text).toContain("混合仓库先按任务范围选择验证工具");
   const plan = await proposeAsLead(host, store, lead.id, { summary: "只改后台", tasks: [{
     title: "服务端", permission: "workspace-write", firstMessage: "修改服务端内容",
     execution: { kind: "worktree", baseCommit: job.baseCommit!, sparsePaths: ["Server/service.ts"] },

@@ -1,27 +1,51 @@
 import { MIXED_PROJECT_GUIDANCE, SHARED_CANDIDATE_GUIDANCE } from "../core/test-isolation.js";
 
-const UNITY_FIXTURE_ISOLATION = SHARED_CANDIDATE_GUIDANCE + "测试必须在 C# 夹具内拦截网络和登录，存档使用内存替身或测试专用键，禁止改写真实 PlayerPrefs 后再还原。按主控从 team_unity_verification(action=plan) 取得的 fixtures.fixturePaths 选择验收专用目录。旧工程没有清单时沿用 Host 核实过的唯一隔离目录，不凭目录名推断。每个 CHECK 的 observed 非空且最多 1800 个 UTF-16 代码单元，必须单行 JSON。长明细另留测试日志，不裁掉必要字段。预检时可用 playModePreview 传隔离夹具的有序 {index,observed} 数组，只检查格式，不作实测。动态绑定每项的 AMO_UNITY_CHECK.observed 填 JSON 字符串，含正式入口 entry 和 samples 数组，每组写 input、expected、display，至少两组。";
+// Only the scope and the relevant lookup travel with a task. Guide sections contain no ticket data or grants.
+export const SHARED_UNITY_WORKER_INSTRUCTION = '只用已分配的工作树，不另建工程或直接启动 Unity。涉及共享验收时，写测试和交付前查 amo_guide({section:"unity-test"})。';
+export const SHARED_UNITY_INSTRUCTION = "本单沿用原有的单张执行卡和稀疏工作树，用 execution.sparsePaths 声明路径。静态检查与待实测项分列，完整工程由 Studio 共享验收，禁止自行建树或启动 Unity。";
+export const UNITY_REWORK_INSTRUCTION = '按 amo_guide({section:"unity-rework"}) 核对本次日志、报告和修复路径，确需返工时重开原卡。';
 
-const UNITY_KIT_GUIDANCE = "团队验收由本机插件设置选路。前台仅使用满足要求的已打开原工程，不写入、注入或触碰正在播放的实例。前台不能核验冻结候选或所需证据时，等本机用户在插件决定是否本次改用后台。不得自行切换或把预检当通过。AMO Unity 验收插件在数据目录首次准备或按版本更新公共框架，同版不重装。仅用已有适配器，禁止在工程或执行树写入框架、包和引导代码。需要框架时总控提交 unityRequireFramework=true，按 outcome.framework.loaded 核对加载和清理回执。无入口时标明未验证，不降低要求。无焦点操作先核对非零坐标和实际命中。验收仅用原始截图或 GIF。多张独立 PNG 在 frames 下从 frame-0000.png 起编号，在证据根目录写 screenshots.json 步骤名数组。不与连续帧的 frame-index.tsv 混用。逐张查看 screenshotPaths，独立截图的起止编号可相同。多步交互按关键步骤核对实际操作、画面、背景和资源。videoStep 与 videoRanges 是历史字段名，表示本次图片中的步骤和帧号，单图起止都填 0。visualAudit 有疑点时必须查看原帧，白块、漏步退回，符合设计时 visualReview 列起止帧及依据。";
-export const SHARED_UNITY_WORKER_INSTRUCTION = UNITY_KIT_GUIDANCE + "本工单的执行目录是已分配的工作树。复现、修改和返工都在该目录进行。不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。" + MIXED_PROJECT_GUIDANCE + "Studio 在共享全量验收树以 -batchmode 运行，按能力使用常驻 Editor 或 -runTests -testPlatform PlayMode，除公共框架变量外，提供 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。多步交互在每个可见步骤的 acceptanceChecks 上填 videoStep 和 deferTo，真实输入与误操作分开验证；每步保留可辨识的画面和帧号，不录屏。先落盘最小可运行夹具，再逐项补断言。一次核对开窗、子控件和奖励展示依赖，避免逐次补服务。已跟踪文件返工时保留原暂存，核对全部工作区差异后直接交付。提交待共享验证项时填写 playModeFile（工作树相对 .cs 路径）和 playModeMethod（命名空间.类.方法），记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
+export const botUnityInstruction = (leadTree: boolean) =>
+  (leadTree ? "" : "首次派卡用 execution.sparsePaths 初始化共享执行树，后续复用。") +
+  '涉及 Unity 工程或范围不明时，派工前查 amo_guide({section:"unity-plan"})。';
 
-const UNITY_CANDIDATE_INSTRUCTION = "共享 Unity 的直属执行交付先验收可冻结的源码、完整测试入口、预编译和 GUID 等证据。执行卡不能启动 Host 验收，首份交付没有 runId、NUnit 或图片是正常的。源码交付具备条件时，主控先验收该交付，再提交自己的候选：acceptanceChecks 按原顺序标未验证，unityPlayModeTest 填完整方法名。等 Host 跑完后再报告真实结果并进入人工验收。";
-export const UNITY_REWORK_INSTRUCTION = "验收失败先读日志和 NUnit，区分环境拦截、编译或夹具错误与生产行为失败。用 report 填写实际返工文件的仓库相对路径 repairPaths；确需新建的文件放进 newRepairPaths。路径须以失败时的冻结提交为依据。若已报告的路径有误，用 correct-repair-paths 和失败 runId 更正，Host 会恢复符合条件的误退候选。再用 task_message(purpose=reopen) 派原执行卡修复。变更诊断文字或无关文件不会让候选重新排队。仍在排队或运行时只用 purpose=inquiry 核对事实，等 Host 通知再继续。";
-export const SHARED_UNITY_INSTRUCTION = "本单从复现、批准后修改到返工都复用同一张执行卡和同一棵稀疏工作树。按派工组或用户要求选择可用模型。需确认时在原卡暂停并等待，再向原卡传话继续；只读取证可由同一张卡的会话完成。用 execution.sparsePaths 声明必要路径。交付时写清已做的静态检查及需要 Unity 实测的步骤，先提交本版供 Studio 准备验收提交。完整工程启动、Play Mode 和截图使用工单的「共享 Unity 验收」；执行会话不要另行 clone、建 worktree、复制完整工程或启动另一个 Unity Editor。";
-const BOT_UNITY_TREE = "由总主控第一次派执行卡时用 execution.sparsePaths 初始化本单的共享执行树，后续子卡沿用。";
-const BOT_UNITY_LEAD_TREE = "本单的共享执行树开工时已建好。派卡按 requiredPaths 声明所需文件，完成后由 Studio 在完整工程中验证。";
-const BOT_UNITY_INSTRUCTION = "修改同一组文件的子卡按依赖顺序安排。主干界面与玩法收口在同一张主实现卡连续推进，正式入口同分辨率首屏对齐列为首项检查，最终由同一负责人把整局操作、同分辨率画面对照和实际复用入口收在同一份交付里；对同一执行树的写入按依赖串行。后台验收由 Host 排队执行，前台受限时不能擅自切换或重启。返工已有独立只读卡且它的上一版已验收时，保留其交付并在提交新版时填 unityReviewTaskId，按冻结版本并行复核，不要重开旧卡重复全量审查。多步交互先对照原文和附件列出每一步操作与可见结果，逐项用 videoStep 标记并保留 deferTo；通过报告逐项提交 videoRanges，单图填 0–0，多帧按本次 frame-index.tsv 填实际范围，不可复用旧画面。先固定按序编号的完成条件，执行卡和最终 acceptanceChecks 沿用同一顺序。UI 或动画优先用独立空测试场景加载本版真实 Prefab，以合成数据驱动正式入口，不加载登录流程或真实存档。验收要求包含场景流程时单独验证那条链路，核对启动钩子和实际可见的对象、时间、位置。Studio 在共享全量验收树以 -batchmode 运行，按能力使用常驻 Editor 或 -runTests -testPlatform PlayMode，除公共框架变量外，提供 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记，也不要为此向用户提问。在 AMO_UNITY_EVIDENCE_DIR 下保存游戏实际渲染的 frames/frame-0000.png。单张图可说明时无需帧索引；仅需展示连续动作时在 60 Hz 模拟中每四帧取样，从 0000 起连续编号，附 frame-index.tsv（index、unityFrame、seconds），由 Host 生成 GIF。游戏画面就绪时输出一次 AMO_UNITY_RUN_READY，按序输出 AMO_UNITY_CHECK 单行 JSON（index 从 1 开始，passed 为布尔，observed 写实际读到的值），最后输出一次 AMO_UNITY_RUN_COMPLETE。收到执行复核提醒先检查产出和正在运行的验证，重复调查时向原卡给出最小可执行步骤。正式共享验收即使只有静态检查也要有可运行入口。使用 PlayMode 时填写 playModeFile（工作树相对 .cs 路径），填写 playModeCheckCount 为夹具实际 CHECK 数（包括静态项，和最终条件逐项对应），填写 unityPlayModeTest 为执行卡确认的完整测试方法名（命名空间.类.方法）。Studio 冻结候选后自动启动 Test，仅在资源冲突时排队，无需重复申请。后台不能使用普通窗口或手动截图入口，前台缺少正式证据时等用户在 Unity 验收插件选择本次改后台。让出回合等待，收到结果后用 status 核对候选提交、运行 ID、逐项结果和失败原因；需看详细报错时直接用 action=log 读取 editor.log 或 tests.xml，再用 report 写报告。业务失败在原树修复，环境阻塞先查日志。由用户做最终验收。";
+const kit = "验收由本机插件选路。前台只读符合要求且已打开的原工程，不碰正在播放的实例。无法核验冻结版本或取得证据时，等本机用户在插件决定是否改后台。禁止自行切换或重启。公共框架由插件在数据目录首次准备或按版本更新，同版不重装。仅用已有适配器，禁止在工程或执行树写入框架、包和引导代码。";
+const visual = '涉及画面或交互时查 amo_guide({section:"unity-visual"})。';
 
-// 已验收下级交付后的续跑无需再提示如何初始化工作树。
-export const BOT_UNITY_SUBMISSION = [MIXED_PROJECT_GUIDANCE, UNITY_KIT_GUIDANCE, UNITY_CANDIDATE_INSTRUCTION, BOT_UNITY_INSTRUCTION,
-  "用 team_unity_verification(action=plan) 按 checks 规划正式批次。纯逻辑可传 logic.sources（执行树相对路径）和 logic.cases（method、args、expected），由执行卡核对源码无副作用后在原分配目录用独立 Windows PowerShell 进程预检。主控不运行项目代码。只把通过的实际结果作为补充，不替代冻结验收。",
-  "同一候选有多项互不依赖的 PlayMode 测试时，把额外的完整 NUnit 方法名放入 unityAdditionalTests，不加 UnityTests.PlayMode. 前缀。仅主方法负责 AMO 断言和画面。批量画面验收须将 READY、CHECK、COMPLETE 原文同时记录到主方法的 NUnit output 和 Editor 日志。若当前夹具不支持，正式验收只运行主方法。附加用例不得改变主流程、依赖执行顺序或重复写证据。每个用例都须通过。",
-  "仅当离线测试可重复、与提交号和运行编号无关且日志、NUnit 和画面可与本工作区其他任务共享时，可在总交付填 unityReuse（sampleVersion 为样本版本，environment 写明环境和配置）。需要全新实测、逐步指定画面或证据含私密数据时省略。命中时标明原运行编号和提交，仍需核对本版所有条件、独立审查并出具本单报告。",
-  "派工前先查 team_unity_verification(action=plan) 的 fixtures。把 fixturePaths、assemblies 和验收条件顺序交给原实现卡。缺少方法时按此范围自行补离线 PlayMode 主用例和必要测试程序集，不让用户替你找目录或方法。history 只供 git show 核对依赖，不照搬其他工单入口。只有 Host 无法确认隔离范围、授权不足或需求不明时才提问。新增画面验收使用批处理 PlayMode，不能走依赖可见窗口的旧 Editor 入口。旧候选无入口且未启动时，先查 status.canReworkEntry，再用 rework-entry 指定 resultId、commit。收到 returned 后用 purpose=reopen 重开原卡补测，不重做已解决的业务改动。",
-  "临时验收代码、测试程序集和元数据只进验收版本。若已被忽略，仅在本单独立执行树中用 task_git（action=stage、force=true，paths 逐项列出测试文件及对应 .meta）暂存，核对回执。不要提交或修改忽略规则。不要在目录外添加临时测试辅助代码。",
-  "提交前先做项目可用的预编译、资源和 GUID 核对。首次覆盖的新场景先做最小开窗探针，再补全业务验收。", UNITY_REWORK_INSTRUCTION].join("\n");
-
-export const botUnityInstruction = (leadTree: boolean, sparse = true) => [
-  !leadTree ? BOT_UNITY_TREE : sparse ? BOT_UNITY_LEAD_TREE : "本单的共享执行树已经完整检出。完成后由 Studio 在独立的完整工程中验证。",
-  BOT_UNITY_SUBMISSION,
-].join("\n");
+export const UNITY_GUIDES = {
+  "unity-plan": [
+    '仅查版本、读文件等无需运行的工单，所有执行卡用 permission="read-only"，completionCriteria 每项一行，按 order-delivery 逐项交付。需共享运行的条件标 [共享实测]，不能通过只读检查标为已验证。',
+    MIXED_PROJECT_GUIDANCE,
+    "总主控派工前用 team_unity_verification(action=plan) 按 checks 规划正式批次。将 fixtures 的 fixturePaths、assemblies 和按序编号的完成条件给原实现卡。缺少方法时由该卡在核准范围内补离线 PlayMode 主用例及必要测试程序集。history 只供 git show 核对依赖。仅隔离范围无法确认、缺授权或需求不明时提问。",
+    "主干界面和玩法由同一张卡完成，正式入口同分辨率首屏对齐列为首项，最终核对整局操作、同分辨率画面和实际复用入口。多步交互对照原文、附件列出操作和可见结果，逐项标 videoStep 并保留 deferTo。共用文件按依赖串行。" + visual,
+    SHARED_CANDIDATE_GUIDANCE + '正式共享验收即使只有静态检查也要有可运行入口。测试实现见 amo_guide({section:"unity-test"})，提交候选见 amo_guide({section:"unity-submit"})。',
+    "纯逻辑可传 logic.sources（执行树相对路径）及 logic.cases（method、args、expected），由执行卡确认源码无副作用后在分配目录用独立 Windows PowerShell 进程预检。主控不运行项目代码。只用通过的实际结果作补充，仍须冻结验收。",
+  ].join("\n"),
+  "unity-test": [
+    "仅在分配的树中复现、修改和返工，不另建克隆、工作树或完整工程，不直接启动 Unity。独立同级目录无工程依赖和运行要求时按普通项目交付。工程范围不明时让主控核对派工范围。",
+    "按主控从 team_unity_verification(action=plan) 取得的 fixtures.fixturePaths 选择验收目录。旧工程无清单时沿用 Host 核实的唯一隔离目录。先落盘最小可运行夹具，新场景先做开窗探针，再补齐依赖和断言。C# 夹具内拦截网络和登录，存档用内存替身或测试专用键，禁止改写真实 PlayerPrefs 后再还原。",
+    "Studio 在共享全量树用 -batchmode，按能力使用常驻 Editor 或 -runTests -testPlatform PlayMode。除公共框架变量外，只提供 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动器。不要编写或要求包装脚本、独立账号或自定义环境标记。仅用已有适配器，不在工程中安装框架。",
+    "游戏画面就绪时输出一次 AMO_UNITY_RUN_READY，在 AMO_UNITY_EVIDENCE_DIR 下保存实际渲染的 frames/frame-0000.png。按顺序输出 AMO_UNITY_CHECK 单行 JSON（index 从 1 起，passed 为布尔，observed 写实测值），最后输出一次 AMO_UNITY_RUN_COMPLETE。observed 非空且最多 1800 个 UTF-16 代码单元，长明细另留日志，不裁必要字段。动态绑定用 JSON 字符串，含正式入口 entry 和至少两组 samples，每组写 input、expected、display。playModePreview 可传隔离夹具的有序 {index,observed} 数组，仅查格式。",
+    "临时验收代码、程序集和元数据仅进验收版本。被忽略时仅在本单独立执行树用 task_git（action=stage、force=true，paths 逐项列测试文件及 .meta）暂存并核对回执，不提交、不改忽略规则、不在目录外加辅助代码。返工保留原暂存，检查全部差异。提交前做可用的预编译、资源和 GUID 核对。",
+    SHARED_CANDIDATE_GUIDANCE + "执行卡提交待共享验证项时填 playModeFile（树内相对 .cs 路径）和 playModeMethod（命名空间.类.方法），写明实查结果与待测步骤。由 Studio 运行冻结版本。" + visual,
+  ].join("\n"),
+  "unity-visual": [
+    kit,
+    "新增画面用批处理 PlayMode，后台不依赖可见窗口或手动截图。UI 和动画优先用隔离空场景加载本版真实 Prefab，合成数据走正式入口，跳过登录和真实存档。场景流程另测启动钩子、可见对象、时间与位置。无焦点操作先核对非零坐标和实际命中。真实输入和误操作分开测，逐步核对操作、画面、背景和资源。",
+    "只交本次实际渲染的截图或 GIF，不录屏。写入 AMO_UNITY_EVIDENCE_DIR 下的 frames/frame-0000.png，后续从 0001 连续编号。单图无需索引。多张独立 PNG 在证据根目录写 screenshots.json 步骤名数组，不与帧索引混用。仅连续动作按 60 Hz 模拟、每四帧取样，附 frame-index.tsv（index、unityFrame、seconds），由 Host 生成 GIF。",
+    "每个可见步骤在 acceptanceChecks 上填 videoStep 和 deferTo。逐张查看 screenshotPaths，通过报告逐项提交 videoRanges。单图填 0–0，独立截图起止可相同，多帧按本次帧索引填写。visualAudit 有疑点时查看原帧，白块或漏步退回，符合设计时在 visualReview 写起止帧和依据。",
+  ].join("\n"),
+  "unity-submit": [
+    "先验收执行卡可冻结的源码、完整入口、预编译和 GUID 证据。执行卡不能启动 Host 验收，首次交付没有 runId、NUnit 或图片属正常。收到复核提醒先核对产出和正在运行的验证，重复调查时给原卡最小可执行步骤。",
+    SHARED_CANDIDATE_GUIDANCE + "总主控用 task_submit_result 提交。PlayMode 填 playModeFile（工作树相对 .cs 路径）、playModeCheckCount（全部 CHECK 数，含静态项，和条件逐项对应）和 unityPlayModeTest（执行卡确认的命名空间.类.方法）。仅已有可实测截图的 Editor 静态入口可用 unityEditorMethod，缺入口标未验证。",
+    kit + "需要框架时填 unityRequireFramework=true，按 outcome.framework.loaded 核对加载和清理回执。",
+    "独立的附加用例填 unityAdditionalTests，完整 NUnit 方法名不加 UnityTests.PlayMode. 前缀。仅主方法写断言和画面证据，批量画面验收将 READY、CHECK、COMPLETE 原文同时记入主方法 NUnit output 和 Editor 日志，夹具不支持时只跑主方法。附加用例不能改变流程、依赖顺序或重复写证据，每项均须通过。",
+    "仅当离线测试可重复、与提交和运行编号无关且日志、NUnit、画面可在工作区共享时填 unityReuse（sampleVersion、environment）。需新实测、指定逐步画面或含隐私时省略。命中注明原运行和提交，仍逐项核对本版、独立审查并出报告。返工时保留已验收的独立只读卡交付，填 unityReviewTaskId，按冻结版本并行复核。",
+    'Studio 冻结后自动排队。结束本轮等通知，用 team_unity_verification(action=status) 核对提交、运行 ID、逐项结果和失败原因，必要时用 action=log 读 editor.log 或 tests.xml。核实后用 report 报告，用户最终验收。失败见 amo_guide({section:"unity-rework"})。' + visual,
+  ].join("\n"),
+  "unity-rework": [
+    "排队或运行中只用 purpose=inquiry 核对事实，等 Host 通知。失败先读日志和 NUnit，区分环境拦截、编译、夹具与生产行为。业务失败在原树修复，环境受阻先查日志。报告用 team_unity_verification(action=report) 填实际返工文件的仓库相对路径 repairPaths，确需新增的填 newRepairPaths，依据失败时的冻结提交。",
+    "误报路径用 correct-repair-paths 和失败 runId 更正，Host 会恢复符合条件的误退候选。确需返工时用 task_message(purpose=reopen) 派原卡修复。变更诊断文字或无关文件不会重新排队。独立只读复核沿用已验收卡，提交新版时填 unityReviewTaskId。",
+    "旧候选缺入口且未启动时先查 status.canReworkEntry，允许时用 rework-entry 指定 resultId、commit。收到 returned 后重开原卡，只补缺失的隔离用例，不重做已解决的业务改动。",
+  ].join("\n"),
+};
