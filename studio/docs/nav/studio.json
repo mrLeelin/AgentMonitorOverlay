@@ -420,11 +420,13 @@
     },
     {
       "id": "studio.duty",
-      "label": "值守（定时命令和定时会话）",
-      "aliases": ["duty", "值守", "DutyFeature", "duty_save", "自动打包", "日常值守", "检查", "builtin check"],
+      "label": "值守（机器人、定时命令和定时会话）",
+      "aliases": ["duty", "值守", "机器人值守", "bot_duty_add", "DutyFeature", "duty_save", "自动打包", "日常值守", "检查", "builtin check"],
       "category": "host",
-      "purpose": "设置 → 值守：按时间跑命令，或先跑检查、有发现才开会话；可以挂在另一项下面。",
+      "purpose": "在设置或普通任务中安排机器人、命令和会话值守。机器人私聊仅能为自己添加值守，需本人批准。",
       "anchors": [
+        { "label": "机器人私聊添加值守", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "function botDutyTools" },
+        { "label": "普通任务值守工具", "path": "studio/packages/host/src/features/duty/mcp.ts", "anchor": "function dutyTools" },
         { "label": "DutyFeature", "path": "studio/packages/host/src/features/duty/service.ts", "anchor": "export class DutyFeature" },
         { "label": "协议和路由", "path": "studio/packages/protocol/src/duty.ts", "anchor": "DutyRoutes" },
         { "label": "设置页", "path": "studio/packages/ui/src/settings/DutyPage.tsx" }

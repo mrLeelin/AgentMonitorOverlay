@@ -3,17 +3,22 @@
   "topics": [{
     "id": "studio.dialogMove",
     "label": "弹窗与二级界面的标题拖动",
-    "aliases": ["弹窗拖动", "拖动窗口", "二级界面", "移动弹窗", "标题栏拖拽", "dialogMove", "Modal"],
+    "aliases": ["弹窗拖动", "拖动窗口", "二级界面", "移动弹窗", "标题栏拖拽", "弹窗位置", "弹窗大小", "dialogMove", "Modal"],
     "category": "ui",
-    "purpose": "共用弹窗和独立浮窗通过标题移动，双击复位。输入、关闭、缩放与背景遮罩各自保留原操作。",
+    "purpose": "共用弹窗和独立浮窗按类型在本机记住位置和手动调整的大小，双击标题复位。",
     "steps": [
       "Modal 的直接子元素 header、h2、modal-title 和 modal-head 默认可拖。非标准标题用 data-dialog-grip 标记。独立面板用 movableDialog 或 useMovableRef 绑定实际窗口。",
+      "位置按窗口样式类记录。共用样式的不同弹窗或样式会变化的弹窗传固定 placementKey。CSS 原生缩放由 rememberNativeSize 保存，双击标题可同时重置。自绘抓手沿用 useDialogSize 等已有尺寸存储和复位操作。",
       "责任链、机器人工位和本地任务创建保留已有移动逻辑。最大化或使用独立位置管理时，给 Modal 传 movable={false}。",
+      "猩球原单和登录弹窗由 Electron 创建，使用 ShellPrefs.rememberDialog 保存普通窗口的位置和大小。",
       "核对输入选区、叠窗、边界、窗口缩小、关闭重开、标题双击和右下角缩放。"
     ],
     "anchors": [
       { "label": "弹窗外壳", "path": "studio/packages/ui/src/lib/Modal.tsx", "anchor": "export function Modal(" },
       { "label": "拖动、边界与复位", "path": "studio/packages/ui/src/lib/dialogMove.ts", "anchor": "export function movableDialog(" },
+      { "label": "位置和原生缩放记录", "path": "studio/packages/ui/src/lib/dialogPlacement.ts", "anchor": "export function rememberNativeSize(" },
+      { "label": "自绘抓手和尺寸记录", "path": "studio/packages/ui/src/lib/dialogSize.ts", "anchor": "export function useDialogSize(" },
+      { "label": "独立弹窗位置和大小", "path": "studio/packages/app/src/focus-window.ts", "anchor": "rememberDialog(win: BrowserWindow" },
       { "label": "工单详情与验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotReviewDialog.tsx", "anchor": "export function PlaneBotReviewDialog(" }
     ],
     "related": ["studio.tasks"],
