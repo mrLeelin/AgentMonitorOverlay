@@ -753,16 +753,6 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await expect.poll(guestState).toBeNull();
     await expect(region).toHaveCSS("background-image", /^url\("data:image\/png/);
     await screenshot(app, "studio", "gorilla-layer-alt", page);
-    // Move the same label above the board and back without mounting or removing any nodes.
-    const motion = await label.evaluateHandle(node => {
-      const offset = 24 - node.getBoundingClientRect().top;
-      return node.animate([{ translate: `0 ${offset}px` }], { duration: 80, fill: "forwards" });
-    });
-    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
-    await expect(region).toHaveCSS("background-image", "none");
-    await motion.evaluate(animation => animation.cancel());
-    await motion.dispose();
-    await expect.poll(guestState).toBeNull();
     await avatar.click({ button: "right" });
     await page.keyboard.up("Alt");
     const menu = page.getByRole("menu", { name: "Bot 操作" });
@@ -789,6 +779,20 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     });
     await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
     await captureGuest("gorilla-layer-restored");
+
+    // A floating element with no menu classes moves in and out using only a transform.
+    const floating = await page.evaluateHandle(() => {
+      const node = document.createElement("div");
+      node.style.cssText = "position:fixed;top:8px;left:50%;width:60px;height:24px;z-index:999;background:currentColor";
+      document.body.append(node);
+      return node;
+    });
+    await floating.evaluate(node => { node.style.transform = "translateY(50vh)"; });
+    await expect.poll(guestState).toBeNull();
+    await floating.evaluate(node => { node.style.transform = ""; });
+    await expect.poll(guestState).toMatchObject({ lane: "doing", started: shown.started });
+    await floating.evaluate(node => node.remove());
+    await floating.dispose();
 
     // 从本地任务跳回原单详情
     await page.getByTestId("scope-ws-GorillaSource").click();
