@@ -65,7 +65,7 @@ export class ClaudeGoals {
     private readonly core: ClaudeCore,
     private readonly writable: (id: Id) => Session,
     private readonly onSettled: (id: Id, live: Live) => void = () => undefined,
-    private readonly verifyBeforeGoal?: (id: Id) => Promise<void>,
+    private readonly verifyBeforeGoal?: (id: Id, check: () => void) => Promise<void>,
   ) {}
 
   state(id: Id): SessionGoalState {
@@ -109,7 +109,7 @@ export class ClaudeGoals {
       this.refresh(id);
       if (this.core.requireSession(id).goal?.status === "active" && this.core.requireSession(id).goal?.objective === objective) return this.state(id);
       if (this.verifyBeforeGoal) {
-        await this.verifyBeforeGoal(id);
+        await this.verifyBeforeGoal(id, check);
         check();
       }
       await this.command(id, objective, false, check);

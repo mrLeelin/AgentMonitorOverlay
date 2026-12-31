@@ -37,7 +37,7 @@ it.each(["dsh", "claude"] as const)("links a held child report to the %s turn pr
   if (runtime instanceof DshRuntime) {
     const internal = runtime as unknown as { makeCore(): RuntimeCore; ensureLive(): Promise<unknown>; applyOptions(): Promise<void> };
     const transcript = new DshTranscript(internal.makeCore(), session.id);
-    vi.spyOn(internal, "ensureLive").mockResolvedValue({ transcript, conn: { request: () => new Promise(() => {}) }, turnSeq: 0 });
+    vi.spyOn(internal, "ensureLive").mockResolvedValue({ transcript, applied: {}, conn: { request: () => new Promise(() => {}) }, turnSeq: 0 });
     vi.spyOn(internal, "applyOptions").mockResolvedValue(undefined);
   } else {
     const internal = runtime as unknown as { live: Map<string, unknown>; ensureLive(): ReturnType<typeof newLive> };

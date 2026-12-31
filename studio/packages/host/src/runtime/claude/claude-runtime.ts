@@ -212,10 +212,14 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       close: (id) => this.close(id),
       clearIdle: (live) => this.clearIdle(live),
     };
-    this.goals = new ClaudeGoals(this.core, (id) => this.writable(id), (id, live) => this.scheduleIdle(id, live), async (id) => {
+    this.goals = new ClaudeGoals(this.core, (id) => this.writable(id), (id, live) => this.scheduleIdle(id, live), async (id, check) => {
       const session = this.writable(id);
       if (!requiredDeliveryTools(this.store, session).length) return;
       await this.closing.get(id);
+      // Preparing a frozen requirement uses an inquiry process. It cannot run a writable native Goal.
+      check();
+      const closing = this.switchToolAccess(id, false);
+      if (closing) { await closing; check(); }
       await this.verifyDeliveryTools(id, this.ensureLive(this.writable(id)), "work");
     });
     this.accounts = options.accounts ?? new ClaudeAccounts(this.store, { defaultDir: this.local.dir, defaultExplicit: this.local.explicit, ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}) });
@@ -422,13 +426,9 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     options.beforeDispatch?.();
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
-    // A mode toggle cannot remove tools, plugins or external MCP from a running Claude process.
     const inquiry = options.purpose === "inquiry";
-    const previous = this.live.get(sessionId);
-    if (previous && !!previous.readOnlyTools !== (inquiry || this.readOnlyTask(sessionId))) {
-      if (!this.canRestart(previous) || previous.undelivered.size) throw new HostError("read_only", "Claude 仍有工作未结束，暂时无法切换工具权限。请先停止或等待结束后重试。");
-      await this.close(sessionId);
-    }
+    const closing = this.switchToolAccess(sessionId, inquiry);
+    if (closing) await closing;
     const live = this.ensureLive(this.writable(sessionId), options.fromPerson && !again ? options.restartClaudeRef : undefined, inquiry);
     await this.verifyDeliveryTools(sessionId, live, options.purpose);
     const text = typeof content === "string" ? content : content.find((block) => block.type === "text")?.text;
@@ -1032,6 +1032,14 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
     if (!ref || (!session.goal && !this.store.db.prepare("SELECT 1 FROM items WHERE session_id = ? AND (type = 'agent' OR (type = 'user' AND json_extract(body, '$.delivery') IS NULL)) LIMIT 1").get(session.id))) return false;
     if (confirmedRef === ref) return true;
     throw new HostError("conflict", "找不到 Claude 的本地历史文件。Studio 仍保留聊天记录，但 Claude 无法接着之前的内容工作。请恢复文件后重试，或在会话中发消息并确认重新开始。", { reason: "claude-history-missing", ref });
+  }
+
+  // A mode toggle cannot change the tools, plugins or hooks installed in a running process.
+  private switchToolAccess(sessionId: Id, inquiry: boolean) {
+    const previous = this.live.get(sessionId);
+    if (!previous || !!previous.readOnlyTools === (inquiry || this.readOnlyTask(sessionId))) return;
+    if (!this.canRestart(previous) || previous.undelivered.size) throw new HostError("read_only", "Claude 仍有工作未结束，暂时无法切换工具权限。请先停止或等待结束后重试。");
+    return this.close(sessionId);
   }
 
   private checkLiveAccess(sessionId: Id, live: Live, inquiry = false): void {

@@ -6,6 +6,7 @@ import type { ModelProfile, Session, SessionGoal } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { sessionMoving } from "../../core/shared.js";
 import { Store } from "../../store/store.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { ClaudeRuntime, RuntimeRouter } from "../../host-runtimes.js";
 
@@ -41,6 +42,34 @@ function recover(): ClaudeRuntime {
 }
 
 describe("Claude Goal recovery without opening its conversation", () => {
+  it.each(["approval", "undelivered", "stop", "read-only"] as const)("respects %s when switching from a managed inquiry to Goal", async mode => {
+    const manager = store.createTask({ title: "主控", workspaceId, lead: true });
+    taskId = store.createTask({ title: "执行", workspaceId, managerTaskId: manager.id }).id;
+    const session = seed("idle", null, { options: { permission: "bypassPermissions", executionMode: "full" } });
+    if (mode === "read-only") setTaskExecutionPermission(store, taskId, "read-only");
+    const recovered = recover();
+    const internal = recovered as unknown as {
+      live: Map<string, unknown>; ensureLive(): unknown; close(id: string): Promise<void>; verifyDeliveryTools(): Promise<void>;
+    };
+    const pending = (active: boolean) => new Map(active ? [["one", "pending"]] : []);
+    const inquiry = { readOnlyTools: true, running: false, background: pending(false), subs: pending(false),
+      questions: pending(false), approvals: pending(mode === "approval"), undelivered: pending(mode === "undelivered") };
+    internal.live.set(session.id, inquiry);
+    const ensure = vi.spyOn(internal, "ensureLive").mockReturnValue(inquiry);
+    const verify = vi.spyOn(internal, "verifyDeliveryTools").mockRejectedValue(new Error("end of preflight"));
+    let stopped = false;
+    const close = vi.spyOn(internal, "close").mockImplementation(async () => { stopped = true; });
+    try {
+      const attempt = recovered.setGoal(session.id, { objective: "核对本轮工作" }, () => { if (stopped) throw new Error("cancelled"); });
+      await expect(attempt).rejects.toThrow(mode === "stop" ? /cancelled/ : mode === "read-only" ? /end of preflight/ : /仍有工作未结束/);
+      expect(close).toHaveBeenCalledTimes(mode === "stop" ? 1 : 0);
+      expect(ensure).toHaveBeenCalledTimes(mode === "read-only" ? 1 : 0);
+      expect(verify).toHaveBeenCalledTimes(mode === "read-only" ? 1 : 0);
+      expect(store.getSession(session.id)?.goal).toBeFalsy();
+      expect(store.findItems(session.id, "command")).toHaveLength(0);
+    } finally { internal.live.delete(session.id); }
+  });
+
   it.each(["running", "awaiting-answer", "awaiting-approval", "idle", "interrupted", "error", "completed"] as const)("clears false autonomous work after recovering a %s session", (status) => {
     const session = seed(status);
     const ensure = vi.spyOn(ClaudeRuntime.prototype as unknown as { ensureLive: () => unknown }, "ensureLive");
