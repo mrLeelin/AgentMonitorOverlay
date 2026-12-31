@@ -10,6 +10,7 @@ export interface DelegatedSession {
   tone?: "running" | "attention" | "error" | "success";
   reports: readonly InboxItem[];
   delivered: boolean;
+  awaitingDelivery: boolean;
 }
 
 export interface DelegationSummary {
@@ -92,6 +93,7 @@ export function delegationProgress(items: readonly SessionItem[], parent: Sessio
     const unresolvedIssue = terminalIssue && !report && (!parent.endedAt || !!childEndedAt && childEndedAt > parent.endedAt);
     let status = "已结束";
     let tone: DelegatedSession["tone"];
+    let awaitingDelivery = false;
     if (!session) status = "会话已移除";
     else if (session.archivedAt) status = "已归档";
     else if (session.status === "running") { status = "运行中"; tone = "running"; running++; }
@@ -109,7 +111,7 @@ export function delegationProgress(items: readonly SessionItem[], parent: Sessio
         else stopped++;
       }
     } else if (delivered) { status = "已回传"; tone = "success"; }
-    else if (pending) { status = "已完成 · 等待主会话接收"; tone = "attention"; queued++; }
+    else if (pending) { status = "已完成 · 等待主会话接收"; tone = "attention"; awaitingDelivery = true; queued++; }
 
     if (session && !session.archivedAt) {
       if (active && hasReport) expected++;
@@ -118,7 +120,7 @@ export function delegationProgress(items: readonly SessionItem[], parent: Sessio
         activeBatches.add(item.raw?.turnId ?? item.id);
       }
     }
-    rows.set(item.id, { item, session, status, tone, delivered, reports: history });
+    rows.set(item.id, { item, session, status, tone, delivered, awaitingDelivery, reports: history });
   }
   const selected = [...rows.values()].filter(({ item }) => activeBatches.has(item.raw?.turnId ?? item.id));
   if (parent.archivedAt || !selected.length) return { rows, inlineReportIds };

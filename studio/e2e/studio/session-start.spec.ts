@@ -194,7 +194,10 @@ test("the caller shows a live child above the composer while it is idle", async 
   await expect(list).toBeHidden();
   await expect(composer).toBeFocused();
   await progress.click();
-  await list.getByText("子会话进度").click();
+  await expect(list.locator(".delegation-summary-head .delegation-model")).toHaveCount(1);
+  await expect(list.locator(".delegation-entry .delegation-model")).toHaveCount(0);
+  await expect(list.locator(".delegation-entry")).toContainText("运行中");
+  await list.getByText("已回传 0 / 1").click();
   await expect(list).toBeHidden();
   await progress.click();
   await page.keyboard.press("Escape");

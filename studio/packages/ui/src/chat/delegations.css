@@ -7,7 +7,7 @@
 .delegation-open { flex: 1; min-width: 0; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 4px 7px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .delegation-open ~ .delegation-chevron { width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: var(--r-m); }
 .delegation-open ~ .delegation-chevron:hover { background: var(--chat-hover); }
-.delegation-entry:hover, .delegation-toggle:hover, .delegation-details button:hover, .delegation-review:hover { background: var(--chat-hover); }
+.delegation-entry:hover, .delegation-toggle:hover, .delegation-details button:hover { background: var(--chat-hover); }
 .delegation-model-mark { display: inline-flex; flex: none; }
 .delegation-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: left; }
 .delegation-name > span, .delegation-details { color: var(--chat-dim-hover); }
@@ -27,40 +27,55 @@
 .delegation-actions, .delegation-actions .msg-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .delegation-actions .msg-delivery { color: var(--chat-dim-hover); }
 .delegation-report .msg-delivery-btn { color: var(--chat-brand); }
-.delegation-details button, .delegation-review { background: transparent; border: 1px solid var(--chat-input-border); border-radius: var(--r-m); color: var(--chat-label); min-height: 30px; padding: 3px 8px; cursor: pointer; font-size: var(--fs-cap); }
-.delegation-dock { display: flex; position: relative; justify-content: center; width: 100%; max-width: var(--chat-width); flex: none; container-type: inline-size; }
-.delegation-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; max-width: 100%; min-height: 28px; padding: 3px 10px; border-radius: 9px; border: 0; background: transparent; color: var(--chat-dim-hover); font-size: var(--fs-cap); cursor: pointer; }
+.delegation-details button { background: transparent; border: 1px solid var(--chat-input-border); border-radius: var(--r-m); color: var(--chat-label); min-height: 30px; padding: 3px 8px; cursor: pointer; font-size: var(--fs-cap); }
+.delegation-dock {
+  --list-width: min(100%, 352px);
+  --delegation-muted: color-mix(in srgb, var(--chat-label) 30%, var(--chat-dim));
+  display: flex; justify-content: center; position: relative; flex: none; width: 100%; max-width: var(--chat-width); container-type: inline-size;
+}
+.delegation-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: var(--list-width); min-height: 36px; padding: 5px 15px;
+  border: 1px solid var(--chat-input-border); border-radius: 18px; color: var(--chat-label); background: var(--chat-input-bg);
+  font-size: var(--fs-sm); cursor: pointer; overflow-wrap: anywhere;
+}
 .delegation-toggle > svg { flex: none; color: var(--chat-brand); }
 .delegation-toggle > span { display: flex; color: var(--chat-dim); }
-.delegation-toggle[aria-expanded="true"] { background: var(--chat-hover); color: var(--chat-label); }
+.delegation-toggle[aria-expanded="true"] {
+  width: var(--list-width); justify-content: flex-start; border-radius: 0 0 16px 16px; color: var(--chat-dim-hover);
+  background: color-mix(in srgb, var(--chat-input-bg) 55%, var(--bg)); position: relative; z-index: 9;
+}
+.delegation-toggle[aria-expanded="true"] > span { margin-left: auto; }
+.delegation-toggle[aria-expanded="true"]:hover { color: var(--chat-label); background: var(--chat-input-bg); }
+.delegation-toggle[aria-expanded="true"]:focus-visible { outline-offset: -3px; }
 .delegation-summary {
-  position: absolute; bottom: calc(100% + 6px); z-index: 8;
-  width: min(100%, 420px); max-height: min(270px, 40vh); overflow: auto; overscroll-behavior: contain;
-  padding: 6px; border: 1px solid var(--chat-input-border); border-radius: 15px; background: var(--chat-input-bg); box-shadow: var(--chat-elevation);
+  position: absolute; bottom: 100%; z-index: 8; width: var(--list-width); max-height: min(308px, 40vh); overflow: auto; overscroll-behavior: contain;
+  padding: 6px 7px 4px; border: 1px solid var(--chat-input-border); border-bottom: 0; border-radius: 16px 16px 0 0;
+  background: var(--chat-input-bg); box-shadow: var(--chat-elevation);
 }
-.delegation-summary[hidden] { display: none; }
-.delegation-summary-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0 8px 3px; padding: 5px 0 9px; border-bottom: 1px solid var(--chat-hairline); color: var(--chat-dim); font-size: var(--fs-cap); }
-.delegation-summary-head strong { color: var(--chat-label); font-size: var(--fs-sm); font-weight: 600; }
-.delegation-summary-head > :last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
-.delegation-summary-line { display: flex; align-items: center; gap: 3px; }
-.delegation-summary-line .delegation-entry { flex: 1; border: 0; border-radius: 9px; font-size: var(--fs-sm); padding: 7px 8px; }
-.delegation-summary-line .delegation-entry:disabled { pointer-events: none; }
+.delegation-summary-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 9px 11px; margin-bottom: 4px;
+  border-bottom: 1px solid var(--chat-hairline); color: var(--chat-label); font-size: var(--fs-body);
+}
+.delegation-count { flex: none; white-space: nowrap; font-size: var(--fs-cap); color: var(--delegation-muted); font-variant-numeric: tabular-nums; }
+.delegation-count b, .delegation-summary-head .delegation-model-name { font-size: var(--fs-sm); font-weight: 600; color: var(--chat-label); }
+.delegation-summary .delegation-entry { width: 100%; min-height: 35px; padding: 7px 9px; gap: 11px; border-radius: 9px; border: 0; }
+.delegation-summary .delegation-entry:disabled { pointer-events: none; color: var(--chat-dim); }
+.delegation-summary .delegation-entry > svg, .delegation-label { flex: none; color: var(--state-color, var(--chat-dim)); }
+.delegation-summary [data-tone="success"] { --state-color: var(--chat-success); }
+.delegation-summary [data-tone="attention"] { --state-color: var(--attention); }
+.delegation-summary [data-tone="running"] { --state-color: var(--chat-brand); }
+.delegation-summary [data-tone="error"] { --state-color: var(--error-text); }
+.delegation-label { font-size: var(--fs-cap); }
+.delegation-summary .delegation-chevron { color: var(--chat-dim); }
 .delegation-identity { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; text-align: left; }
-.delegation-identity strong, .delegation-model > span:nth-child(2) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.delegation-identity strong, .delegation-model-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .delegation-identity strong { font-weight: 500; }
-.delegation-model { display: flex; align-items: center; gap: 5px; color: var(--chat-dim); font-size: var(--fs-cap); }
+.delegation-model { min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--delegation-muted); font-size: var(--fs-cap); }
+.delegation-model .mark { border-radius: 5px; }
 .delegation-model > :last-child { flex: none; }
-.delegation-summary-line .delegation-chevron { color: var(--chat-dim); }
-@container (min-width: 390px) {
-  .delegation-summary[data-shared] .delegation-identity { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
-  .delegation-summary[data-shared] .delegation-model { max-width: 72%; }
+@container (max-width: 310px) {
+  .delegation-summary-head { flex-wrap: wrap; }
+  .delegation-summary .delegation-entry { gap: 6px; }
+  .delegation-identity .delegation-model { flex-wrap: wrap; gap: 2px 5px; }
 }
-@container (max-width: 389px) {
-  .delegation-summary-head .delegation-state { order: 1; width: 100%; }
-  .delegation-summary-line .delegation-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
-  .delegation-summary-line .delegation-state { grid-column: 1; text-align: left; }
-  .delegation-summary-line .delegation-chevron { grid-area: 1 / 2 / 3; }
-  .delegation-model { flex-wrap: wrap; gap: 2px 5px; }
-}
-.delegation-review { color: var(--attention); flex: none; }
 .delegation-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -19,7 +19,7 @@ import { readSelection, type SelectionAnchor } from "../lib/selection.js";
 import { ReplyNav } from "./ReplyNav.js";
 import { navHistory } from "../shell/navHistory.js";
 import { FindBar } from "../gitreview/FindBar.js";
-import { Transcript, TranscriptSkills, type DeliveryAction } from "../chat/Transcript.js";
+import { DirectConversation, Transcript, TranscriptSkills, type DeliveryAction } from "../chat/Transcript.js";
 import type { TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 import { BotDeliveryScope } from "../bots/WorkThread.js";
 import { SubagentStatusContext } from "../chat/ProcessRows.js";
@@ -112,6 +112,7 @@ interface ThreadProps {
   onShowParticipants?(): void;
   botBlock?: string;
   emptyBot?: StudioBot;
+  directBot?: StudioBot | undefined;
   botChat?: boolean;
   reviewCapsule?: ReactNode;
   composerNotice?: ReactNode;
@@ -170,7 +171,7 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, emptyBot, botChat = false, reviewCapsule, composerNotice, deliveryCards, presets, session, firstMessage, profile, profiles = [], routingConfig, tasks = [], sessions = [], projects, items, earlier, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, emptyAction, leadDirectory, leadReadOnly, lockPermission, messageAction, turnAction, localTicketBot }: ThreadProps) {
+export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, emptyBot, directBot, botChat = false, reviewCapsule, composerNotice, deliveryCards, presets, session, firstMessage, profile, profiles = [], routingConfig, tasks = [], sessions = [], projects, items, earlier, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, emptyAction, leadDirectory, leadReadOnly, lockPermission, messageAction, turnAction, localTicketBot }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -529,6 +530,19 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const draftOnly = !!paused && paused.sessionId === session?.id;
   // An archived session has no composer (stage 14): the task page's banner says so and restores it.
   const archived = !!session && (session.writer === "archived" || !!session.archivedAt);
+  // 不把输入草稿传进记录区，避免每次按键都重绘历史气泡。
+  const directConversation = useMemo(() => {
+    if (!directBot) return null;
+    if (blocked || archived || readOnly) return { bot: directBot };
+    return { bot: directBot, quote(text: string) {
+      const field = input.current;
+      if (!field) return;
+      const draft = field.value;
+      field.focus();
+      field.setSelectionRange(draft.length, draft.length);
+      field.insert((draft ? "\n\n" : "") + text.split("\n").map(line => "> " + line).join("\n") + "\n\n");
+    } };
+  }, [directBot, blocked, archived, readOnly]);
   const generating = !!session && (session.status === "running" || session.status === "awaiting-approval" || session.status === "awaiting-answer");
   // Opened to deal with it (2026-10-21): it waited for the person or had ended unseen, judged as it opens, before
   // opening it counts as seeing it; or Focus just sent the person here for it. Not when it opens at a place of its own
@@ -968,6 +982,7 @@ ${d}` : restored));
         <FindBar active={!!session} container={scroller} within=".thread-inner" />
         <div
           className="thread"
+          data-bot-direct={directBot ? "" : undefined}
           data-testid="thread"
           data-view={view}
           ref={scroller}
@@ -1084,9 +1099,11 @@ ${d}` : restored));
                     }
                     botRequests.refresh();
                   } : undefined }}>
+                    <DirectConversation.Provider value={directConversation}>
                     <DelegationRows.Provider value={delegationRows}>
                       <Transcript deliveryCards={deliveryCards} earlier={earlier} session={session} items={conversationItems.filter((item) => !(item.type === "user" && (delegations.inlineReportIds.has(item.id) || item.queueCancelled || (onDelivery && !readOnly && !blocked && !archived && item.fromPerson && item.afterTurn && item.delivery === "held"))))} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={openFromTranscript} keepTurn={initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} />
                     </DelegationRows.Provider>
+                    </DirectConversation.Provider>
                   </BotConversation.Provider>
                 </SubagentStatusContext.Provider>
               </QuestionSeatContext.Provider>

@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { CheckCheck, CircleAlert, CircleCheck, CircleHelp, CircleMinus, Clock3, Layers } from "lucide-react";
 import type { ModelProfile } from "@amo-studio/protocol";
 import { effortLabel, sessionModel, sessionModelName, storedChoices } from "../lib/choices.js";
-import { IconBranch, IconChevronDown, IconChevronRight, IconChevronUp } from "./icons.js";
+import { IconChevronDown, IconChevronRight, IconChevronUp } from "./icons.js";
 import { Mark } from "./pickers.js";
 import { reportText, type DelegatedSession, type DelegationSummary } from "./delegations.js";
 import "./delegations.css";
@@ -9,8 +10,9 @@ import "./delegations.css";
 export const DelegationRows = createContext<{ rows: ReadonlyMap<string, DelegatedSession>; profiles: readonly ModelProfile[] }>({ rows: new Map(), profiles: [] });
 const expandedRows = new Set<string>();
 
-function Identity({ row, profiles, dock = false }: { row: DelegatedSession; profiles: readonly ModelProfile[]; dock?: boolean }) {
-  const profile = profiles.find((candidate) => candidate.id === (row.session?.profileId ?? row.item.profileId));
+function identityFor(row: DelegatedSession, profiles: readonly ModelProfile[]) {
+  const profileId = row.session?.profileId ?? row.item.profileId;
+  const profile = profiles.find((candidate) => candidate.id === profileId);
   const title = row.session?.title || row.item.title || "未命名子会话";
   const choices = row.session ? storedChoices(row.session.profileId) : null;
   const model = row.session && sessionModelName(choices, row.session.options);
@@ -18,13 +20,13 @@ function Identity({ row, profiles, dock = false }: { row: DelegatedSession; prof
   const effort = row.session?.options.effort ?? selected?.defaultEffort;
   const strength = !row.session ? "思考强度未知" : selected && !selected.efforts.length ? "不支持思考强度" : effort ? `思考强度 ${effortLabel(effort)}` : "默认思考强度";
   const name = model || profile?.label || "子会话";
-  const mark = <span className="delegation-model-mark" aria-hidden="true"><Mark profile={profile} small /></span>;
-  if (dock) return <span className="delegation-identity" title={`${title} · ${name} · ${strength}`}>
-    <strong>{title}</strong>
-    <span className="delegation-model">{mark}<span>{name}</span><span>· {strength}</span></span>
-  </span>;
+  return { profileId, profile, modelId: selected?.id ?? row.session?.options.model, title, name, strength };
+}
+
+function Identity({ row, profiles }: { row: DelegatedSession; profiles: readonly ModelProfile[] }) {
+  const { profile, name, strength, title } = identityFor(row, profiles);
   return <>
-    {mark}
+    <span className="delegation-model-mark" aria-hidden="true"><Mark profile={profile} small /></span>
     <span className="delegation-name" title={`${name} · ${strength} · ${title}`}><strong>{name}</strong><span> · {strength} · {title}</span></span>
   </>;
 }
@@ -66,18 +68,57 @@ export function DelegationRow({ itemId, onOpen, renderDelivery }: { itemId: stri
   </details>;
 }
 
-export function DelegationDock({ summary, profiles, onOpen }: { summary: DelegationSummary; profiles: readonly ModelProfile[]; onOpen(id: string): void }) {
+function DockModel({ identity }: { identity: ReturnType<typeof identityFor> }) {
+  const { profile, name, strength } = identity;
+  return <span className="delegation-model" title={`${name} · ${strength}`}>
+    <Mark profile={profile} small /><span className="delegation-model-name">{name}</span><span>· {strength}</span>
+  </span>;
+}
+
+type DockProps = { summary: DelegationSummary; profiles: readonly ModelProfile[]; onOpen(id: string): void };
+
+function DockEntries({ summary, profiles, onOpen }: DockProps) {
+  const entries = summary.rows.map(row => ({ row, identity: identityFor(row, profiles) }));
+  const first = entries[0]?.identity;
+  const shared = first && entries.every(({ identity }) => identity.profileId === first.profileId && identity.modelId === first.modelId && identity.strength === first.strength);
+  const delivered = summary.rows.filter(row => row.delivered).length;
+  const allWaiting = summary.rows.every(row => row.awaitingDelivery);
+  return <>
+    <div className="delegation-summary-head">
+      {shared ? <DockModel identity={first} /> : <strong>子会话</strong>}
+      <span className="delegation-count">已回传 <b>{delivered}</b> / {entries.length}</span>
+    </div>
+    {entries.map(({ row, identity }) => {
+      const status = row.tone === "attention" ? row.session?.status : undefined;
+      const action = status === "awaiting-answer" ? "查看问题" : status === "awaiting-review" ? "查看审阅" : status === "awaiting-approval" ? "查看确认" : null;
+      const Icon = row.awaitingDelivery ? CircleCheck : row.tone === "success" ? CheckCheck : row.tone === "running" ? Clock3
+        : row.tone === "error" ? CircleAlert : row.tone === "attention" ? CircleHelp : CircleMinus;
+      const label = row.awaitingDelivery ? "待接收" : action ?? row.status;
+      return <button type="button" key={row.item.id} className="delegation-entry" disabled={!row.session}
+        title={`${identity.title} · ${row.status}`} data-tone={row.awaitingDelivery ? "success" : row.tone}
+        onClick={() => onOpen(row.item.childSessionId)}>
+        <Icon size={17} strokeWidth={1.9} aria-hidden="true" />
+        <span className="delegation-identity">
+          <strong>{identity.title}</strong>
+          {!shared && <DockModel identity={identity} />}
+        </span>
+        <span className={allWaiting ? "delegation-live" : "delegation-label"}>{allWaiting ? row.status : label}</span>
+        {row.session && <span className="delegation-chevron" aria-hidden="true"><IconChevronRight /></span>}
+      </button>;
+    })}
+  </>;
+}
+
+export function DelegationDock({ summary, profiles, onOpen }: DockProps) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const delivered = summary.rows.filter((row) => row.delivered).length;
-  const first = summary.rows[0];
-  const sharedStatus = first && summary.rows.length > 1 && summary.rows.every(row => row.status === first.status);
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    // Close on the completed click so a child action or the composer still receives it.
+    // Inside the list, wait for the row action to run before unmounting its button.
     const dismiss = (event: MouseEvent) => {
-      if (trigger.current && !event.composedPath().includes(trigger.current)) setOpen(false);
+      if (event.target instanceof Node && !trigger.current?.contains(event.target) && !list.current?.contains(event.target)) setOpen(false);
     };
     document.addEventListener("click", dismiss, true);
     return () => document.removeEventListener("click", dismiss, true);
@@ -90,22 +131,10 @@ export function DelegationDock({ summary, profiles, onOpen }: { summary: Delegat
   }}>
     <span className="delegation-live" role="status" aria-atomic="true">{summary.label}</span>
     <button ref={trigger} type="button" className="delegation-toggle" data-testid="delegation-summary" data-tone={summary.tone} aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
-      <IconBranch />{summary.label}<span aria-hidden="true">{open ? <IconChevronDown /> : <IconChevronUp />}</span>
+      <Layers size={16} strokeWidth={1.7} aria-hidden="true" />{summary.label}<span aria-hidden="true">{open ? <IconChevronDown /> : <IconChevronUp />}</span>
     </button>
-    <div id={listId} className="delegation-summary" data-testid="delegation-summary-list" data-shared={sharedStatus || undefined} hidden={!open}>
-      <div className="delegation-summary-head">
-        <strong>子会话进度</strong>
-        {sharedStatus && <Status row={first} />}
-        <span>已回传 {delivered} / {summary.rows.length}</span>
-      </div>
-      {summary.rows.map((row) => <div className="delegation-summary-line" key={row.item.id}>
-        <button type="button" className="delegation-entry" disabled={!row.session} onClick={() => onOpen(row.item.childSessionId)}>
-          <Identity row={row} profiles={profiles} dock />
-          {!sharedStatus && <Status row={row} />}
-          <span className="delegation-chevron" aria-hidden="true"><IconChevronRight /></span>
-        </button>
-        {row.session && (row.session.status === "awaiting-answer" || row.session.status === "awaiting-review" || row.session.status === "awaiting-approval") && <button className="delegation-review" type="button" onClick={() => onOpen(row.item.childSessionId)}>{row.session.status === "awaiting-answer" ? "查看问题" : row.session.status === "awaiting-review" ? "查看审阅" : "查看确认"}</button>}
-      </div>)}
+    <div ref={list} id={listId} className="delegation-summary" role="group" aria-label="子会话进度" data-testid="delegation-summary-list" hidden={!open} onClick={() => setOpen(false)}>
+      {open && <DockEntries summary={summary} profiles={profiles} onOpen={onOpen} />}
     </div>
   </div>;
 }

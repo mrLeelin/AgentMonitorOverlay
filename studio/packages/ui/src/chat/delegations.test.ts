@@ -15,6 +15,15 @@ const report: Extract<SessionItem, { type: "user" }> = {
 };
 
 describe("delegated session progress", () => {
+  it("only marks successful pending children as finished, even when a failure is queued", () => {
+    const children = [child("code", "idle"), child("active", "running"), child("question", "awaiting-answer"), child("failure", "error"), child("done", "idle")];
+    const failed = { ...report, id: "failed", delivery: "held" as const, delegationReport: { ...report.delegationReport!, childSessionId: "failure", outcome: "failed" as const } };
+    const progress = delegationProgress([...children.map(c => record(c.id)), report, failed], parent, children);
+    expect(progress.summary?.rows.map(r => [r.status, r.awaitingDelivery, r.delivered])).toEqual([
+      ["已回传", false, true], ["运行中", false, false], ["待你回答", false, false], ["出错", false, false], ["已完成 · 等待主会话接收", true, false],
+    ]);
+  });
+
   it("keeps delivered siblings together while other children finish and clears the summary after processing", () => {
     const children = [child("code", "idle"), child("animation", "running")];
     const records = [record("code"), record("animation")];
