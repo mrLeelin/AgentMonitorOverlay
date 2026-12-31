@@ -106,21 +106,81 @@
 .ro-mask {background:#0e293a24}
 .robot-office .ro-panel {position:absolute;right:14px;top:14px;bottom:14px;width:min(365px,94%);padding:17px 19px;background:#fbfdff;overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;box-shadow:0 15px 44px #122e4033}
 .ro-heading,.ro-group {justify-content:space-between;border-bottom:1px solid #dfebef;padding:4px 0}
-.ro-panel h2 {font-size:18px;line-height:1.5}
-.ro-panel h2 small {margin-left:auto;white-space:nowrap;font-size:12px}
 .ro-panel h3 {font-size:14px;margin:17px 0 9px}
 .ro-panel p {white-space:pre-wrap;color:#4d6678;font-size:13px;line-height:1.7}
-.ro-panel .task-models {--text:#1a3648;--text-dim:#385468;--bg-header:#e8f0f5;--border:#cadbe5;max-width:100%;flex-wrap:wrap}
 .ro-panel .ro-wide {background:#dfeef2;width:100%;margin:12px 0}
 .ro-panel .ro-member {width:100%;justify-content:flex-start;padding:8px}
 .ro-member small {margin-left:auto}
 .ro-choices {flex-wrap:wrap}
-.ro-panel .ro-choices button,.ro-card button,.ro-empty button {background:#e7f1f6}
-.ro-panel .ro-choices button[aria-pressed=true] {background:#17394d;color:white}
+.ro-empty button {background:#e7f1f6}
 .ro-group button:last-child {flex:none}
-.ro-card {padding:14px;background:#edf4f7;border-radius:12px;margin:16px 0}
+.robot-office .ro-panel[data-person] {
+  --profile-ink:#2e3049;--profile-sub:#5c6078;--profile-action:#4f4b82;--profile-tint:#f0eef9;--profile-rule:#e5e5ee;
+  display:flex;flex-direction:column;bottom:auto;max-height:calc(100% - 28px);overflow:hidden;padding:0;border:0;
+  color:var(--profile-ink);background:white;font-size:13px;line-height:1.55;
+}
+.ro-panel[data-person] .ro-heading {
+  flex:none;height:103px;box-sizing:border-box;align-items:flex-start;padding:11px 12px 0 16px;
+  background:#d2bfab center/cover no-repeat;border:0;color:#2f3544;
+}
+.ro-panel[data-person] .ro-heading :is(strong,button) {display:flex;align-items:center;gap:6px;background:#fffdf4ed;border-radius:20px}
+.ro-panel[data-person] .ro-heading strong {font-size:12px;padding:5px 10px}
+.ro-panel[data-person] .ro-heading button {width:32px;height:32px;padding:0}
+.ro-panel[data-person] .ro-heading button:hover {background:white}
+.ro-profile {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c7c7d9 transparent;padding:0 20px 20px}
+.robot-office .ro-panel .ro-identity {position:relative;flex:none;flex-direction:column;align-items:flex-start;gap:6px;margin:-33px 20px 0;font-size:20px;line-height:1.4}
+.ro-identity .bot-avatar {border:4px solid white;box-sizing:border-box}
+.ro-identity small {position:absolute;right:0;top:45px;display:flex;align-items:center;gap:5px;border-radius:18px;padding:3px 8px;font-size:12px;color:#56616b;background:#eceff2}
+.ro-identity small::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.ro-identity [data-status=working] {background:#e2f4ea;color:#12644e}
+.ro-identity [data-status=help] {background:#fff1de}
+.ro-identity [data-status=review] {background:#e7f0ff}
+.ro-profile p {margin:6px 0 0;color:var(--profile-sub)}
+.ro-purpose {margin-top:4px;color:var(--profile-action)}
+.ro-purpose>* {overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.ro-purpose p {font-size:14px;line-height:1.78;margin-top:12px;-webkit-line-clamp:4}
+.ro-profile .ro-read {margin-top:10px;background:var(--profile-tint);color:var(--profile-action);width:100%;border-radius:8px}
+.ro-read svg:last-child {margin-left:auto;width:15px}
+.ro-card {margin:18px 0 0;padding:16px 0;border-block:1px solid var(--profile-rule)}
+.ro-card h3 {font-size:15px;margin:6px 0 4px}
+.ro-section-label,.ro-home,.ro-task-link {display:flex;align-items:center;gap:6px}
+.ro-card .ro-section-label {flex-wrap:wrap;font-size:12px;color:var(--profile-action);font-weight:600}
+.ro-profile :is(.ro-card,.ro-home) svg {width:15px;height:15px}
+.ro-task-link,.ro-home {justify-content:space-between;gap:10px;color:var(--profile-sub);margin-top:8px}
+.ro-task-link {font-size:12px}
+.ro-profile :is(.ro-task-link,.ro-home) button {padding:4px 0;gap:4px;color:var(--profile-action)}
+.ro-task-link button,.ro-home span {flex:none}
+.ro-profile .ro-choices {margin-top:6px}
+.ro-profile .ro-choices button {background:var(--profile-tint);padding:5px 9px}
+.ro-profile .ro-choices button[aria-pressed=true] {background:var(--profile-action);color:white}
+.ro-profile .task-models {--text:var(--profile-ink);--text-dim:var(--profile-sub);--primary:var(--profile-action);margin-top:8px;font-size:12px}
+.ro-profile :is(.task-models,.task-model-badge) {height:auto;overflow:visible;flex-wrap:wrap;padding:0;border:0;background:transparent;gap:6px}
+.ro-profile :is(.task-model-effort,.task-model-fast) {padding-left:6px;border-left:1px solid var(--profile-rule)}
+.ro-profile .task-model-fast svg {width:12px;height:12px}
+.ro-profile-actions {flex:none;display:grid;grid-template-columns:1fr 1.22fr 1fr;border-top:1px solid var(--profile-rule);padding:14px 18px;gap:8px}
+.ro-profile-actions button {padding:9px 3px;background:var(--profile-tint);color:var(--profile-action)}
+.ro-profile-actions button:last-child {background:var(--profile-action);color:white}
+.robot-office .ro-profile-actions button:last-child:hover:not(:disabled),.robot-office .ro-profile .ro-choices button[aria-pressed=true]:hover {background:#403c70}
 .ro-card img {width:100%;max-height:240px;object-fit:contain;border-radius:9px}
-.ro-card .employee-meter {display:flex;gap:6px;align-items:center;font-size:12px}
+.ro-card .employee-meter {margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12px}
+.ro-card progress {max-width:62px;accent-color:var(--profile-action)}
+.modal-backdrop.ro-reader-layer {padding:0;align-items:center;background:#0b1b2d60;backdrop-filter:none}
+.modal.ro-reader {width:640px;max-height:88vh;gap:0;padding:0;border:none;border-radius:17px;overflow:hidden;background:white;color:#233c4e}
+.ro-reader header {flex:none;display:flex;align-items:center;justify-content:space-between;padding:8px 12px 8px 20px;border-bottom:1px solid #e3e9ee;font-size:13px}
+.ro-reader header button {display:grid;place-items:center;border:0;border-radius:8px;background:none;color:inherit;width:32px;height:32px;cursor:pointer}
+.ro-reader header button:hover {background:#eef1f6}
+.ro-reader header svg {width:17px;height:17px}
+.ro-reader article {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#bdcbd6 transparent;padding:22px clamp(18px,4vw,40px) 34px;color:#46596b;font-size:15px;line-height:1.9;overflow-wrap:anywhere;user-select:text}
+.ro-reader article:focus-visible {outline-offset:-3px}
+.ro-reader .md,.ro-reader .md-list {gap:10px}
+.ro-reader .md-h {font-size:17px;line-height:1.55;color:#1d3448;font-weight:700;text-wrap:balance}
+.ro-reader .md-h1 {font-size:22px}
+.ro-reader .md-h:not(:first-child) {margin-top:12px}
+.ro-reader li::marker {color:#435f7b}
+@media(max-height:600px) {
+  .ro-panel[data-person] .ro-heading {height:84px}
+  .ro-profile-actions {padding-block:9px}
+}
 .ro-empty {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:14px;max-width:84%;padding:24px}
 @container office (max-width:1180px){
   .robot-office .ro-header {gap:10px}

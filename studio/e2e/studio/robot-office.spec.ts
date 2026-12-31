@@ -18,7 +18,7 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await page.clock.setFixedTime(new Date(2026,11,31,10));
     const bots: StudioBot[] = [];
     for (const [name, purpose, avatar] of [
-      ["晴天", "检查飞行界面", "F1"], ["小麦", "场景美术", "A1"], ["阿澈", "原画设计", "D1"],
+      ["晴天", "检查飞行界面", "F1"], ["小麦", "# 场景美术\n\n负责场景表现。\n\n## 交付\n\n- 检查光照\n- 核对配色", "A1"], ["阿澈", "原画设计", "D1"],
       ["枫叶", "玩法开发", "H1"], ["小鹿", "协调项目进展", "B1"], ["栗子", "核对交付证据", "P3"],
     ] as const) {
       bots.push(await api<StudioBot>("POST", "/api/bots", {
@@ -103,7 +103,17 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await page.waitForTimeout(1300);
     await capture("room");
     await button("查看工位 小麦").click();
+    const station = office.getByRole("dialog", { name: "机器人工位" });
+    const read = station.getByRole("button", { name: "阅读完整职责" });
+    await expect(station.locator(".ro-purpose p")).toHaveText("负责场景表现。");
     await capture("station");
+    await read.click();
+    const reader = page.getByRole("dialog", { name: "职责说明" });
+    await expect(reader.locator(".md-h")).toHaveText(["场景美术", "交付"]);
+    await expect(reader.getByRole("listitem")).toHaveText(["检查光照", "核对配色"]);
+    await page.keyboard.press("Escape");
+    await expect(reader).toHaveCount(0);
+    await expect(read).toBeFocused();
     await page.keyboard.press("Escape");
     await button("全景").click();
     await button("团队与工位").click();
@@ -212,6 +222,8 @@ test("3D 办公室按需启用，重叠群成员只有一个主工位，停用�
     await expect(office.locator('button[aria-label="查看工位 晴天"]')).toHaveCount(1);
     await button("团队与工位").click();
     await office.locator(".ro-member").filter({hasText:"晴天"}).click();
+    await expect(station.locator(".ro-purpose p")).toHaveText("检查飞行界面");
+    await expect(read).toHaveCount(0);
     const choice = office.locator(".ro-choices button[aria-pressed=false]");
     const changed = await choice.innerText();
     await choice.click();

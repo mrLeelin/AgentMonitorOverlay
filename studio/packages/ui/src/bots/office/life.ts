@@ -7,10 +7,26 @@ export function officeTime(hour:number){
 
 // A cosmetic trait follows the bot, even when it changes teams or seats.
 const traits=["喜欢独处","喜欢串门","喜欢庆祝"] as const;
-export function personality(id:string){
+function botHash(id:string){
   let hash=0;
   for(const char of id)hash=(hash*31+char.charCodeAt(0))>>>0;
-  return traits[hash%traits.length]!;
+  return hash;
+}
+export function personality(id:string){
+  return traits[botHash(id)%traits.length]!;
+}
+
+// 名单按名字展示，封面按稳定的 ID 顺序抽取，改名和状态刷新不洗牌。每轮用完再重复。
+export function officeCovers(ids:readonly string[],covers:readonly string[]){
+  const result=new Map<string,string>();
+  if(!covers.length)return result;
+  const remaining:string[]=[];
+  for(const id of [...ids].sort()){
+    if(!remaining.length)remaining.push(...covers);
+    const index=botHash(id)%remaining.length;
+    result.set(id,remaining.splice(index,1)[0]!);
+  }
+  return result;
 }
 
 export const milestones=[1,5,10,25,50,100,500,1000];

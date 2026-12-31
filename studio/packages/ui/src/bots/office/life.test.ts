@@ -1,7 +1,17 @@
 import { expect, it } from "vitest";
-import { companyProgress, newWinners, officeTime, personality } from "./life.js";
+import { companyProgress, newWinners, officeCovers, officeTime, personality } from "./life.js";
 import { mealGroup, planTrips, roomsFor, type Resident } from "./layout.js";
 
+it("工位封面每轮不重复，名单重排和重开后仍跟随本人",()=>{
+  const ids=["a","d","g","j","m","p","s"];
+  const covers=["cat","lounge","desk"];
+  const assigned=officeCovers(ids,covers);
+  expect(officeCovers([...ids].reverse(),covers)).toEqual(assigned);
+  expect(officeCovers(ids,covers)).toEqual(assigned);
+  for(const start of [0,3])expect(new Set(ids.slice(start,start+3).map(id=>assigned.get(id)))).toEqual(new Set(covers));
+  expect(covers).toContain(assigned.get("s"));
+  expect(officeCovers(ids,[]).size).toBe(0);
+});
 it("本地时间进入午餐和夜班，整点后退出",()=>{
   expect([5,6,11,12,13,17,21,22,23].map(h=>officeTime(h).light)).toEqual(["night","morning","morning","morning","morning","sunset","sunset","night","night"]);
   expect([11,12,13].map(h=>officeTime(h).lunch)).toEqual([false,true,false]);

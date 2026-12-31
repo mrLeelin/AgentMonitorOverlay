@@ -1,10 +1,10 @@
 import { movableDialog } from "../../lib/dialogMove.js";
 import { shellColor } from "./robot.js";
 import { bays, bossZone, cafeZone, galleryZone, seatsPerBay } from "./floor.js";
-import { companyProgress, officeTime, personality } from "./life.js";
+import { companyProgress, officeCovers, officeTime, personality } from "./life.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BotGroup, StudioBot } from "@amo-studio/protocol";
-import { ArrowLeft, ArrowUpRight, Building2, Cat, ChevronRight, Clock, Footprints, Layers, Monitor, Moon, Plus, Power, ScanFace, Sun, Sunset, Tags, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Building2, Cat, ChevronRight, ClipboardCheck, Clock, Footprints, Layers, ListChecks, MapPin, MessageCircle, Monitor, Moon, Plus, Power, ScanFace, Sun, Sunset, Tags, Users, X } from "lucide-react";
 import type { ViewContext } from "../../shell/views.js";
 import { call, type HostLink } from "../../host/client.js";
 import { useLiveResource } from "../../host/live.js";
@@ -20,6 +20,7 @@ import { openStation } from "../botSurface.js";
 import { activeDiscussion, breakGroup, encodeLayout, mealGroup, planTrips, roomsFor, type BreakGroup, type Discussion, type Resident } from "./layout.js";
 import { mountScene, type SceneState } from "./scene.js";
 import { useOfficeEvidence } from "./evidence.js";
+import { OfficePurpose } from "./OfficePurpose.js";
 import "./office.css";
 
 type Props = {
@@ -27,6 +28,7 @@ type Props = {
   bots: readonly StudioBot[]; exit(): void;
 };
 const slotOrder = [1,0,2,4,3,5];
+const covers=Object.values(import.meta.glob<string>("./office-*.webp",{eager:true,query:"?url&no-inline",import:"default"}));
 const face = (bot:StudioBot,size=24) => <BotAvatar botId={null} avatar={bot.avatar} name={bot.name} size={size}/>;
 const homeKey = (id:string) => "amo.office.home."+id;
 function preferred(id:string) {
@@ -163,6 +165,9 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
   const focus=residents.find(r=>r.id===follow)??residents.find(r=>r.status==="help"||r.review)??residents[0];
   const structure=JSON.stringify([page,names,residents.map(r=>[r.id,r.slot])]);
   const person=selected?directory.get(selected)?.bot:undefined;
+  const coverByBot=useMemo(()=>officeCovers(bots.map(bot=>bot.id),covers),[bots]);
+  const cover=person&&coverByBot.get(person.id);
+  const memberships=person?groups.filter(g=>g.memberIds.includes(person.id)):[];
   const card=person&&work(person.id),task=card&&tasks.get(card.taskId);
   const proof=useOfficeEvidence(link,connected&&homes?task:undefined);
   const panel=!!person||drawer||!!editing;
@@ -338,33 +343,47 @@ export default function RobotOffice({context,rows,bots,groups,exit}:Props) {
       </div>
     </>}
     {(person||drawer)&&<><div className="ro-mask" onClick={close}/>
-      <aside ref={movableDialog} className="ro-panel" role="dialog" aria-label={person?"机器人工位":"团队与工位"}>
-        <div data-dialog-grip="" className="ro-heading"><strong>{person?"机器人工位":filter?statusLabels[filter]:"团队与工位"}</strong><button autoFocus aria-label="关闭面板" onClick={close}><X/></button></div>
-        {person?<><h2>{face(person,38)}{person.name}<small>{statusLabels[directory.get(person.id)!.status]}</small></h2>
-          <p>{person.purpose||"暂无职责说明"}</p>
-          <p className="ro-trait">办公室性格 · {personality(person.id)}</p>
-          <TaskModelPill model={modelBadge({profileId:person.profileId,options:{model:person.model??undefined,effort:person.effort??undefined,fast:person.fast??undefined}},state.profiles)}/>
-          <h3>主工位</h3>
-          <div className="ro-choices">
-            {groups.filter(g=>g.memberIds.includes(person.id)).map(g=><button key={g.id} aria-pressed={homes?.get(person.id)===g.id}
-              onClick={()=>choose(person.id,g.id)}>{g.name}</button>)}
-            {!groups.some(g=>g.memberIds.includes(person.id))&&"公共办公区"}
+      <aside key={person?.id} ref={movableDialog} className="ro-panel" data-person={person?"":undefined} role="dialog" aria-label={person?"机器人工位":"团队与工位"}>
+        <div data-dialog-grip="" className="ro-heading" style={cover?{backgroundImage:`url("${cover}")`}:undefined}>
+          <strong>{person?<><Monitor/>机器人工位</>:filter?statusLabels[filter]:"团队与工位"}</strong>
+          <button autoFocus aria-label="关闭面板" onClick={close}><X/></button>
+        </div>
+        {person?<>
+          <h2 className="ro-identity">{face(person,68)}{person.name}<small data-status={directory.get(person.id)!.status}>{statusLabels[directory.get(person.id)!.status]}</small></h2>
+          <div className="ro-profile">
+            <OfficePurpose source={person.purpose}/>
+            <section className="ro-card">
+              <div className="ro-section-label"><ClipboardCheck/>当前任务{card&&<WorkProgress card={card}/>}</div>
+              {card?<>
+                <h3>{card.title}</h3><p>{stepText(card)}</p>
+                {proof.loading&&<p>正在核对交付版本…</p>}
+                {proof.image&&<img src={proof.image} alt="当前交付的图片快照"/>}
+                {proof.summary&&<p><b>交付说明</b>　{proof.summary}</p>}
+                {proof.verification&&<p><b>验证记录</b>　{proof.verification}</p>}
+                <div className="ro-task-link">
+                  <span>{card.project} · {card.status} <RunClock card={card}/></span>
+                  {task&&<button onClick={()=>setView({kind:"task",taskId:task.id,back:{kind:"bots"},nav:Date.now()})}>打开原任务<ArrowUpRight/></button>}
+                </div>
+              </>:<p>暂无可展示的负责卡片</p>}
+            </section>
+            <div className="ro-home">
+              <span className="ro-section-label"><MapPin/>主工位</span>
+              <button aria-label="查看团队与工位" title="查看团队与工位" onClick={()=>list()}>
+                {memberships.length>1?"团队与工位":memberships[0]?.name??"公共办公区"}<ChevronRight/>
+              </button>
+            </div>
+            {memberships.length>1&&<div className="ro-choices">
+              {memberships.map(g=><button key={g.id} aria-pressed={homes?.get(person.id)===g.id}
+                onClick={()=>choose(person.id,g.id)}>{g.name}</button>)}
+            </div>}
+            <p className="ro-trait">办公室性格 · {personality(person.id)}</p>
+            <TaskModelPill model={modelBadge({profileId:person.profileId,options:{model:person.model??undefined,effort:person.effort??undefined,fast:person.fast??undefined}},state.profiles)}/>
           </div>
-          {card?<section className="ro-card">
-            <small>{card.project} · {card.status} <RunClock card={card}/></small>
-            <h3>{card.title}</h3><WorkProgress card={card}/><p>{stepText(card)}</p>
-            {proof.loading&&<p>正在核对交付版本…</p>}
-            {proof.image&&<img src={proof.image} alt="当前交付的图片快照"/>}
-            {proof.summary&&<p><b>交付说明</b>　{proof.summary}</p>}
-            {proof.verification&&<p><b>验证记录</b>　{proof.verification}</p>}
-            {task&&<button onClick={()=>setView({kind:"task",taskId:task.id,back:{kind:"bots"},nav:Date.now()})}>打开原任务<ArrowUpRight/></button>}
-          </section>:<p>暂无可展示的负责卡片</p>}
-          <div className="ro-choices">
+          <div className="ro-profile-actions">
             <button disabled={!available} onClick={()=>find(person.id)}><ScanFace/>跟拍</button>
-            <button onClick={()=>openStation(person.id,"待办与任务")}>全部工作</button>
-            <button disabled={!person.enabled} onClick={()=>setView({kind:"bots",botId:person.id,chat:"empty-home"})}>聊天</button>
+            <button onClick={()=>openStation(person.id,"待办与任务")}><ListChecks/>全部工作</button>
+            <button disabled={!person.enabled} onClick={()=>setView({kind:"bots",botId:person.id,chat:"empty-home"})}><MessageCircle/>聊天</button>
           </div>
-          <button className="ro-wide" onClick={()=>list()}>查看团队与工位</button>
         </>:<>
           {!filter&&<>
             <p>每位机器人只有一个主工位，可加入多个团队。未加入团队的机器人在公共办公区。走动与休息为动画，工作状态以名牌为准。</p>
