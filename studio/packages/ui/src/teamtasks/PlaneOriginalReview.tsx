@@ -6,7 +6,7 @@ import { Markdown } from "../lib/markdown.js";
 import { useWorkbenchEntry } from "../lib/features.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneUnityReview } from "./PlaneUnityReview.js";
-import { needsUnityEvidence } from "./unityEvidence.js";
+import { needsUnityEvidence, unityStage } from "./unityEvidence.js";
 import { planeIntegrateAction, PlaneRemoteNotice, usePlaneRemotePush } from "./PlaneRemotePush.js";
 
 const fields = { environment: "验证环境", tested: "已测操作、预期和实际结果", untested: "未测项目和原因", artifacts: "截图、GIF 或测试记录链接" };
@@ -71,14 +71,14 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, 
       }
     } finally { setBusy(false); }
   };
-  const reviewStatus = failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中"
+  const reviewStatus = failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? unityStage(review.unity?.current)
     : review.preserveLocal && review.state === "integrating" ? "远端推送待核对" : review.preserveLocal && review.state === "integrated" ? "已推送远端" : labels[review.state];
   const reviewTone = failedUnity || review.state === "blocked" ? "error" : review.state === "integrated" ? "ok" : "pending";
   // Only the job detail owns a preview. The review dialog already has its own player in the runtime tab.
   const replay = unity && showReplay && !!(review.unity?.current?.image || review.unity?.current?.video);
   const record = review.evidence ?? selfTest?.evidence;
   const findings = record ? <Evidence evidence={record} separateEnvironment={replay} method={replay && review.evidenceSource === "unity" ? review.unity?.current?.method : undefined} />
-    : commit && !selfTest && <p className="side-note">这版还没有实测记录。执行工作树的验证见交付记录。</p>;
+    : commit && !selfTest && !botVerifies && <p className="side-note">这版还没有实测记录。执行工作树的验证见交付记录。</p>;
   const heading = review.preserveLocal ? "独立验收" : "原工程验收";
   const version = <div className="plane-original-version">
     <div className="plane-original-review-title">

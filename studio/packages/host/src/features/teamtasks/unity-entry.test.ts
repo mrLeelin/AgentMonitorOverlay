@@ -16,7 +16,7 @@ function fixture() {
   const store = { getTask: () => ({}), getSession: () => ({ taskId: "root" }) };
   const host = { store, requireTeamTasks() {}, teamTasksEnabled: () => true,
     botLeads: { assertManagementSession: () => term },
-    orchestration: { deliveryDecisions: () => [], results: () => [result], recordPlaneBotVerification: record } };
+    orchestration: { singleOrderWorker: () => undefined, deliveryDecisions: () => [], results: () => [result], recordPlaneBotVerification: record } };
   const fixtures = { target, fixturePaths: ["Client/Assets/Spec/Tests"], assemblies: [], source: "gitignore" };
   const jobs = Object.assign(Object.create(PlaneBotJobs.prototype), {
     host, originalScope: () => scope, taskJob: () => ({ id: "job", item_data: "{}" }), canVerifyUnity: () => true,

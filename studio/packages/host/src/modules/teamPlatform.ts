@@ -81,6 +81,7 @@ export function create(host: ModuleFactoryHost<"teamPlatform">) {
       };
       host.orchestration.queuePlaneReturn = (id, result) => orderActive() && jobs.queueEngineeringReturn(id, result);
       host.orchestration.beginOrderUnity = (result, method, file) => orderActive() ? jobs.beginOrderUnity(result, method, file) : undefined;
+      jobs.prepareOrderDelivery = (task, session) => host.taskPlans.worktrees.prepareDelivery(task, session);
       jobs.reclaimExecution = (scope, result, eligible) => host.taskPlans.worktrees.reclaimPlaneExecution(new WorkOrder(host.store, scope), result, eligible);
       jobs.restoreExecution = (scope, result) => host.taskPlans.worktrees.restorePlaneExecution(new WorkOrder(host.store, scope), result);
       host.topics.restorePlaneWorktrees = async id => {

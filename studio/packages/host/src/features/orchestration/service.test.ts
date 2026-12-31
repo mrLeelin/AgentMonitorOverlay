@@ -685,6 +685,22 @@ describe("managed execution with read-only assistants", () => {
     expect(() => service.orchestration.review(manager.id, result.id, true, "通过")).not.toThrow();
   });
 
+  it("distinguishes an empty submission snapshot from legacy evidence when a helper returns from archive", () => {
+    const { manager, peer, finish, submit } = setup();
+    const report = finish("before-archive", false, "2025-01-01T00:00:00.000Z");
+    store.archiveSubtree(peer.id);
+    const previous = submit();
+    store.unarchiveSubtree(peer.id);
+    expect(() => submit()).toThrow(/有新回报/);
+    expect(() => service.orchestration.review(manager.id, previous.id, true, "核对")).toThrow(/有新回报/);
+    expect(previous.assistantReportIds).toEqual([]);
+    service.orchestration.review(manager.id, previous.id, false, "补验助手回报");
+    const revised = submit();
+    expect(revised.assistantReportIds).toEqual([report.id]);
+    expect(submit().id).toBe(revised.id);
+    expect(() => service.orchestration.review(manager.id, revised.id, true, "已补验")).not.toThrow();
+  });
+
   it("rejects changed evidence at acceptance, then allows return and resubmission", () => {
     const { manager, finish, submit } = setup();
     finish("t1");

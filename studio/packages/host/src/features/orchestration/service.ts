@@ -1037,7 +1037,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const report = original?.type === "user" && original.delivery !== "expired" ? original
         : this.store.findItems(owner.id, "user", { "delegationReport.childSessionId": s.id, "delegationReport.turnId": turn.turnId }, { newest: true, limit: 1 })[0];
       if (report?.type !== "user" || report.sessionId !== owner.id || report.delegationReport?.childSessionId !== s.id ||
-          report.delegationReport.turnId !== turn.turnId || report.delivery) return `协作会话「${name}」的最新回报尚未送达。请先结束本轮，等回报后再整合。投递失败请核对收件箱。`;
+          report.delegationReport.turnId !== turn.turnId || report.delegationReport.readInTurn || report.delivery) return `协作会话「${name}」的最新回报尚未送达。请先结束本轮，等回报后再整合。投递失败请核对收件箱。`;
       if (submitted && (submitted.assistantReportIds ? !submitted.assistantReportIds.includes(report.id) : report.createdAt > submitted.createdAt)) {
         return `协作会话「${name}」在提交后有新回报，请退回并核对后重新交付。`;
       }
@@ -1265,6 +1265,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
       const practiceUses = parsePracticeUses(this.store,current,sessionId,input?.practiceUses,acceptanceChecks);
+      if (previous?.state === "submitted" && previous.assistantReportIds && assistantReportIds.some(id => !previous.assistantReportIds!.includes(id)))
+        throw new HostError("conflict", "提交后有新回报，请由直属主控先退回，核对后重新交付。");
       if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || previous.state === "delivered" && previous.sessionId === sessionId || this.acceptedCurrent(current, previous, previous.id)) && !!previous.reportOnly === reportOnly && previous.summary === summary && previous.deliveryBody === deliveryBody && previous.verification === verification && previous.unityTestSource === (unityPlayModeTest ? input?.playModeFile : undefined) && previous.unityRequireFramework === unityRequireFramework && previous.unityPlayModeTest === unityPlayModeTest && previous.unityEditorMethod === unityEditorMethod && JSON.stringify(previous.unityAdditionalTests) === JSON.stringify(unityAdditionalTests) && JSON.stringify(previous.unityReuse) === JSON.stringify(unityReuse) && previous.unityReviewTaskId === unityReviewTaskId && JSON.stringify(evidenceChecks(previous.acceptanceChecks)) === JSON.stringify(evidenceChecks(acceptanceChecks)) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.practiceUses) === JSON.stringify(practiceUses) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "delivered") throw new HostError("conflict", "这版已交付，请先重新开始任务再提交新版。");
@@ -1337,7 +1339,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (policy.mode === "auto" && !next.botDelivery) next.autoFinish = filingMarker(saved);
       }
       if (unityReviewTaskId) next.unityReviewTaskId = unityReviewTaskId;
-      if (assistantReportIds.length) next.assistantReportIds = assistantReportIds;
+      // Empty is a real snapshot. Only legacy results fall back to the report creation time.
+      if (current.managerTaskId && !current.lead) next.assistantReportIds = assistantReportIds;
       next.effort = request ? request.effort ?? null : source.options.effort ?? (model === profile?.model ? profile?.reasoningEffort : undefined) ?? null;
       if (participatingBots.length) {
         const owner = submittedByLead ?? holder;
@@ -2443,6 +2446,23 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   resumePlaneReturn(taskId: Id, result: TaskResult): void {
     this.queue({ id: `i-${result.id}-return`, sourceTaskId: taskId, targetTaskId: taskId, direction: "user-return", resultId: result.id, text: returnNotice(result) });
     this.changed(taskId);
+  }
+
+  /** Return the exact accepted implementation together with a failed order. Never revoke an unrelated review. */
+  returnOrderImplementation(root: TaskResult, worker: TaskResult, reason: string) {
+    const order = this.results(root.taskId).at(-1), rows = this.results(worker.taskId), latest = rows.at(-1);
+    const task = this.requireTask(worker.taskId);
+    if (order?.id !== root.id || order.state !== "returned" || !order.planeBotVerification?.documentId ||
+        !order.planeWorkerResultIds?.includes(worker.id) || latest?.id !== worker.id || latest.state !== "accepted" ||
+        latest.reviewedBy !== "manager" || latest.managerTaskId !== root.taskId || task.managerTaskId !== root.taskId ||
+        task.archivedAt || task.lead || task.column !== "done" || this.hasOpenWork(task.id) ||
+        taskExecutionPermission(this.store, task.id) !== "workspace-write" || executionOwner(this.store, task.id)?.id !== worker.sessionId)
+      throw new HostError("conflict", "原实现卡已变化，不能自动退回。");
+    this.saveResults(task.id, [...rows.slice(0, -1), { ...latest, state: "returned", reviewedBy: "automation", reviewedByBot: undefined,
+      review: reason, updatedAt: new Date().toISOString() }]);
+    this.queue({ id: `i-${worker.id}-return`, sourceTaskId: root.taskId, targetTaskId: task.id, resultId: worker.id,
+      direction: "down", text: "【工单 Unity 实测失败】\n" + noticeData({ resultId: root.id, reason }) + "\n请在原执行树内核对并修复后重提，保留已通过项及原有隔离范围。" });
+    this.f.tasks.updateTask(task.id, { column: "doing" });
   }
 
   recordPlaneBotVerification(taskId: Id, resultId: Id, documentId: Id | undefined, failure?: string): void {

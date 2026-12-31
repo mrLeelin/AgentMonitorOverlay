@@ -6,6 +6,7 @@ import { Markdown } from "../lib/markdown.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { planeUnityArtifactUrl } from "./planeUnityArtifact.js";
 import { UnityPicture } from "./UnityPicture.js";
+import { unityProgressText } from "./unityEvidence.js";
 
 const playModePrefix = "UnityTests.PlayMode.";
 
@@ -203,7 +204,7 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
   const verdict = report && <div className="plane-unity-verdict" data-passed={report.passed}>
     <strong>
       {report.passed ? <CircleCheck size={22} aria-hidden="true" /> : <CircleX size={22} aria-hidden="true" />}
-      {!report.passed ? "机器人验收未通过" : pendingDecision && !preview ? "机器人验收通过，待人工最终验收" : "机器人验收通过"}
+      {!report.passed ? "Unity 验收未通过" : pendingDecision && !preview ? "主控复核通过，待人工最终验收" : "主控复核通过"}
     </strong>
     {topicId && <button type="button" className="btn-ghost small" aria-expanded={showingDoc} disabled={loadingDoc}
       onClick={() => showingDoc ? setDocument(null) : void openReport()}><FileText size={15} aria-hidden="true" />{loadingDoc ? "正在读取…" : showingDoc ? "收起验收文档" : "查看验收文档"}</button>}
@@ -216,8 +217,7 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
         <button type="button" className="btn-primary small" disabled={busy} onClick={() => void switchToBackground(current.id)}>本次改用后台</button>
       </>}
     </div> : <p className="side-note">请在「设置 → 插件管理 → Unity 验收」中恢复后台接单。</p>)}
-    {review.botVerification && !report && !needsAction && <p className="side-note plane-unity-wait" aria-live="polite">{current?.failureStage === "environment" ? "已保留本版候选，待环境恢复后重试。"
-      : current?.state === "failed" ? "本轮已结束，等待机器人处理失败结果。" : "等待机器人跑完游戏并生成验收文档。"}</p>}
+    {review.botVerification && !report && !needsAction && <p className="side-note plane-unity-wait" aria-live="polite">{unityProgressText(current)}</p>}
     {preview?.summary}
   </>;
   return <section className="plane-unity-review" aria-label="共享 Unity 验收">

@@ -4658,7 +4658,7 @@ async function singleUnityOrder() {
     return session!;
   }, waitOptions);
   const proposal = await proposeAsLead(host, store, lead.id, { summary: "验证补测", tasks: [{
-    title: "实现", permission: "workspace-write", firstMessage: "补齐实现",
+    title: "实现", permission: "workspace-write", firstMessage: "补齐实现", ownedPaths: [path, dir, dir + ".meta"],
     execution: { kind: "worktree", baseCommit: job.baseCommit!, sparsePaths: [path] },
   }] });
   const id = proposal.created![0]!.taskId;
@@ -4672,7 +4672,7 @@ async function singleUnityOrder() {
   return { host, jobs, store, root, job, temp, worker, lead, id, git, business, path, dir };
 }
 
-it.skipIf(process.platform !== "win32").each(["pass", "changed", "environment", "failure", "baseline", "nunit", "missing editor", "missing meta"])("runs a single order before lead review (%s)", async scenario => {
+it.skipIf(process.platform !== "win32").each(["pass", "changed", "environment", "failure", "baseline", "nunit", "missing editor", "missing meta", "rerun failure", "reject"])("runs a single order before lead review (%s)", async scenario => {
   const { host, jobs, store, root, job, temp, worker, lead, id, git, dir } = await singleUnityOrder();
   const file = dir + "/Probe.cs", method = "Client.Probe.Test", editor = join(temp, "Unity.exe");
   mkdirSync(join(worker.cwd!, dir), { recursive: true });
@@ -4693,6 +4693,7 @@ it.skipIf(process.platform !== "win32").each(["pass", "changed", "environment", 
   const submit = () => host.orchestration.submit(worker.id, "实现", "已预检", { acceptanceChecks: checks, playModeFile: file, playModeMethod: method });
   const leaf = submit();
   expect(leaf.earlyUnity?.state).toBe("pending");
+  expect((await jobs.forTask(root))?.activity?.earlyUnity?.state).toBe("pending");
   expect(submit().id).toBe(leaf.id);
   expect(() => host.orchestration.review(lead.id, leaf.id, true, "提前接收")).toThrow(/正在提前验收/);
   await expect(jobs.verifyUnityByBot(worker.id, { action: "status" })).rejects.toThrow();
@@ -4753,8 +4754,52 @@ it.skipIf(process.platform !== "win32").each(["pass", "changed", "environment", 
   finish(launches.length - 1, "ready");
   await vi.waitFor(() => expect(latest().earlyUnity, JSON.stringify(latest().earlyUnity)).toMatchObject({ state: "passed" }), wait);
   const early = latest().earlyUnity!;
+  expect((await jobs.forTask(root))?.activity?.earlyUnity).toMatchObject({ state: "passed", run: { state: "ready" } });
   expect(await jobs.verifyUnityByBot(lead.id, { action: "status" })).toMatchObject({ candidateId: early.candidateId, outcome: { id: early.runId, complete: true } });
   expect(latest().state).toBe("submitted");
+  if (["pass", "missing editor", "rerun failure", "reject"].includes(scenario)) {
+    const tools = amoToolsFor(host, { sessionId: lead.id });
+    const report = tools.find(tool => tool.name === "team_unity_verification")!;
+    const status = JSON.parse((await report.run({ action: "status" })).content[0]!.text);
+    expect(status.reportFields).toEqual({ resultId: leaf.id, runId: early.runId });
+    const args = { action: "report", resultId: leaf.id, runId: early.runId, passed: true, verdict: "已核对原卡和实测画面" };
+    expect((await report.run(args)).isError).toBe(true);
+    expect(latest().state).toBe("submitted");
+    const read = tools.find(tool => tool.name === "task_read_result")!;
+    await read.run({ resultId: leaf.id, section: "evidence" });
+    const decision = { ...args, videoRanges: [{ index: 1, first: 0, last: 0, observed: "面板正常" }] };
+    expect((await report.run({ ...decision, runId: "wrong-run" })).isError).toBe(true);
+    if (scenario === "reject") {
+      const no = await report.run({ ...args, passed: false, verdict: "实际画面缺少面板" });
+      expect(no.isError, no.content[0]?.text).not.toBe(true);
+      expect(latest()).toMatchObject({ state: "returned", review: "实际画面缺少面板" });
+      expect(host.orchestration.results(root)).toHaveLength(0);
+      return;
+    }
+    if (scenario === "rerun failure") appendFileSync(editor, "changed version");
+    const reply = await report.run(decision);
+    expect(reply.isError, reply.content[0]?.text).not.toBe(true);
+    expect(latest().state).toBe("accepted");
+    const delivery = host.orchestration.results(root).at(-1)!;
+    expect(delivery.planeWorkerResultIds).toEqual([leaf.id]);
+    if (scenario === "rerun failure") {
+      await vi.waitFor(() => expect(launches).toHaveLength(2), wait);
+      expect(host.orchestration.results(root).at(-1)?.planeBotVerification?.documentId).toBeUndefined();
+      writeFileSync(join(launches[1]!, "status.json"), JSON.stringify({ state: "failed", message: "Fixture failed at " + file + ":72" }));
+      await vi.waitFor(() => expect(latest()).toMatchObject({ state: "returned", reviewedBy: "automation" }), wait);
+      expect(host.orchestration.results(root).at(-1)?.state).toBe("returned");
+      expect(store.getTask(id)?.column).toBe("doing");
+      await vi.waitFor(() => expect(store.findItems(worker.id, "user").filter(row => row.type === "user" && row.text.includes(file + ":72"))).toHaveLength(1), wait);
+      return;
+    }
+    await vi.waitFor(() => expect(host.orchestration.results(root).at(-1)?.planeBotVerification?.documentId).toBeTruthy(), wait);
+    expect(reviews.latestRun(job.jobId!, root, delivery.id)?.id).toBe(early.runId);
+    expect(store.listTopicDocs(job.topicId!)).toHaveLength(1);
+    expect(store.getKv("plane-unity.lead-decision:" + delivery.id)).toBeFalsy();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(store.findItems(lead.id, "user").filter(item => item.id.startsWith("plane-unity-notice:" + delivery.id))).toHaveLength(0);
+    return;
+  }
   await vi.waitFor(() => host.orchestration.reviewAsync(lead.id, leaf.id, true, "已复核"), wait);
   if (scenario === "changed") appendFileSync(editor, "new editor");
   if (scenario === "baseline") git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "target advanced");

@@ -159,7 +159,8 @@ export type PlaneBotJob = {
   pendingOperation?: true;
   unityEnvironment?: { runId: string; message: string };
   unityFailure?: { runId: string; message: string };
-  activity?: { startedAt: string; workers: PlaneWorkerActivity[]; consecutiveFailures: number };
+  activity?: { startedAt: string; workers: PlaneWorkerActivity[]; consecutiveFailures: number;
+    earlyUnity?: { state: "pending" | "passed" | "failed" | "blocked" | "deferred"; run?: Pick<PlaneUnityRun, "state" | "waitReason" | "failureStage"> } };
   archiveReason?: PlaneBotArchiveReason;
   /** Managed tasks with a native prompt or personal operation covered by this work item's reminder. */
   requestTaskIds?: string[];

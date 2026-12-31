@@ -16,6 +16,7 @@ import { revealInExplorer } from "../lib/openin.js";
 import { useSettings } from "../settings/useSettings.js";
 import { WorktreeSettingsPending } from "../settings/worktreeSettings.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
+import { earlyStage, unityProgressText, unityStage } from "./unityEvidence.js";
 import { AcceptanceChecks } from "../task/AcceptanceChecks.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
@@ -37,7 +38,7 @@ function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStag
   return job.state === "failed" && (job.failureStage === "writeback" || !job.failureStage && (taskDone || job.error === "不支持的工作项操作"));
 }
 
-export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "systemPauseReason" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "awaitingRequester" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "rootTaskId" | "delivery"> & { reportOnly?: true }, taskDone = false): string {
+export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "systemPauseReason" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "awaitingRequester" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "rootTaskId" | "delivery" | "activity" | "originalReview"> & { reportOnly?: true }, taskDone = false): string {
   const archiveReason = planeBotArchiveReason(job);
   if (archiveReason === "requester-confirmed") return "发起人已验收通过，可以归档";
   if (archiveReason === "done") return "猩球原单已完成，可以归档";
@@ -56,7 +57,13 @@ export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "systemPauseReas
   if (planeBotNeedsReplan(job)) return "项目基准已变化，需要重新分析";
   if (job.unityEnvironment) return "Unity 验收环境异常，待处理";
   if (job.unityFailure && job.state === "awaiting-user") return "验收未通过，等待答复";
-  if (job.unityFailure && job.state === "executing") return "验收未通过，机器人正在返工";
+  if (job.state === "executing") {
+    const progress = earlyStage(job.activity?.earlyUnity);
+    if (progress) return progress;
+    const unity = job.originalReview?.unity;
+    if (job.delivery?.state === "submitted" && unity?.botVerification && !unity.botReport) return unityStage(unity.current);
+    if (job.unityFailure) return "Unity 测试未通过";
+  }
   if (job.unityFailure && job.state === "failed") return "Unity 验收未通过";
   if (job.manualIntake && job.state === "review") return "请到工程中验收";
   if (job.manualIntake && job.state === "executing") return "机器人正在处理";
@@ -297,7 +304,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
       : review.unity?.blocked ? { tone: "error" as const, text: review.unity.blocked, action: "查看诊断与日志" }
       : review.unity?.current?.waitReason === "foreground" ? { tone: "pending" as const, text: "当前验收需要隔离工程，请确认本次是否改用后台。", action: "选择验收方式" }
       : review.unity?.current?.waitReason === "paused" ? { tone: "pending" as const, text: "后台 Unity 已暂停接单，请在插件中恢复。", action: "查看详情" }
-      : review.unity?.botVerification && !review.unity.botReport?.passed ? { tone: "pending" as const, text: "机器人正在共享 Unity 工程中跑测并生成验收文档…", action: "查看运行进度" }
+      : review.unity?.botVerification && !review.unity.botReport && review.state === "ready" ? { tone: "pending" as const, text: unityProgressText(review.unity.current), action: "查看运行进度" }
       : review.state === "blocked" || review.state === "stale" ? { tone: "error" as const, text: review.message || "验收版本需要重新准备。", action: "前往处理" }
       : review.selfTest?.state === "running" ? { tone: "pending" as const, text: "Bot 正在隔离目录自动验证这版提交…", action: "查看详情" }
       : (review.selfTest?.state === "failed" || review.selfTest?.state === "blocked") ? { tone: "error" as const, text: review.selfTest.message || "Bot 自测未通过。", action: "查看详情" }

@@ -3,7 +3,32 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { PlaneUnityRun } from "@amo-studio/protocol";
 import { PlaneUnityReview, visualTestEntry } from "./PlaneUnityReview.js";
-import { needsUnityEvidence } from "./unityEvidence.js";
+import { earlyStage, needsUnityEvidence, unityStage } from "./unityEvidence.js";
+import { PlaneJobActivity } from "./PlaneJobActivity.js";
+import type { PlaneBotJob } from "@amo-studio/protocol";
+
+it("distinguishes startup, actual testing and the lead review in current and early deliveries", () => {
+  const current: PlaneUnityRun = { id: "run", resultId: "r", commit: "abc", item: "测试", editor: "", seconds: 20, state: "opening" };
+  for (const [state, label, message] of [
+    ["opening", "正在启动 Unity", "测试尚未开始"],
+    ["playing", "Unity 自动测试中", "Unity 正在执行测试用例"],
+    ["ready", "等待主控复核", "主控复核后自动生成验收报告"],
+  ] as const) {
+    const run = { ...current, state };
+    expect(unityStage(run)).toBe(label);
+    const html = renderToStaticMarkup(createElement(PlaneUnityReview, {
+      link: { url: "", token: "" }, review: { current: run, history: [], botVerification: true },
+      taskId: "t", resultId: "r", available: true, pendingDecision: false, onUpdate() {},
+    }));
+    expect(html).toContain(message);
+    expect(html).not.toContain("机器人验收中");
+    const job = { state: "executing", activity: { startedAt: new Date().toISOString(), workers: [], consecutiveFailures: 0,
+      earlyUnity: { state: state === "ready" ? "passed" : "pending", run } } } satisfies Pick<PlaneBotJob, "state" | "activity">;
+    for (const compact of [true, false]) expect(renderToStaticMarkup(createElement(PlaneJobActivity, { job, compact }))).toContain(label);
+  }
+  expect(unityStage({ state: "queued", waitReason: "preflight" })).toBe("正在预检测试入口");
+  expect(earlyStage({ state: "blocked", run: { state: "failed", failureStage: "environment" } })).toBe("Unity 环境受阻");
+});
 
 it("only accepts PlayMode NUnit entries and adds the launcher prefix once", () => {
   const qualified = "UnityTests.PlayMode.Tests.Fixture.Sample";
