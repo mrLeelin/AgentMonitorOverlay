@@ -41,7 +41,7 @@ export async function otherWindow(studio: Studio): Promise<Page> {
   return page;
 }
 
-export function holdRequest(page: Page, path: string, method: "POST" | "PUT" = "POST") {
+export function holdRequest(page: Page, path: string, method: "GET" | "POST" | "PUT" = "POST") {
   let arrive!: (route: Route) => void;
   let held = false;
   const arrived = new Promise<Route>((resolve) => { arrive = resolve; });

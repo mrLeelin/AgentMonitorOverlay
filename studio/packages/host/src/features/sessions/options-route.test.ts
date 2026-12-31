@@ -68,16 +68,17 @@ describe("session options over HTTP", () => {
   it("keeps Fast on and off with the session, clears it with null, and refuses other values", async () => {
     const ws = (await api<Workspace>("POST", "/api/workspaces", { path: join(root, "ws") })).data;
     const { session } = (await api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "t", workspaceId: ws.id, firstSession: { profileId: GPT, options: { fast: true } } })).data;
-    expect(session.options).toEqual({ fast: true });
+    const inherited = { permission: "full-auto", executionMode: "full", followsTask: true };
+    expect(session.options).toEqual({ ...inherited, fast: true });
     const path = `/api/sessions/${session.id}/options`;
 
-    expect((await api<Session>("PATCH", path, { effort: "low" })).data.options).toEqual({ fast: true, effort: "low" });
-    expect((await api<Session>("PATCH", path, { fast: false })).data.options).toEqual({ fast: false, effort: "low" });
+    expect((await api<Session>("PATCH", path, { effort: "low" })).data.options).toEqual({ ...inherited, fast: true, effort: "low" });
+    expect((await api<Session>("PATCH", path, { fast: false })).data.options).toEqual({ ...inherited, fast: false, effort: "low" });
     // Kept in the database.
     const reopened = new Store(join(root, "studio.db"));
-    expect(reopened.getSession(session.id)!.options).toEqual({ fast: false, effort: "low" });
+    expect(reopened.getSession(session.id)!.options).toEqual({ ...inherited, fast: false, effort: "low" });
     reopened.close();
-    expect((await api<Session>("PATCH", path, { fast: null })).data.options).toEqual({ effort: "low" });
+    expect((await api<Session>("PATCH", path, { fast: null })).data.options).toEqual({ ...inherited, effort: "low" });
     expect((await api("PATCH", path, { fast: "yes" })).status).toBe(400);
   });
 

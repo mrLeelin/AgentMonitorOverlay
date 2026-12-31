@@ -103,7 +103,11 @@ export class TasksFeature extends Feature<TaskDependencies> {
    * explicit reopen or actual managed work restarts it (2026-11-17). Workers still reopen on a work turn.
    */
   watchColumns(): void {
-    for (const s of this.store.listSessions()) this.movingBefore.set(s.id, sessionMoving(s));
+    const archived = new Set<Id>();
+    for (const s of this.store.listSessions()) {
+      this.movingBefore.set(s.id, sessionMoving(s));
+      if (s.archivedAt) archived.add(s.id);
+    }
     const managers = new Map(this.store.listTasks().map((t) => [t.id, t.managerTaskId]));
     this.host.observe((e) => {
       if (e.type === "task.upserted") {
@@ -125,6 +129,12 @@ export class TasksFeature extends Feature<TaskDependencies> {
       this.movingBefore.set(s.id, moving);
       const purpose = currentMessagePurpose(this.store, s.id);
       const task = s.taskId ? this.store.getTask(s.taskId) : undefined;
+      // Archiving or restoring a main session can change both the execution owner and its active helpers.
+      if (s.kind === "main" && archived.has(s.id) !== !!s.archivedAt) {
+        if (s.archivedAt) archived.add(s.id);
+        else archived.delete(s.id);
+        if (task?.managerTaskId && !task.lead && !task.archivedAt) this.restoreWorkerReports(task);
+      }
       // Root leads only coordinate: a normal question arrives as work too. Starting that conversation is not
       // evidence of new work. Child/ownership/dependency changes still reopen the tree through their own events.
       const final = task?.lead && !task.managerTaskId ? this.latestDelivery(task.id) : undefined;
@@ -840,9 +850,24 @@ export class TasksFeature extends Feature<TaskDependencies> {
       if (treeAfter && treeAfter.id !== treeBefore) keepStartedInPlace(this.store, [task, ...underIncludingArchived(this.store, id)]);
       // A top lead that has not run yet moved to another project: its own project's tree follows it.
       if (movingProject) this.moveLeadHome?.(id);
+      if (reassigning && task.managerTaskId && !task.lead) this.restoreWorkerReports(task);
       return task;
     };
     return reassigning || clean.topicId !== undefined || startingTopicTask || movingProject ? this.host.transaction(update) : update();
+  }
+
+  /** Managed submissions require actual inbox delivery. Requeue just the receipt checked for each current helper. */
+  private restoreWorkerReports(task: Task): void {
+    const owner = executionOwner(this.store, task.id);
+    if (!owner) return;
+    for (const child of this.store.listSessions({ taskId: task.id })) {
+      if (child.startedBy !== owner.id || child.reportTo !== owner.id || child.archivedAt || child.holderRetired) continue;
+      const [turn] = this.store.findItems(child.id, "turn", {}, { newest: true, limit: 1 });
+      if (turn?.type !== "turn" || turn.state !== "completed") continue;
+      const item = this.store.getItem(`i-delegation-report-${child.id}-${turn.turnId}`);
+      if (item?.type !== "user" || item.sessionId !== owner.id || item.delivery || !item.delegationReport?.readInTurn) continue;
+      this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, delivery: "held", delegationReport: { ...item.delegationReport, readInTurn: undefined } }) });
+    }
   }
 
   /** Archive live descendants before their managers. Session shutdown can yield to a transfer. */

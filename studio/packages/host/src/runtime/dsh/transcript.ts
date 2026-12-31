@@ -1,6 +1,7 @@
 import type { ApprovalKind, FileDiff, Id, SessionItem, ToolFields, ToolKind, ToolStatus } from "@amo-studio/protocol";
 import type { DshTurnStats } from "./session-log.js";
 import { newId } from "../../store/store.js";
+import { replyReadMethod } from "../../core/communication.js";
 import type { RuntimeCore } from "../runtime.js";
 import { acpPlan, todoFields } from "../execution-plan.js";
 import { readExecutionPlanMode } from "../../core/plan-guidance.js";
@@ -34,7 +35,7 @@ const STATS_SLACK_MS = 5000;
 export class DshTranscript {
   private turn: { turnId: string; itemId: Id; planId?: Id } | null = null;
   /** The message being written: later blocks of the same message (or plain text right after it) join it. */
-  private last: { type: "agent" | "reasoning"; messageId: string | undefined; itemId: Id } | null = null;
+  private last: { type: "agent" | "reasoning"; messageId: string | undefined; itemId: Id; beforeRead?: boolean } | null = null;
   private readonly tools = new Map<string, { itemId: Id; name: string; rawInput: unknown }>();
   /** Subagent calls waiting for their agent's id (subagents.ts: a ▸ row and a child session, not a tool row). */
   private readonly subCalls = new Set<string>();
@@ -77,7 +78,7 @@ export class DshTranscript {
    */
   endsRound(u: AcpUpdate): boolean {
     const call = u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk";
-    return call && !!blockText(u.content) && this.last?.type === "agent" && !!u.messageId && u.messageId !== this.last.messageId;
+    return call && !!blockText(u.content) && this.last?.type === "agent" && !this.last.beforeRead && !!u.messageId && u.messageId !== this.last.messageId;
   }
 
   /** Tokens and generation time of a turn, read from DSH's log (session-log.ts); the context size stays ACP's. */
@@ -129,7 +130,7 @@ export class DshTranscript {
         if (!text) return;
         const type = u.sessionUpdate === "agent_message_chunk" ? "agent" : "reasoning";
         const last = this.last;
-        if (last && last.type === type && (last.messageId === u.messageId || !u.messageId)) {
+        if (last && !last.beforeRead && last.type === type && (last.messageId === u.messageId || !u.messageId)) {
           this.core.updateItem(last.itemId, (it) =>
             it.type === "agent" ? { ...it, markdown: it.markdown + text } : it.type === "reasoning" ? { ...it, text: it.text + text } : it,
           );
@@ -180,6 +181,8 @@ export class DshTranscript {
               }
             : it,
         );
+        // Split the next answer from progress without changing the quiet timeout when no answer follows.
+        if (this.last?.type === "agent" && status === "completed" && replyReadMethod(this.core.store.getItem(t.itemId))) this.last.beforeRead = true;
         if (status && status !== "running") this.tools.delete(u.toolCallId!);
         return;
       }

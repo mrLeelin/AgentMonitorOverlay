@@ -20,7 +20,7 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
     {
       name: "session_wait",
       title: "查询或等待子会话结果",
-      description: "Read the latest turn of 1–16 active session_start children of this caller. timeoutMs: 0 (default) returns now, 1–30000 waits for any (default) or all to finish. Pending human input returns early. done includes failure and interruption. An itemId links to task_read_reply for reporting sessions. Automatic reports are unchanged.",
+      description: "Read the latest turn of 1–16 session_start children. timeoutMs: 0 returns now, 1–30000 waits for any (default) or all. Pending human input returns early. done includes failure and interruption. Read truncated replies with task_read_reply(itemId). Fully read successes need no repeat notification after a successful root turn. Managed workers still need the inbox receipt before submission.",
       inputSchema: peerWaitInput.shape,
       readOnly: true,
       autoApprove: true,

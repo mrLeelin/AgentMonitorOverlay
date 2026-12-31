@@ -194,25 +194,38 @@ for (const real of [false, true]) {
       };
       await card(rootTitle).click();
       const initialReview = await openReview(page, rootV1.summary);
+      const duringRefresh = async (check: () => Promise<void>) => {
+        const path = `/api/tasks/${rootId}/workflow?view=delivery`;
+        const gate = holdRequest(page, path, "GET");
+        await gate.installed;
+        await own.api("PATCH", `/api/tasks/${rootId}`, { title: rootTitle });
+        const request = await gate.arrived;
+        try {
+          await check();
+        } finally { await request.continue(); }
+      };
+      if (!real) {
+        // The review shows a refresh notice. The return form keeps the recipient and draft in its place.
+        const accept = initialReview.getByTestId("root-delivery-modal-accept");
+        await expect(accept).toBeEnabled();
+        await duringRefresh(async () => {
+          await expect(initialReview.getByText("正在更新交付状态…")).toBeVisible();
+          await expect(accept).toBeDisabled();
+        });
+        await expect(accept).toBeEnabled();
+      }
       await initialReview.getByRole("button", { name: "继续修改" }).click();
       const reason = initialReview.getByTestId("root-delivery-modal-reason");
       const reject = initialReview.getByTestId("root-delivery-modal-return");
       await reason.fill(rootReturn);
       await expect(reject).toBeEnabled();
       if (!real) {
-        let release!: () => void;
-        const hold = new Promise<void>((done) => { release = done; });
-        const path = `/api/tasks/${rootId}/workflow`;
-        await page.route(`**${path}`, async (route) => { await hold; await route.continue(); });
-        const refreshing = page.waitForRequest(request => request.url().endsWith(path) && request.method() === "GET");
-        try {
-          await own.api("PATCH", `/api/tasks/${rootId}`, { title: rootTitle });
-          await refreshing;
-          await expect(initialReview.getByText("正在更新交付状态…")).toBeVisible();
+        await duringRefresh(async () => {
+          await expect(initialReview.getByText("第 1 版退回当前主控")).toBeVisible();
           await expect(reason).toHaveValue(rootReturn);
           await expect(reject).toBeDisabled();
           await capture(own, info, "bot-lead-e2e-review-refresh-draft");
-        } finally { release(); }
+        });
         await expect(reject).toBeEnabled();
       }
       await reject.click();

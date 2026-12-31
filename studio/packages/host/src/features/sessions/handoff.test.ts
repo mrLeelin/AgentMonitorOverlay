@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { composeHandoffContext, splitHandoffContext, type Id, type ModelProfile, type Session, type SessionItem, type SessionOptions } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
-import { readExecutionPolicy, saveExecutionPolicy } from "../../store/execution-policy.js";
+import { readExecutionPolicy, saveExecutionPolicy, saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { writeModelPrefs } from "../../core/model-prefs.js";
 import { HostService } from "../../service.js";
 import { CodexRuntime, RuntimeRouter } from "../../host-runtimes.js";
@@ -173,16 +173,19 @@ describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
       const task = store.createTask({ title: "普通会话", workspaceId: ws.id });
       const codex = new StubRuntime(store, "codex"), claude = new StubRuntime(store, "claude"), pi = new StubRuntime(store, "pi");
       const host = new HostService(store, new RuntimeRouter(store, PROFILES, { codex, claude, pi }), PROFILES);
-      const policy = (defaultMode: "read-only" | "standard" | "full") => saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value: { defaultMode, projects: [] } });
+      const policy = (defaultMode: "read-only" | "standard" | "full") => saveExecutionPolicy(store, { expected: readExecutionPolicy(store), value: { ownerBased: true, defaultMode, projects: [] } });
       policy("full");
       const s = await codex.startSession({ taskId: task.id, topicId: null, profileId: "codex-main", workspace: ws, options: { permission: "full-auto", executionMode: "full" } });
       const target = await host.sessions.switchProfile(s.id, { profileId: "claude-main" });
       expect(target.options).toMatchObject({ permission: "bypassPermissions", executionMode: "full" });
-      for (const permission of ["default", "acceptEdits", "auto"]) {
+      for (const permission of ["acceptEdits", "auto"]) {
         await host.sessions.updateSessionOptions(s.id, { permission });
         await expect(host.sessions.switchProfile(s.id, { profileId: "codex-main" })).rejects.toThrow(/保留当前审批方式/);
         expect(store.getSession(s.id)).toMatchObject({ profileId: "claude-main", options: { permission } });
       }
+      await host.sessions.updateSessionOptions(s.id, { permission: "default" });
+      expect((await host.sessions.switchProfile(s.id, { profileId: "codex-main" })).options).toMatchObject({ permission: "workspace-write", executionMode: "standard" });
+      await host.sessions.switchProfile(s.id, { profileId: "claude-main" });
       await host.sessions.updateSessionOptions(s.id, { permission: "plan" });
       const restored = await host.sessions.switchProfile(s.id, { profileId: "codex-main" });
       expect(restored.options).toMatchObject({ permission: "read-only", executionMode: "read-only" });
@@ -192,8 +195,11 @@ describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
       await host.sessions.updateSessionOptions(s.id, { permission: "full-auto" });
       await host.sessions.switchProfile(s.id, { profileId: "claude-main" });
       policy("read-only");
+      // New-session defaults no longer tighten an existing task. Apply its own limit explicitly.
+      saveTaskExecutionSetting(store, task, { choice: "read-only" });
       expect((await host.sessions.switchProfile(s.id, { profileId: "codex-main" })).options).toMatchObject({ permission: "read-only", executionMode: "read-only" });
       policy("standard");
+      saveTaskExecutionSetting(store, task, { choice: "inherit", confirmElevation: true });
       const locked = store.updateSession(s.id, { options: { permission: "workspace-write", executionMode: "limited" } });
       expect((await host.sessions.updateSessionOptions(locked.id, { model: "next" })).options.executionMode).toBe("limited");
     } finally { store.close(); }

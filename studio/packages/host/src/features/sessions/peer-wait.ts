@@ -9,7 +9,7 @@ export const peerWaitInput = z.object({
   timeoutMs: z.number().int().min(0).max(30000).optional(),
 });
 
-/** A read of the caller's own AMO sessions. It never consumes a report or changes inbox delivery. */
+/** A snapshot alone is not a receipt. The inbox checks actual tool results after the caller finishes. */
 export class PeerWaits {
   constructor(private readonly host: HostCore) {}
 

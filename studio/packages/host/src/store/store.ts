@@ -705,6 +705,10 @@ export class Store extends DocumentStore {
     if (!current) throw new Error(`item ${item.id} not found`);
     if (current.sessionId !== item.sessionId || current.type !== item.type) throw new Error(`item ${item.id} cannot change session or type`);
     const next = { ...item, seq: current.seq } as SessionItem;
+    // The result can arrive after an intervening progress message. Preserve the actual ordering across a restart.
+    if (next.type === "tool" && next.status !== "running" && current.type === "tool" && current.status === "running") {
+      next.completedAfterSeq = this.lastItemSeq(item.sessionId);
+    }
     const { seq: _seq, ...body } = next;
     const replace = () => this.db.prepare("UPDATE items SET body = ? WHERE id = ?").run(JSON.stringify(body), item.id);
     if (next.type === "user" || (next.type === "agent" && (!next.streaming || (current.type === "agent" && !current.streaming)))) {
@@ -719,6 +723,13 @@ export class Store extends DocumentStore {
 
   listItems(sessionId: Id, afterSeq = 0): SessionItem[] {
     return timeSync("SQLite history", () => (this.db.prepare("SELECT * FROM items WHERE session_id = ? AND seq > ? ORDER BY seq").all(sessionId, afterSeq) as Row[]).map(toItem));
+  }
+
+  /** A progress message may arrive while a tool is running. Avoid loading large command outputs to check the order. */
+  pendingOrLaterTool(sessionId: Id, turnId: Id, turnSeq: number, answerSeq: number): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM items WHERE session_id = ? AND seq > ? AND type = 'tool'
+      AND json_extract(body, '$.raw.turnId') = ? AND (seq > ? OR json_extract(body, '$.status') = 'running'
+      OR json_extract(body, '$.completedAfterSeq') >= ?) LIMIT 1`).get(sessionId, turnSeq, turnId, answerSeq, answerSeq);
   }
 
   /** History can be large. Reuse the stored UTF-8 JSON for HTTP reads and add the sequence from its column. */
@@ -745,7 +756,7 @@ export class Store extends DocumentStore {
   /** Queue order (seq) differs from delivery order when the person sends a later item first.
    * Record the choice only on delivery, in the same transaction as the input, for all runtimes. */
   private recordInputRouting(item: Extract<SessionItem, { type: "user" }>): void {
-    if (item.queueCancelled) return;
+    if (item.queueCancelled || item.delegationReport?.readInTurn) return;
     // A held message can have an older seq than the preceding turn. Use delivery order for automatic delegation.
     if (item.fromPerson && !item.delegationReport && !item.communication && !item.asyncAnswer && (!item.messagePurpose || item.messagePurpose === "work")) {
       this.setKv(PERSONAL_INPUT_PREFIX + item.sessionId, JSON.stringify({ id: item.id, seq: this.lastItemSeq(item.sessionId) }));
@@ -778,11 +789,13 @@ export class Store extends DocumentStore {
    * SQLite rather than reading and parsing the whole session (2026-10-20: several callers did that per event or poll);
    * oldest first, or the newest first with `newest`.
    */
-  findItems(sessionId: Id, type: SessionItem["type"], where: Record<string, string | number | boolean> = {}, opts: { newest?: boolean; limit?: number } = {}): SessionItem[] {
+  findItems(sessionId: Id, type: SessionItem["type"], where: Record<string, string | number | boolean> = {}, opts: { newest?: boolean; limit?: number; afterSeq?: number } = {}): SessionItem[] {
     const keys = Object.keys(where);
     for (const k of keys) if (!/^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$/.test(k)) throw new Error(`bad item field ${k}`);
-    const sql = `SELECT * FROM items WHERE session_id = ? AND type = ?${keys.map((k) => ` AND json_extract(body, '$.${k}') = ?`).join("")} ORDER BY seq${opts.newest ? " DESC" : ""}${opts.limit ? ` LIMIT ${Math.floor(opts.limit)}` : ""}`;
+    const range = opts.afterSeq === undefined ? "" : " AND seq > ?";
+    const sql = `SELECT * FROM items WHERE session_id = ? AND type = ?${range}${keys.map((k) => ` AND json_extract(body, '$.${k}') = ?`).join("")} ORDER BY seq${opts.newest ? " DESC" : ""}${opts.limit ? ` LIMIT ${Math.floor(opts.limit)}` : ""}`;
     const values = keys.map((k) => (typeof where[k] === "boolean" ? (where[k] ? 1 : 0) : where[k]!));
+    if (opts.afterSeq !== undefined) values.unshift(opts.afterSeq);
     return (this.db.prepare(sql).all(sessionId, type, ...values) as Row[]).map(toItem);
   }
 

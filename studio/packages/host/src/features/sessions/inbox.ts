@@ -16,6 +16,7 @@ import { enabledExecutorBot, isBotHome } from "../botdata/data.js";
 import { acceptsBotMessages, botCanSeeProject } from "@amo-studio/protocol";
 import { prepareCommunication, prepareForSession, type CommunicationSpec } from "../../core/communication.js";
 import { recordCommunication } from "../../store/communication.js";
+import { readReports } from "./reports.js";
 
 // 会话收件箱 (2026-11-04, plans/done/message-delivery.md): messages from agents and from Studio itself — a 中转 reply, 值守
 // going on in a session, 传话 (task_message), a forwarded mail, session_send, session_start's report — go into the
@@ -311,6 +312,14 @@ export class SessionInbox extends Feature<"sharedContext"> {
     }
   }
 
+  /** A boundary change can leave a manual send held. Keep that intent with the original receipt. */
+  private requested(item: Extract<SessionItem, { type: "user" }>) {
+    if (!item.delegationReport?.replyItemId || item.delegationReport.manual) return item;
+    const next = { ...item, delegationReport: { ...item.delegationReport, manual: true as const } };
+    this.publish({ type: "item.updated", item: this.store.replaceItem(next) });
+    return next;
+  }
+
   /** 立即发送 on a held row: it goes now — into the running turn as the person's would, which then gives way to it. */
   async sendNow(sessionId: Id, itemId: Id): Promise<void> {
     const item = this.store.getItem(itemId);
@@ -318,7 +327,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     this.checkSource(item);
     if (this.dispatchingItems.has(itemId)) throw new HostError("conflict", "这条消息正在发送，请稍后再试。");
     this.dispatchingItems.add(itemId);
-    try { await this.wrap(() => this.dispatch(sessionId, item, { now: true })); }
+    try { await this.wrap(() => this.dispatch(sessionId, this.requested(item), { now: true })); }
     finally { this.dispatchingItems.delete(itemId); }
   }
 
@@ -332,7 +341,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
       const taskId = this.store.getSession(sessionId)?.taskId;
       if (item.delivery === "unsent" && taskId && (item.messagePurpose === "work" || item.messagePurpose === "reopen") && assignmentOf(this.store, taskId))
         recordDispatch(this.store, taskId, { id: newId("resend"), sessionId, kind: "resend", at: new Date().toISOString() });
-      return await this.dispatch(sessionId, item);
+      return await this.dispatch(sessionId, this.requested(item));
     }
     finally { this.dispatchingItems.delete(itemId); }
   }
@@ -494,7 +503,15 @@ export class SessionInbox extends Feature<"sharedContext"> {
     }
     if (this.pauses().has(sessionId) || !this.canAutoDispatch(sessionId)) return;
     const busy = !free(s) && !(withTurn && s.status === "running" && writable(s));
-    if (!busy) this.refused.delete(sessionId);
+    if (!busy) {
+      this.refused.delete(sessionId);
+      for (const report of readReports(this.store, s, held)) {
+        const current = this.store.getItem(report.id);
+        if (current?.type !== "user" || current.delivery !== "held" || !current.delegationReport || current.delegationReport.manual || this.dispatchingItems.has(current.id)) continue;
+        // Keep the exact receipt in delegation history. The result already entered this turn via an MCP tool.
+        this.publish({ type: "item.updated", item: this.store.replaceItem({ ...current, delivery: undefined, delegationReport: { ...current.delegationReport, readInTurn: true } }) });
+      }
+    }
     // Busy: only the direct manager's work 传话 and answers go in, into a running work turn the runtime can steer
     // (2026-11-17, plans/done/lead-instructions-mid-turn.md); and while only the person's answer is awaited (Codex's
     // 等待回答 with no turn running), the person's own messages, which answer it (2026-11-17: one they wrote during the
@@ -510,7 +527,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     for (const it of held) {
       if (!goes(this.store.getItem(it.id))) continue; // without waiting for the last one's turn (2026-11-17)
       if (before !== null) await this.turnSeen(sessionId, before);
-      if (this.stopped || !this.canAutoDispatch(sessionId)) break;
+      if (this.stopped || this.isPaused(sessionId) || !this.canAutoDispatch(sessionId)) break;
       const current = this.store.getItem(it.id);
       if (!goes(current)) continue;
       const latest = this.store.getSession(sessionId) ?? s;

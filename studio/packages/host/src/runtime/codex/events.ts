@@ -517,7 +517,7 @@ export class CodexEvents {
         }
         const itemId = this.ensureAgentItem(s.id, item.id, turnId);
         if (done) {
-          this.core.updateItem(itemId, (it) => (it.type === "agent" ? { ...it, markdown: item.text ?? st.text.get(item.id) ?? "", streaming: false } : it));
+          this.core.updateItem(itemId, (it) => (it.type === "agent" ? { ...it, markdown: item.text ?? st.text.get(item.id) ?? "", streaming: false, ...(item.phase ? { phase: item.phase } : {}) } : it));
           st.text.delete(item.id);
         }
         return;

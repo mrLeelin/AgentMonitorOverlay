@@ -9,6 +9,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
 import { RelaysFeature } from "./service.js";
 
@@ -23,6 +24,8 @@ beforeEach(async () => {
   const top = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
   const child = store.createTask({ title: "已完成执行", workspaceId: workspace.id, managerTaskId: top.id });
   manager = await startLeadFixture(service, top, "test");
+  // The managed card must carry the original work grant before an inquiry can temporarily narrow it.
+  setTaskExecutionPermission(store, child.id, "workspace-write");
   worker = await service.tasks.addSession(child.id, { profileId: "test", options: { permission: "workspace-write" } });
   const result = service.orchestration.submit(worker.id, "完成", "检查通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "检查通过" }] });
   service.orchestration.review(manager.id, result.id, true, "验收通过");

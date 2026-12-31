@@ -29,6 +29,7 @@ export interface CodexItem {
   type: string;
   id: string;
   text?: string;
+  phase?: "commentary" | "final_answer" | null;
   /** agentMessage from request_user_input_async: "async", with the questions asked. */
   delivery?: string | null;
   questions?: unknown;

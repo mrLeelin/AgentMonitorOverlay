@@ -1,5 +1,6 @@
 import type { ApprovalKind, FileDiff, Id, SessionItem, ToolFields, ToolKind, ToolStatus } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
+import { replyReadMethod } from "../../core/communication.js";
 import type { RuntimeCore } from "../runtime.js";
 import { acpPlan } from "../execution-plan.js";
 import { classifyCommand, fileDiff, formatInput, head, shortPath, tail, textDiff } from "../items.js";
@@ -132,6 +133,8 @@ export class AntigravityTranscript {
               }
             : it,
         );
+        // ACP can reuse a message id across the read. Keep earlier progress separate from the answer.
+        if (this.last?.type === "agent" && status === "completed" && replyReadMethod(this.core.store.getItem(t.itemId))) this.finishStreaming();
         if (status && status !== "running") this.tools.delete(u.toolCallId!);
         return;
       }
@@ -249,6 +252,9 @@ export function describeAgyTool(name: string, acpKind: string | undefined, rawIn
       ...(command ? { input: head(command) } : asJson ? { input: asJson } : {}),
     };
   }
+  // Some ACP versions use a display title for these two calls. Never infer a read from an arbitrary command.
+  const read = /^(?:Run )?mcp_amo_(session_wait|task_read_reply)$/.exec(name);
+  if (read) return { name: "mcp__amo__" + read[1], kind: "mcp", summary: "amo · " + read[1], ...(asJson ? { input: asJson } : {}) };
   if (lower.startsWith("mcp__") || lower.startsWith("mcp_")) {
     const parts = name.split("__");
     const summary = parts.length >= 3 ? `${parts[1]} · ${parts.slice(2).join("__")}` : name;

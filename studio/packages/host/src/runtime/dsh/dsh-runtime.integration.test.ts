@@ -75,9 +75,10 @@ const replies = (list: SessionItem[]) => rawReplies(list).map((reply) => reply.r
 const idle = (host: RunningHost, id: string) => until(() => status(host, id), (s) => s === "idle");
 const userRow = (list: SessionItem[], text: string) => list.find((i): i is Extract<SessionItem, { type: "user" }> => i.type === "user" && i.text === text);
 
-async function start(host: RunningHost, text: string): Promise<Session> {
+async function start(host: RunningHost, text: string, permission?: "workspace-write"): Promise<Session> {
   const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
-  const { session } = await call<{ task: Task; session: Session }>(host, "POST", "/api/tasks", { title: "DSH 任务", workspaceId: ws.id, firstSession: { profileId: "dsh-deepseek", text } });
+  // The native DSH sandbox is distinct from the task-wide approval setting, which falls back to read-only.
+  const { session } = await call<{ task: Task; session: Session }>(host, "POST", "/api/tasks", { title: "DSH 任务", workspaceId: ws.id, firstSession: { profileId: "dsh-deepseek", text, options: { permission } } });
   return session;
 }
 
@@ -172,7 +173,10 @@ describe("DSH runtime", () => {
     const opening = await until(() => received.mock.calls.find(([id]) => id === term!.sessionId)?.[1], (text) => !!text);
     expect(opening).toContain("\n> 核对范围\n> 保留尾部验收要求\n");
     expect(opening).toContain("本机模型渠道：DS、DeepSeek");
-    expect(opening).toContain(`${middle.id} · ${middle.name} · ${middle.purpose}`);
+    expect(opening).toContain("task_lead_bots");
+    expect(opening).not.toContain(middle.id);
+    const roster = amoToolsFor(service, { sessionId: term!.sessionId! }).find(tool => tool.name === "task_lead_bots")!;
+    expect(JSON.parse((await roster.run({})).content[0]!.text)).toContainEqual({ id: middle.id, name: middle.name, purpose: middle.purpose });
     expect(opening).toContain("搜索要调用的工具名");
   });
 
@@ -267,7 +271,7 @@ describe("DSH runtime", () => {
   it("starts the first read-only DSH thread after a channel change, and keeps it read-only on resume", async () => {
     const host = await boot();
     const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
-    await call(host, "PUT", "/api/execution-policy", { expected: { projects: [] }, value: { defaultMode: "read-only", projects: [] } });
+    await call(host, "PUT", "/api/execution-policy", { expected: { ownerBased: true, defaultMode: "full", projects: [] }, value: { ownerBased: true, defaultMode: "read-only", projects: [] } });
     const { session: s } = await call<{ session: Session }>(host, "POST", "/api/tasks", { title: "切换渠道", workspaceId: ws.id, firstSession: { profileId: "p-ds", text: "原会话" } });
     await idle(host, s.id);
     const target = await host.service.sessions.switchProfile(s.id, { profileId: "dsh-deepseek" });
@@ -298,7 +302,7 @@ describe("DSH runtime", () => {
     expect(s.options.permission).toBe("read-only");
     expect(replies(await items(host, s.id))[0]).toMatch(/^ENV permission=read-only /);
     // Session options of an appointed 主控 do not change at all: the term's read-only permission stays.
-    await expect(call<Session>(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "full-access" })).rejects.toThrow(/该操作不能用于任命主控/);
+    await expect(call<Session>(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "full-access" })).rejects.toThrow(/主控只负责管理与验收，保留只读权限/);
     expect(host.service.store.getSession(s.id)?.options.permission).toBe("read-only");
     await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[ask: New-Item forbidden.txt]]" });
     await until(() => items(host, s.id), (l) => replies(l).length === 2);
@@ -318,7 +322,7 @@ describe("DSH runtime", () => {
   // moved into the appointment's handoff (the test below).
   it("asks for a Bot instead of marking a DSH task 主控 and refuses continuing an old writable DSH session as lead", async () => {
     const host = await boot();
-    const s = await start(host, "[[ask: New-Item old.txt]]");
+    const s = await start(host, "[[ask: New-Item old.txt]]", "workspace-write");
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
     await expect(call(host, "PATCH", `/api/tasks/${s.taskId}`, { lead: true })).rejects.toThrow(/主控需要任命机器人/);
     expect(host.service.store.getTask(s.taskId!)?.lead).toBeFalsy();
@@ -437,7 +441,7 @@ describe("DSH runtime", () => {
 
   it("runs a turn: thought, reply, context use; the process gets its own home, the key and the permission mode", async () => {
     const host = await boot();
-    const s = await start(host, "你好 [[context: 4321]]");
+    const s = await start(host, "你好 [[context: 4321]]", "workspace-write");
     expect(s.runtime).toBe("dsh");
     await idle(host, s.id);
     const list = await items(host, s.id);
@@ -457,7 +461,7 @@ describe("DSH runtime", () => {
 
   it("asks before a command leaves the sandbox; allowed it runs, declined it does not", async () => {
     const host = await boot();
-    const s = await start(host, "[[ask: New-Item a.txt]]");
+    const s = await start(host, "[[ask: New-Item a.txt]]", "workspace-write");
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
     let approval = (await items(host, s.id)).find((i) => i.type === "approval");
     expect(approval).toMatchObject({ kind: "command", summary: "New-Item a.txt", state: "pending" });
@@ -515,7 +519,7 @@ describe("DSH runtime", () => {
 
   it("queues a message sent while a turn runs (waiting); 停止 ends the turn and the message goes on as the next (2026-11-04)", async () => {
     const host = await boot();
-    const s = await start(host, "[[slow]]");
+    const s = await start(host, "[[slow]]", "workspace-write");
     await until(() => items(host, s.id), (l) => l.some((i) => i.type === "tool"));
     const sent = await call<{ mode: string }>(host, "POST", `/api/sessions/${s.id}/messages`, { text: "还有一件事" });
     expect(sent.mode).toBe("queue");
@@ -903,17 +907,19 @@ describe("DSH runtime", () => {
     expect(builtin.models.map((m) => m.label)).toEqual(["deepseek-v4-flash", "DeepSeek-V4.1-Flash", "DeepSeek-V4-Pro"]);
   });
 
-  it("keeps an old approval pending when full access is selected for the next DSH process", async () => {
+  it("keeps the pending DSH approval intact and applies full access only after it settles", async () => {
     const host = await boot();
-    const s = await start(host, "[[ask: New-Item a.txt]]");
+    const s = await start(host, "[[ask: New-Item a.txt]]", "workspace-write");
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
-    await call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "full-access" });
-    await until(() => items(host, s.id), (l) => l.some((i) => i.type === "notice" && i.message.includes("已切到完全访问")));
+    const elevate = () => call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "full-access" });
+    await expect(elevate()).rejects.toThrow(/请先处理本轮请求/);
+    expect(host.service.store.getSession(s.id)?.options.permission).toBe("workspace-write");
     const pending = (await items(host, s.id)).find(i => i.type === "approval");
     expect(pending).toMatchObject({ state: "pending" });
     await call(host, "POST", `/api/approvals/${pending!.approvalId}`, { sessionId: s.id, decision: "accept" });
     await idle(host, s.id);
     expect((await items(host, s.id)).find((i) => i.type === "approval")).toMatchObject({ state: "accepted" });
+    await elevate();
     await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[env]]" });
     await until(() => items(host, s.id), (l) => replies(l).length === 2);
     expect(replies(await items(host, s.id))[1]).toMatch(/^ENV permission=danger-full-access key=yes /);
@@ -928,15 +934,17 @@ describe("DSH runtime", () => {
 
   it("does not persist an ineffective downgrade on an existing DSH thread", async () => {
     const host = await boot();
-    const s = await start(host, "[[ask: New-Item b.txt]]");
+    const s = await start(host, "[[ask: New-Item b.txt]]", "workspace-write");
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
-    await expect(call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "read-only" })).rejects.toThrow(/无法可靠收紧/);
+    const tighten = () => call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "read-only" });
+    await expect(tighten()).rejects.toThrow(/请先处理本轮请求/);
     expect(host.service.store.getSession(s.id)?.options.permission).not.toBe("read-only");
     const approval = (await items(host, s.id)).find((i) => i.type === "approval");
     expect(approval).toMatchObject({ state: "pending" });
     await call(host, "POST", `/api/approvals/${approval?.type === "approval" ? approval.approvalId : ""}`, { sessionId: s.id, decision: "decline" });
     await idle(host, s.id);
     expect(replies(await items(host, s.id))[0]).toBe("REJECTED New-Item b.txt");
+    await expect(tighten()).rejects.toThrow(/无法可靠收紧/);
   });
 
   /** A stand-in for icacls: what was done, in order, and a folder state to read. */
@@ -1002,7 +1010,7 @@ describe("DSH runtime", () => {
   it("设置 lists every folder; 设置权限 grants, labels and sets the exes back; the session notice follows; 重新扫描 and the scan after a turn (2026-10-23)", async () => {
     const fake = fakeFolders({ ok: false, labelled: false });
     const host = await boot({ dshFolderAccess: fake.folderAccess, dshFolderScanMs: 0 });
-    const session = await start(host, "你好");
+    const session = await start(host, "你好", "workspace-write");
     await idle(host, session.id);
     type Folders = { available: boolean; folders: Array<{ workspaceId: string; name: string; path: string; state: string; job?: string; fullControl?: boolean; exes?: number; backup?: string }> };
     const folders = () => call<Folders>(host, "GET", "/api/dsh/folders");
@@ -1054,7 +1062,7 @@ describe("DSH runtime", () => {
   it("session_start with write in a folder not set up says so to the agent; set up, it does not (2026-10-23)", async () => {
     const fake = fakeFolders({ ok: true, labelled: false });
     const host = await boot({ dshFolderAccess: fake.folderAccess });
-    const session = await start(host, `[[mcp: session_start {"text":"你好","permission":"write"}]]`);
+    const session = await start(host, `[[mcp: session_start {"text":"你好","permission":"write"}]]`, "workspace-write");
     await idle(host, session.id);
     expect(replies(await items(host, session.id)).join("\n")).toMatch(/"sandbox":\s*"这个项目还没为 DSH/);
     await call(host, "POST", `/api/dsh/folders/${session.workspaceId}/fix`);

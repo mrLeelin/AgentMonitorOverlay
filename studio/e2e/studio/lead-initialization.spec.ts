@@ -122,7 +122,8 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   await expect(page.getByTestId("sidebar-lead")).toBeVisible();
   await page.getByTestId("sidebar-lead").click();
   await expect(page.getByTestId("task-bot-panel")).toContainText("本地主控");
-  await expect(page.getByTestId("switch-permission")).toContainText("只读");
+  await expect(page.getByTestId("switch-permission")).toHaveText("主控 · 协调与验收");
+  await expect(page.getByTestId("switch-permission")).toHaveAttribute("title", /不直接修改项目文件/);
   // Already viewing the lead session: the redundant "打开主控对话" button is hidden.
   await expect(page.getByTestId("task-bot-return")).toHaveCount(0);
   await studio.api("POST", `/api/sessions/${lead.id}/messages`, { text: "[[shell: cmd.exe /d /c echo denied > lead-write-probe.txt]]" });
@@ -147,7 +148,7 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   expect(canvas.links ?? []).toEqual([]);
 
   // Exercise the actual renderer: management lines are derived from ownership and need both task-card endpoints.
-  await page.getByRole("button", { name: "在专题画布定位", exact: true }).click();
+  await page.getByTitle("在专题画布定位", { exact: true }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(3);
   await page.getByTestId("canvas-viewport").getByRole("button", { name: "全部", exact: true }).click();
   await expect(page.getByTestId("canvas-management-line")).toHaveCount(2);

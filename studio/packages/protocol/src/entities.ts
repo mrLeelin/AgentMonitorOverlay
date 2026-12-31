@@ -482,6 +482,8 @@ export interface TurnTiming {
 export interface ToolFields {
   name: string;
   summary: string;
+  /** Last item present when this tool settled. The tool row keeps the original start sequence. */
+  completedAfterSeq?: number;
   /** Output (a command's stdout/stderr, a tool's result), trimmed to its tail. */
   detail?: string;
   status: ToolStatus;
@@ -611,6 +613,12 @@ export interface DelegationReport {
   childSessionId: Id;
   turnId: Id;
   outcome: "completed" | "interrupted" | "failed";
+  /** Exact final reply, absent for mail-only notices and turns without a usable answer. */
+  replyItemId?: Id;
+  /** An explicit delivery request takes precedence even if the runtime deferred it. */
+  manual?: true;
+  /** Acknowledged in a tool result, without sending another user message into the runtime. */
+  readInTurn?: true;
 }
 
 export type SessionItem =
@@ -626,7 +634,7 @@ export type SessionItem =
       chatReply?: { sessionId: Id; requestId: Id; stamp: string } };
     /** The masked answer belongs only to this pending question in the original Codex session. */
     asyncAnswer?: { itemId: Id; threadId: Id; clientId?: string; answers: import("./questions.js").QuestionAnswer[] } })
-  | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
+  | (ItemBase & { type: "agent"; markdown: string; streaming: boolean; phase?: "commentary" | "final_answer" })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })
   | (ItemBase & { type: "tool" } & ToolFields)

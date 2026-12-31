@@ -10,7 +10,7 @@ test("a lead waits on the board until all child deliveries are accepted, then re
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("lead-review-wait") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "等齐交付后验收" });
-  const top = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "主控：等待全部子任务返回", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: "整理工作分工。" } });
+  const top = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "主控：等待全部子任务返回", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", requireUserReview: true, firstSession: { profileId: "codex-mock", text: "整理工作分工。" } });
   const worker = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "子任务：本轮停止后提交交付", workspaceId: ws.id, topicId: topic.id, managerTaskId: top.task.id, firstSession: { profileId: "codex-mock", text: "检查实现。" } });
   const waiting = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "子任务：等待完成", workspaceId: ws.id, topicId: topic.id, managerTaskId: top.task.id,

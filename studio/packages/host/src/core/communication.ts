@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { CommunicationInput, CommunicationKind, Id, Session } from "@amo-studio/protocol";
+import type { CommunicationInput, CommunicationKind, Id, Session, SessionItem } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { textPreview } from "./shared.js";
+
+/** Only these AMO calls can carry a child session's reply back into the current turn. */
+export function replyReadMethod(item: SessionItem | undefined) {
+  if (item?.type !== "tool" || item.kind !== "mcp") return;
+  return /^(?:amo\.|mcp__amo__)(session_wait|task_read_reply)$/.exec(item.name)?.[1];
+}
 
 /** Soft character budgets for business text. Instructions, authorization and safety boundaries always win. */
 export const messageBudgets = {

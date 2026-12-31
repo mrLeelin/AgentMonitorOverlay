@@ -262,10 +262,12 @@ describe("role card (2026-10-17)", () => {
       recordRole(service, session.id);
       const key = "role-stamp:" + session.id;
       const old = JSON.parse(store.getKv(key)!.value);
-      delete old.managedReporting;
+      if (session.id === manager.id) old.managedReporting = "root";
+      else delete old.managedReporting;
       store.setKv(key, JSON.stringify(old));
       const update = roleUpdate(service, session.id);
       expect(update.lines.join("")).toContain(keyword);
+      if (session.id === manager.id) expect(update.lines.join("")).toContain("同一问题只说新增结论");
       expect(roleUpdate(service, session.id).lines).toEqual(update.lines);
       update.told();
       expect(roleUpdate(service, session.id).lines).toEqual([]);

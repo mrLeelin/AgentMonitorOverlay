@@ -8,7 +8,7 @@ import { useWorkbenchEntry } from "../lib/features.js";
 import { useWorktreeLocations } from "../worktrees/locations.js";
 import { DecisionDetail } from "../collab/DecisionPanel.js";
 import { planeIntegrateAction, usePlaneRemotePush } from "../teamtasks/PlaneRemotePush.js";
-import { needsUnityEvidence } from "../teamtasks/unityEvidence.js";
+import { needsUnityEvidence, unityStage } from "../teamtasks/unityEvidence.js";
 import { OrderReportDecision } from "../teamtasks/OrderReportDecision.js";
 import { AssignmentHistory, DispatchEvents, type DispatchDirectory } from "./AssignmentHistory.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
@@ -70,6 +70,7 @@ export function TaskWorkflow({ link, task, tasks, directory, onOpenTask, onRevie
   const sourceIds = new Set([...(current?.includedResultIds ?? []), ...(current?.planeWorkerResultIds ?? []), ...(current?.worktrees?.map((tree) => tree.resultId) ?? [])]);
   const sources = splitDelivery ? workflow.results.filter((result) => sourceIds.has(result.id)) : [];
   const botReport = originalReview?.unity?.botReport;
+  const progress = unityStage(originalReview?.unity?.current ?? unityRun);
   const currentView = current ? contexts[current.taskId] : undefined;
   const currentBinding = currentView?.binding;
   const currentMismatch = current ? (current.contextMismatch || (currentBinding && (!currentView?.validBinding ? "原共同需求归属已失效。" : current.contextBasis?.contextId !== currentBinding.contextId || current.contextBasis?.version !== currentBinding.version ? "实际交付依据与当前任务要求不同。" : ""))) : "";
@@ -110,12 +111,12 @@ export function TaskWorkflow({ link, task, tasks, directory, onOpenTask, onRevie
       const splitEvidence = !!(result.verification.trim() || (!splitDelivery && result.worktrees?.length) || (unityRun?.resultId === result.id && (unityRun.image || unityRun.video || unityRun.evidenceFiles?.length)));
       const pairedEvidence = !!(planeBot && (checks?.length || splitEvidence));
       const summaryBadge = failedUnityRun ? { tone: "error", text: "Unity 验收未通过" }
-        : pendingBot(result) ? { tone: "pending", text: "机器人验收中" }
-        : botReport?.passed ? { tone: "ok", text: "机器人实测通过" }
-        : botReport && !botReport.passed ? { tone: "error", text: "机器人验收未通过" }
+        : pendingBot(result) ? { tone: "pending", text: progress }
+        : botReport?.passed ? { tone: "ok", text: "主控复核通过" }
+        : botReport && !botReport.passed ? { tone: "error", text: "Unity 验收未通过" }
         : undefined;
       return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state} data-plane-bot={planeBot ? "true" : undefined} data-paired-card={pairedEvidence && index === 0 ? "true" : undefined}>
-      <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? "机器人验收中" : reopenedCompletion(result) ? "重开前的交付" : checkingDelivery(result) ? "核对交付中" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? result.botDelivery?.status === "adopted" ? "已采用" : "用户已验收" : result.state === "accepted" && result.reviewedBy === "automation" ? "自动核验通过" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : result.recheck?.targetResultId ? "依据已更新，待复验" : resultLabel(result)}</span>}</summary>
+      <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? progress : reopenedCompletion(result) ? "重开前的交付" : checkingDelivery(result) ? "核对交付中" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? result.botDelivery?.status === "adopted" ? "已采用" : "用户已验收" : result.state === "accepted" && result.reviewedBy === "automation" ? "自动核验通过" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : result.recheck?.targetResultId ? "依据已更新，待复验" : resultLabel(result)}</span>}</summary>
       {!orderResource && <AssignmentHistory workflow={workflow} result={result} directory={directory} />}
       {orderResource && reportJob ? <OrderDeliveryDocument link={link} job={reportJob} workflow={workflow} result={result}
         checks={checks} run={unityRun} sources={sources} tasks={tasks} onOpenTask={onOpenTask} onOpenSource={onOpenSource} onOpenDiagnostics={onOpenDiagnostics}
@@ -266,7 +267,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
             <input type="checkbox" checked={savedUnity} disabled={pending} onChange={(e) => setSavedUnity(e.target.checked)} />
             <span>Unity 已退出运行模式</span>
           </label>}
-          {!canIntegrate && waitingForBot && <span className="side-note">机器人验收中，需要修改时可直接点右侧「退回修改」。</span>}
+          {!canIntegrate && waitingForBot && <span className="side-note">需要修改时可直接点右侧「退回修改」。</span>}
           {!canIntegrate && !waitingForBot && !result.reportOnly && <span className="side-note">{missingUnity ? "请在「诊断与日志」完成本版 Unity 验收后再通过。" : deliveryTarget ? `验收通过后，有代码改动将推送至 origin/${deliveryTarget.branch}，再提交猩球审核。` : preserveLocal ? "仅更新工单状态。推送前请在「诊断与日志」核对远端版本及复测记录。" : matchingOriginal ? "仅更新工单状态。如需接入并推送，请在「诊断与日志」准备验收版本。" : hint}</span>}
         </div>
         <div className="workflow-review-actions">
@@ -282,7 +283,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   }
 
   return <div className="workflow-user-review" data-testid="workflow-user-review" data-has-hint={!!hint}>
-    {waitingForBot ? <p className="side-note">机器人验收中。需要修改时，可填写原因并退回。</p> : !planeBot && <><strong>等待你审核最终交付</strong>
+    {waitingForBot ? <p className="side-note">需要修改时，可填写原因并退回。</p> : !planeBot && <><strong>等待你审核最终交付</strong>
     <p className="side-note">核对产出与验证记录后点击验收；需要修改请填写原因并退回。AI 不能自行通过这项审核。</p></>}
     <div className="workflow-review-field">
       <div className="workflow-review-label-row">

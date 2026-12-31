@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, Session, SessionItem, Topic, Workspace } from "@amo-studio/protocol";
-import { MOCK_MODEL_CATALOG, TINY_PNG_BASE64, removeTempDir, startMockModel } from "@amo-studio/testkit";
+import { defaultScript, MOCK_MODEL_CATALOG, TINY_PNG_BASE64, removeTempDir, startMockModel } from "@amo-studio/testkit";
 import { packedApp, programLaunch } from "../support/packed.js";
 import { launchStudio, screenshot, studioBuild, type Studio } from "../support/studio.js";
 
@@ -24,7 +24,7 @@ test("Host 意外退出后，同一 Claude 审批和二进制附件仍可用", a
     const path = studio.workspace("claude-restart");
     const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path });
     await studio.api("POST", "/api/tasks", { title: "恢复审批", workspaceId: ws.id,
-      firstSession: { profileId: "claude-mock", text: "[[shell: mkdir after-restart]]" } });
+      executionSetting: { mode: "standard" }, firstSession: { profileId: "claude-mock", text: "[[shell: mkdir after-restart]]" } });
     await page.getByTestId("task-card").filter({ hasText: "恢复审批" }).click();
     const card = page.getByTestId("approval").first();
     await expect(card).toHaveAttribute("data-state", "pending", { timeout: 30000 });
@@ -52,7 +52,23 @@ test("替换 Host 和桌面端时保留 Runtime、流式回复、待审批和正
   const home = join(root, "codex-home");
   mkdirSync(home);
   writeFileSync(join(home, "config.toml"), "[features]\nplugins = false\n");
-  const mock = await startMockModel();
+  // Ordinary workspace commands need no approval. Request a single explicit approval so the swap really crosses one.
+  const mock = await startMockModel({ script: req => {
+    const reply = defaultScript(req);
+    if (req.lastUserText.includes("跨重启核对回报") && req.tools.length && req.lastTool && req.afterToolOutput) {
+      if (req.lastTool.name.endsWith("session_start")) {
+        const sessionId = /s-[0-9a-f-]{36}/i.exec(req.lastTool.output)?.[0];
+        if (sessionId) return defaultScript({ ...req, afterToolOutput: false,
+          lastUserText: `[[mcp: session_wait ${JSON.stringify({ sessionIds: [sessionId], timeoutMs: 25000 })}]]` });
+      } else if (req.lastTool.name.endsWith("session_wait") && req.lastTool.output.includes("子会话检查完成")) {
+        return { kind: "text", text: "跨重启核对已完成", waitMs: 9000 };
+      }
+    }
+    if (!req.afterToolOutput && req.lastUserText.includes("restart-check.txt") && reply.kind === "function_call") {
+      return { ...reply, arguments: { ...reply.arguments, sandbox_permissions: "require_escalated", justification: "核对重启后同一条命令只执行一次" } };
+    }
+    return reply;
+  } });
   const env = { ...process.env, AMO_HOME: join(root, "amo-home"), AMO_LOCAL_HOME: join(root, "amo-local"),
     AMO_STUDIO_TEST: "1", AMO_STUDIO_VERSION: "dev", AMO_STUDIO_DATA_DIR: data, AMO_STUDIO_PORT: "0", AMO_STUDIO_UI_DIR: join(studioBuild, "packages/ui/dist"),
     AMO_STUDIO_TEST_PROVIDER_URL: mock.baseUrl, AMO_STUDIO_TEST_CATALOG: MOCK_MODEL_CATALOG, AMO_STUDIO_TEST_CODEX_HOME: home };
@@ -104,7 +120,7 @@ test("替换 Host 和桌面端时保留 Runtime、流式回复、待审批和正
     const firstPid = info("shell").pid;
     const ws = await first.api<Workspace>("POST", "/api/workspaces", { path: first.workspace("restart") });
     const start = (title: string, text: string) => first.api<{ session: Session }>("POST", "/api/tasks", {
-      title, workspaceId: ws.id, firstSession: { profileId: "codex-mock", text },
+      title, workspaceId: ws.id, executionSetting: { mode: "standard" }, firstSession: { profileId: "codex-mock", text },
     });
     const items = (session: Session) => first.api<SessionItem[]>("GET", "/api/sessions/" + session.id + "/items");
     const { session: command } = await start("跨重启审批", '[[shell: cmd /c "echo start>>restart-check.txt & ping -n 7 127.0.0.1 >nul & echo resident-ok"]]');
@@ -115,13 +131,17 @@ test("替换 Host 和桌面端时保留 Runtime、流式回复、待审批和正
     // replaceable HTTP listener, nor should the replacement replay a write.
     const topic = await first.api<Topic>("POST", "/api/topics", { title: "持续执行" });
     const { session: writing } = await first.api<{ session: Session }>("POST", "/api/tasks", {
-      title: "跨重启工具调用", workspaceId: ws.id, topicId: topic.id,
+      title: "跨重启工具调用", workspaceId: ws.id, topicId: topic.id, executionSetting: { mode: "standard" },
       firstSession: { profileId: "codex-mock", text: '[[mcp: canvas_group_create {"title":"保留的分组"}]]' },
     });
     const mcpApproval = async () => (await items(writing)).find((item) => item.type === "approval" && item.state === "pending");
     await expect.poll(mcpApproval, { timeout: 30000 }).toBeTruthy();
     const asking = await mcpApproval();
     if (asking?.type !== "approval") throw new Error("MCP approval missing");
+    const { session: parent } = await start("跨重启核对回报", '跨重启核对回报 [[mcp: session_start {"model":"codex-mock","text":"子会话检查完成","report":true,"permission":"read-only"}]]');
+    await expect.poll(async () => (await items(parent)).some(i => i.type === "tool" && i.name === "amo.session_wait" && i.status === "completed"), { timeout: 30000 }).toBe(true);
+    const receipt = (await items(parent)).find(i => i.type === "user" && i.delegationReport);
+    expect(receipt).toMatchObject({ delivery: "held", delegationReport: { outcome: "completed" } });
     const { session: streaming } = await start("并行回复", "[[slow]]");
     await expect.poll(async () => (await items(streaming)).some((i) => i.type === "agent" && i.markdown.includes("slow")), { timeout: 15000 }).toBe(true);
     await detach(first);
@@ -150,6 +170,10 @@ test("替换 Host 和桌面端时保留 Runtime、流式回复、待审批和正
     expect(readFileSync(marker, "utf8").trim()).toBe("start");
     expect(result.filter((i) => i.type === "tool" && i.status === "completed" && i.detail?.includes("resident-ok"))).toHaveLength(1);
     await expect.poll(async () => (await items(streaming)).flatMap((i) => i.type === "agent" ? [i.markdown] : []), { timeout: 15000 }).toEqual(["slow ".repeat(40).trim()]);
+    await expect.poll(async () => (await items(parent)).flatMap(i => i.type === "agent" && !i.streaming ? [i.markdown] : []), { timeout: 15000 }).toEqual(["跨重启核对已完成"]);
+    const reviewed = await items(parent);
+    expect(reviewed.flatMap(i => i.type === "turn" ? [i.state] : [])).toEqual(["completed"]);
+    expect(reviewed.flatMap(i => i.type === "user" && i.delegationReport ? [[i.id, i.delivery]] : [])).toEqual([[receipt!.id, undefined]]);
     await third.api("POST", "/api/sessions/" + command.id + "/messages", { text: "[[mcp: amo_whoami]]" });
     await expect(third.page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 20000 });
   } finally {

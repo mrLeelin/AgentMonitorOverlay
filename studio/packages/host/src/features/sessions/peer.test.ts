@@ -8,7 +8,9 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { CLAUDE_PERMISSIONS } from "../../runtime/choices.js";
-import { CodexRuntime } from "../../host-runtimes.js";
+import { CodexRuntime, RuntimeBase } from "../../host-runtimes.js";
+import { DshTranscript } from "../../runtime/dsh/transcript.js";
+import { AntigravityTranscript } from "../../runtime/antigravity/transcript.js";
 import { CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { McpIdentities } from "../../mcp/identity.js";
@@ -21,7 +23,7 @@ import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
 import { isManagedPeer, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
-import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
+import { PERSONAL_INPUT_PREFIX, SESSION_ROUTING_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import { recordedWorktrees, sessionWorktreeInstructions } from "../checkout/registry.js";
 import { writeWorktreeSettings } from "../checkout/settings.js";
 import { peerPermission } from "../../runtime/permissions.js";
@@ -106,6 +108,299 @@ describe("session_wait", () => {
       { sessionId: b.id, done: true, outcome: "failed", preview: "校验出错" }, { sessionId: a.id, done: true },
     ] });
     expect(service.listenerCount("event")).toBe(listeners);
+  });
+
+  function readingTurn() {
+    const sessionId = caller.id, createdAt = new Date().toISOString();
+    const raw = { runtime: "codex" as const, turnId: "parent-turn", method: "item/started" };
+    change(sessionId, "running");
+    const turn = store.appendItem({ id: "parent", type: "turn", turnId: raw.turnId, sessionId, createdAt, startedAt: createdAt, state: "running" });
+    if (turn.type !== "turn") throw new Error("expected turn");
+    const peer = () => store.createSession({ ...caller, id: undefined, startedBy: sessionId, reportTo: sessionId, status: "running", runtimeRef: null });
+    const record = async (name: string, args: Record<string, unknown>) => {
+      const result = await amoToolsFor(service, { sessionId }).find(t => t.name === name)!.run(args);
+      expect(result.isError, result.content[0]?.text).not.toBe(true);
+      store.appendItem({ id: "tool-" + store.lastItemSeq(sessionId), sessionId, createdAt, raw, type: "tool", name: "amo." + name,
+        summary: name, kind: "mcp", status: "completed", input: JSON.stringify(args), detail: result.content[0]!.text });
+      return JSON.parse(result.content[0]!.text);
+    };
+    const finish = async (state: "completed" | "interrupted" = "completed", answer: "final_answer" | "commentary" | "none" = "final_answer") => {
+      if (answer !== "none") store.appendItem({ id: "answer", sessionId, createdAt, raw, type: "agent", streaming: false, phase: answer, markdown: "已结合各方意见。" });
+      store.replaceItem({ ...turn, state, endedAt: new Date().toISOString() });
+      change(sessionId, state === "completed" ? "idle" : "interrupted");
+      await service.sessions.inbox.flush(sessionId);
+    };
+    return { peer, record, finish, raw };
+  }
+
+  function recordDelivery(queueImmediate = false) {
+    return vi.spyOn(service.runtime, "resend").mockImplementation(async (_id, itemId, _images, options) => {
+      if (queueImmediate && options?.now) return { mode: "queue" };
+      const row = store.getItem(itemId);
+      if (row?.type !== "user") throw new Error("expected inbox receipt");
+      store.replaceItem({ ...row, delivery: undefined });
+      return { mode: "start" };
+    });
+  }
+
+  it("retains six exact receipts from two rounds without waking the caller again", async () => {
+    const { peer, record, finish } = readingTurn();
+    const sessions = [peer(), peer(), peer()];
+    const send = vi.spyOn(service.runtime, "resend");
+    for (let round = 0; round < 2; round++) {
+      for (const s of sessions) end(s.id, "completed", "第" + round + "轮 " + s.id);
+      await record("session_wait", { sessionIds: sessions.map(s => s.id), mode: "all" });
+    }
+    const held = service.sessions.inbox.held(caller.id);
+    expect(held).toHaveLength(6);
+    await finish();
+    expect(service.sessions.inbox.held(caller.id)).toEqual([]);
+    for (const row of held) expect(store.getItem(row.id)).toMatchObject({ id: row.id, type: "user", delegationReport: { outcome: "completed", readInTurn: true } });
+    await service.sessions.inbox.flush(caller.id);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer personal message's routing when an earlier report is acknowledged through a tool", async () => {
+    const { peer, record, finish } = readingTurn();
+    const s = peer();
+    end(s.id, "completed", "检查完成");
+    await record("session_wait", { sessionIds: [s.id] });
+    const sessionId = caller.id, text = "继续检查 @派工组·复查\n\n" + sessionRoutingRef("派工组·复查", "next");
+    store.appendItem({ id: "later-input", type: "user", sessionId, text, fromPerson: true, createdAt: new Date().toISOString() });
+    const keys = [PERSONAL_INPUT_PREFIX, SESSION_ROUTING_PREFIX].map(key => key + sessionId);
+    const before = keys.map(key => store.getKv(key)?.value);
+    expect(before).toEqual([expect.stringContaining("later-input"), "next"]);
+    await finish();
+    expect(service.sessions.inbox.held(sessionId)).toHaveLength(0);
+    expect(keys.map(key => store.getKv(key)?.value)).toEqual(before);
+  });
+
+  it.each(["complete", "tail", "unread", "interrupted", "failed", "later", "replacement", "managed", "manual", "context", "role"])("only skips fully received replies (%s)", async scenario => {
+    const { peer, record, finish } = readingTurn();
+    const first = peer(), second = peer();
+    const send = recordDelivery();
+    end(first.id, "completed", "通过");
+    end(second.id, scenario === "failed" ? "failed" : "completed", "长".repeat(650));
+    const result = await record("session_wait", { sessionIds: [first.id, second.id] });
+    const itemId = result.sessions[1].itemId;
+    if (scenario !== "failed" && scenario !== "unread") {
+      if (scenario !== "tail") await record("task_read_reply", { itemId, limit: 400 });
+      await record("task_read_reply", { itemId, offset: 400 });
+    }
+    if (scenario === "later") end(first.id, "completed", "本轮新结果");
+    if (scenario === "managed") {
+      const manager = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
+      store.updateTask(task.id, { managerTaskId: manager.id });
+    }
+    const held = service.sessions.inbox.held(caller.id);
+    if (scenario === "replacement" && held[1]?.type === "user") store.replaceItem({ ...held[1], replacesItemId: "earlier" });
+    if (scenario === "context" && held[1]?.type === "user") store.replaceItem({ ...held[1], text: held[1].text + "\n[AMO_SHARED_CONTEXT:v1]" });
+    if (scenario === "role" && held[1]?.type === "user") store.replaceItem({ ...held[1], text: service.sessions.withRole(held[1].text, ["角色已更新"]) });
+    if (scenario === "manual") await service.sessions.inbox.sendNow(caller.id, held[1]!.id);
+    await finish(scenario === "interrupted" ? "interrupted" : "completed");
+    // Reconcile expires an unbound requirement before dispatch. Never turn that expiry into a successful receipt.
+    if (scenario === "context") expect(store.getItem(held[1]!.id)).toMatchObject({ delivery: "expired" });
+    const expected = scenario === "complete" || scenario === "context" ? [] : scenario === "managed" || scenario === "interrupted" ? held : held.slice(-1);
+    expect(send.mock.calls.map(call => call[1])).toEqual(expected.map(row => row.id));
+  });
+
+  it.each(["earlier-progress", "commentary", "manual-queued", "reverse-pages", "wrapped", "paused", "different-server"])("respects real tool completion order and explicit delivery (%s)", async scenario => {
+    const { peer, record, finish, raw } = readingTurn();
+    const child = peer();
+    const send = recordDelivery(true);
+    const sessionId = caller.id, createdAt = new Date().toISOString();
+    const pending = store.appendItem({ type: "tool", kind: "mcp", name: scenario === "different-server" ? "other.session_wait" : "mcp__amo__session_wait",
+      sessionId, createdAt, raw, id: "wait", status: "running", summary: "session_wait" });
+    end(child.id, "completed", scenario === "reverse-pages" ? "复".repeat(12001) : "完成核查");
+    const wait = await service.sessions.peerWaits.read(sessionId, { sessionIds: [child.id] });
+    if (scenario === "earlier-progress") store.appendItem({ id: "progress", sessionId, createdAt, raw, type: "agent", streaming: false, markdown: "还在等结果" });
+    if (pending.type !== "tool") throw new Error("expected tool");
+    const detail = JSON.stringify(wait);
+    store.replaceItem({ ...pending, status: "completed", detail: scenario === "wrapped" ? JSON.stringify({ content: [{ type: "text", text: detail }] }) : detail });
+    if (scenario === "reverse-pages") {
+      const [reply] = wait.sessions;
+      if (!reply || !("itemId" in reply) || !reply.itemId) throw new Error("expected a readable reply");
+      for (const offset of [12000, 6000, 0]) await record("task_read_reply", { itemId: reply.itemId, offset });
+    }
+    const [receipt] = service.sessions.inbox.held(sessionId);
+    if (scenario === "manual-queued") {
+      await service.sessions.inbox.sendNow(sessionId, receipt!.id);
+      expect(store.getItem(receipt!.id)).toMatchObject({ delivery: "held", delegationReport: { manual: true } });
+    }
+    if (scenario === "paused") service.sessions.inbox.pause(sessionId, "等待恢复");
+    await finish("completed", scenario === "earlier-progress" ? "none" : scenario === "commentary" ? "commentary" : "final_answer");
+    if (scenario === "paused") {
+      expect(store.getItem(receipt!.id)).toMatchObject({ delivery: "held" });
+      service.sessions.inbox.resume(sessionId);
+      await service.sessions.inbox.flush(sessionId);
+    }
+    const attempts = scenario === "manual-queued" ? 2 : ["earlier-progress", "commentary", "different-server"].includes(scenario) ? 1 : 0;
+    expect(send).toHaveBeenCalledTimes(attempts);
+    expect(service.sessions.inbox.held(sessionId)).toHaveLength(0);
+  });
+
+  it.each(["completed", "declined", "failed", "running", "truncated"] as const)("does not treat progress during a second read as a final answer to the first one (%s)", async state => {
+    const { peer, record, finish, raw } = readingTurn();
+    vi.spyOn(service.sessions.inbox, "turnSeen").mockResolvedValue(undefined);
+    const a = peer(), b = peer(), sessionId = caller.id, createdAt = new Date().toISOString();
+    const send = recordDelivery();
+    end(a.id, "completed", "第一项");
+    await record("session_wait", { sessionIds: [a.id] });
+    const pending = store.appendItem({ type: "tool", kind: "mcp", name: "amo.session_wait", sessionId, createdAt, raw, id: "second", status: "running", summary: "session_wait" });
+    if (pending.type !== "tool") throw new Error("expected tool");
+    store.appendItem({ type: "agent", sessionId, createdAt, raw, id: "progress", streaming: false, markdown: "还在等第二项" });
+    end(b.id, "completed", "第二项");
+    const result = await service.sessions.peerWaits.read(sessionId, { sessionIds: [b.id] });
+    store.replaceItem({ ...pending, status: state === "truncated" ? "completed" : state, detail: state === "truncated" ? "…partial" : JSON.stringify(result) });
+    const held = service.sessions.inbox.held(sessionId);
+    await finish("completed", "none");
+    expect(held).toHaveLength(2);
+    await until(() => send.mock.calls.length === 2);
+    expect(send.mock.calls.map(c => c[1])).toEqual(held.map(i => i.id));
+  });
+
+  it.each(["completed", "failed", "declined", "running"] as const)("keeps a report when the only text preceded a %s ordinary command result", async status => {
+    const { peer, record, finish, raw } = readingTurn();
+    const child = peer(), sessionId = caller.id, createdAt = new Date().toISOString();
+    const send = recordDelivery();
+    end(child.id, "completed", "第一项已检查");
+    await record("session_wait", { sessionIds: [child.id] });
+    const tool = store.appendItem({ type: "tool", kind: "command", name: "shell", sessionId, createdAt, raw, id: "command", status: "running", summary: "git status" });
+    if (tool.type !== "tool") throw new Error("expected tool");
+    store.appendItem({ type: "agent", sessionId, createdAt, raw, id: "progress", streaming: false, markdown: "正在核对" });
+    store.replaceItem({ ...tool, status });
+    await finish("completed", "none");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["active", "archived-child", "archived-owner", "archive-after-queue"] as const)("delivers only the latest tool-read receipt again when an independent task becomes managed (%s)", async mode => {
+    if (mode === "archived-owner" || mode === "archive-after-queue") {
+      // A native thread without a single persisted turn cannot be resumed after archiving.
+      await service.sessions.sendMessage(caller.id, "开始检查");
+      await until(() => store.getSession(caller.id)?.status === "idle" && store.findItems(caller.id, "turn", { state: "completed" }).length === 1);
+    }
+    const { peer, record, finish } = readingTurn();
+    const child = peer();
+    for (const answer of ["第一版", "第二版"]) {
+      end(child.id, "completed", answer);
+      await record("session_wait", { sessionIds: [child.id] });
+    }
+    const inbox = service.sessions.inbox;
+    const [old, latest] = inbox.held(caller.id);
+    await finish();
+    expect(inbox.held(caller.id)).toEqual([]);
+    inbox.pause(caller.id);
+    const archived = mode === "archived-owner" ? caller.id : mode === "archived-child" ? child.id : undefined;
+    if (archived) await service.sessions.archive(archived);
+    const manager = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
+    service.tasks.setManager(task.id, manager.id);
+    if (archived) {
+      expect(inbox.held(caller.id)).toEqual([]);
+      await service.sessions.unarchive(archived);
+    }
+    expect(store.getItem(old!.id)).toMatchObject({ delegationReport: { readInTurn: true } });
+    expect(inbox.held(caller.id).map(row => row.id)).toEqual([latest!.id]);
+    const submit = amoToolsFor(service, { sessionId: caller.id }).find(t => t.name === "task_submit_result")!;
+    const deliver = () => submit.run({ summary: "已核对最新回报", verification: "两版均已检查", acceptanceChecks: [{ criterion: "核对", status: "verified", detail: "已复核" }] });
+    expect((await deliver()).content[0]!.text).toMatch(/尚未送达/);
+    if (mode === "archive-after-queue") {
+      // Archiving a pending send deliberately requires an explicit retry, even when the task has a manager.
+      await service.sessions.archive(caller.id);
+      await service.sessions.unarchive(caller.id);
+      expect(store.getItem(latest!.id)).toMatchObject({ delivery: "unsent" });
+      expect((await deliver()).content[0]!.text).toMatch(/尚未送达/);
+      await service.sessions.resend(caller.id, latest!.id);
+    }
+    inbox.resume(caller.id);
+    await until(() => !inbox.held(caller.id).length && !inbox.isDispatching(caller.id) && store.getSession(caller.id)?.status === "idle");
+    const receipt = store.getItem(latest!.id);
+    if (receipt?.type !== "user") throw new Error("missing receipt");
+    expect(receipt.delivery, receipt.deliveryReason).toBeUndefined();
+    expect(receipt.delegationReport?.readInTurn).toBeUndefined();
+    const result = await deliver();
+    expect(result.isError, result.content[0]?.text).not.toBe(true);
+    expect(service.orchestration.results(task.id)).toMatchObject([{ assistantReportIds: [latest!.id] }]);
+    expect(store.findItems(caller.id, "user", { "delegationReport.childSessionId": child.id })).toHaveLength(2);
+  });
+
+  it("honors a manual pause between queued work and an unread report", async () => {
+    const { peer, record, finish } = readingTurn();
+    const inbox = service.sessions.inbox;
+    const send = recordDelivery();
+    const seen = vi.spyOn(inbox, "turnSeen").mockResolvedValue(undefined).mockImplementationOnce(async () => { inbox.pause(caller.id); });
+    await inbox.put(caller.id, "第一条", undefined, "first");
+    await inbox.put(caller.id, "第二条", undefined, "second", { afterTurn: true });
+    const read = peer(), other = peer();
+    end(read.id, "completed", "已核对");
+    await record("session_wait", { sessionIds: [read.id] });
+    end(other.id, "completed", "新结论");
+    const unread = inbox.held(caller.id).at(-1)!;
+    await finish();
+    await until(() => seen.mock.calls.length > 0);
+    await inbox.flush(caller.id);
+    expect(inbox.isPaused(caller.id)).toBe(true);
+    expect(send.mock.calls.map(c => c[1])).toEqual(["first"]);
+    expect(inbox.held(caller.id).map(row => row.id)).toEqual(["second", unread.id]);
+    inbox.resume(caller.id);
+    await inbox.flush(caller.id);
+    await until(() => send.mock.calls.length === 3);
+    expect(send.mock.calls.map(c => c[1])).toEqual(["first", "second", unread.id]);
+  });
+
+  it("resolves each receipt against its own completed caller turn when there was no idle gap", async () => {
+    const { peer, record, raw } = readingTurn();
+    const child = peer(), sessionId = caller.id, createdAt = new Date().toISOString();
+    const first = store.getItem("parent");
+    if (first?.type !== "turn") throw new Error("expected parent turn");
+    const send = recordDelivery();
+    end(child.id, "completed", "相同文字");
+    await record("session_wait", { sessionIds: [child.id] });
+    store.appendItem({ type: "agent", sessionId, id: "answer", createdAt, raw, streaming: false, markdown: "已汇总" });
+    store.replaceItem({ ...first, state: "completed", endedAt: createdAt });
+    const turn = store.appendItem({ type: "turn", sessionId, id: "next", turnId: "next", createdAt, startedAt: createdAt, state: "running" });
+    if (turn.type !== "turn") throw new Error("expected next turn");
+    end(child.id, "completed", "相同文字");
+    const held = service.sessions.inbox.held(sessionId);
+    expect(held).toHaveLength(2);
+    store.replaceItem({ ...turn, state: "completed", endedAt: createdAt });
+    change(sessionId, "idle");
+    await service.sessions.inbox.flush(sessionId);
+    await until(() => send.mock.calls.length > 0);
+    expect(send.mock.calls.map(c => c[1])).toEqual([held[1]!.id]);
+  });
+
+  it.each(["dsh", "antigravity"] as const)("keeps the answer after an interleaved %s read separate from earlier progress", async runtime => {
+    class Harness extends RuntimeBase {
+      constructor() { super(store, runtime); }
+      core() { return this.makeCore(); }
+    }
+    const core = new Harness().core();
+    const send = vi.spyOn(service.runtime, "resend").mockResolvedValue({ mode: "start" });
+    for (const messageId of [undefined, "same"]) {
+      const parent = store.createSession({ ...caller, id: undefined, status: "running", runtime, runtimeRef: null });
+      const peer = store.createSession({ ...caller, id: undefined, status: "running", startedBy: parent.id, reportTo: parent.id, runtimeRef: null });
+      const t = runtime === "dsh" ? new DshTranscript(core, parent.id) : new AntigravityTranscript(core, parent.id);
+      const say = (text: string) => t.update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
+      t.openTurn();
+      t.update({ sessionUpdate: "tool_call", toolCallId: "read", title: runtime === "dsh" ? "mcp__amo__session_wait" : "Run mcp_amo_session_wait", rawInput: { sessionIds: [peer.id] } });
+      say("等待结果");
+      end(peer.id, "completed", "已检查");
+      const result = await service.sessions.peerWaits.read(parent.id, { sessionIds: [peer.id] });
+      t.update({ sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed", rawOutput: result });
+      if (t instanceof DshTranscript) {
+        expect(t.lastWasReply()).toBe(true);
+        expect(t.endsRound({ sessionUpdate: "agent_message_chunk", messageId: "new-id", content: { type: "text", text: "继续" } })).toBe(false);
+      }
+      say("已经");
+      say("汇总");
+      t.closeTurn("end_turn");
+      expect(store.findItems(parent.id, "agent")).toMatchObject([{ markdown: "等待结果", streaming: false }, { markdown: "已经汇总", streaming: false }]);
+      expect(service.sessions.inbox.held(parent.id)).toHaveLength(1);
+      change(parent.id, "idle");
+      await service.sessions.inbox.flush(parent.id);
+      expect(service.sessions.inbox.held(parent.id)).toHaveLength(0);
+    }
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("does not attach an earlier answer to a queued, empty or interrupted turn", async () => {

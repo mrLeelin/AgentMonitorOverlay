@@ -110,8 +110,13 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await expectDraftProject(page, ws.name);
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
-  await fillDraftTitle(page, title);
-  await page.getByLabel("第一句话").fill("组织制作投币提示音，验收后汇总交付。");
+  const name = await fillDraftTitle(page, title);
+  // Opening the name drawer focuses it on the next animation frame. Switch editors with a real click.
+  const message = page.getByLabel("第一句话");
+  await message.click();
+  await message.fill("组织制作投币提示音，验收后汇总交付。");
+  await expect(name).toHaveValue(title);
+  await expect(message).toContainText("组织制作投币提示音，验收后汇总交付。");
   await page.getByTestId("draft-lead").check();
   await expect(page.getByTestId("draft-lead-permission")).toContainText("协调与验收");
   await page.getByTestId("draft-personal-review").check();

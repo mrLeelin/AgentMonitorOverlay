@@ -96,6 +96,15 @@ describe("Antigravity CLI locator and parsers", () => {
     ]);
   });
 
+  it("identifies only the exact AMO reply-reading ACP titles", () => {
+    for (const method of ["session_wait", "task_read_reply"]) for (const prefix of ["", "Run "]) {
+      const title = prefix + "mcp_amo_" + method;
+      expect(describeAgyTool(title, "other", {}, [], undefined)).toMatchObject({ name: "mcp__amo__" + method, kind: "mcp" });
+      expect(describeAgyTool(title, "execute", { command: "echo ok" }, [], undefined).kind).toBe("command");
+      expect(describeAgyTool(title + "_other", "other", {}, [], undefined).name).toBe(title + "_other");
+    }
+  });
+
   it("classifies ACP tool calls and diff content blocks", () => {
     const edit = describeAgyTool("edit_file", "edit", { path: "src/a.ts" }, [{ type: "diff", path: "src/a.ts", oldText: "old\n", newText: "new\n" }], undefined);
     expect(edit.kind).toBe("edit");
