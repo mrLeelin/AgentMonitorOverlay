@@ -386,7 +386,7 @@
     {
       "id": "studio.canvas",
       "label": "画布和画布审阅",
-      "aliases": ["canvas", "画布", "CanvasFeature", "canvas_items_post", "画布审阅", "callout", "气泡", "引用卡片", "分组", "任务流转", "流转动画", "箭头动画"],
+      "aliases": ["canvas", "画布", "CanvasFeature", "canvas_items_post", "画布审阅", "工作树总览", "callout", "气泡", "引用卡片", "分组", "任务流转", "流转动画", "箭头动画"],
       "category": "host",
       "purpose": "专题的画布：任务卡、分组、依赖、便签、颜色、引用卡片；审阅时的编号条目（#n）和 AI 钉在卡片上的提示 / 提问。agent 只在人要求时动画布（用户 10-30 定）。",
       "anchors": [
@@ -394,6 +394,8 @@
         { "label": "画布审阅", "path": "studio/packages/host/src/features/canvasreview/service.ts", "anchor": "export class CanvasReviewFeature" },
         { "label": "数据结构", "path": "studio/packages/protocol/src/canvas.ts" },
         { "label": "画布页", "path": "studio/packages/ui/src/canvas/CanvasPage.tsx" },
+        { "label": "顶部工作树总览、机器人与主控卡标签", "path": "studio/packages/ui/src/canvas/CanvasWorktrees.tsx", "anchor": "export function CanvasWorktrees" },
+        { "label": "专题工作树归属、实际检出与目录详情", "path": "studio/packages/host/src/features/worktrees/topic.ts", "anchor": "export async function topicWorktrees" },
         { "label": "项目进入画布的专题选择与新任务归属", "path": "studio/packages/ui/src/canvas/topic.ts", "anchor": "export function canvasTopicFor" },
         { "label": "任务流转状态与方向", "path": "studio/packages/ui/src/canvas/task-flow.ts", "anchor": "export function managementFlow" },
         { "label": "画布验收受阻、分支进度与分页摘要", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "workflowSummaryPage(rootTaskId:" },

@@ -58,6 +58,8 @@
         { "label": "群聊自动组织与手动兼容", "path": "studio/packages/ui/src/bots/groupRouting.ts", "anchor": "export function groupReplyRoute" },
         { "label": "项目群语义判断和只读结果", "path": "studio/packages/host/src/features/bots/group-intent.ts", "anchor": "export function projectIntent(" },
         { "label": "只读查看目录结构", "path": "studio/packages/host/src/features/bots/group-directories.ts", "anchor": "export async function projectDirectories(" },
+        { "label": "项目群本地提交、工作区状态与差异片段", "path": "studio/packages/host/src/features/bots/group-git.ts", "anchor": "export async function inspectGit(" },
+        { "label": "项目群文件检索与源码追查", "path": "studio/packages/host/src/features/bots/group-files.ts", "anchor": "export async function inspectFiles(" },
         { "label": "同项目追问、交办与方案引用", "path": "studio/packages/protocol/src/group-send.ts", "anchor": "export function groupSendDecision" },
         { "label": "群聊方式建议", "path": "studio/packages/ui/src/bots/groupRouting.ts", "anchor": "export function inferCoordination" },
         { "label": "讨论汇总及继续讨论", "path": "studio/packages/ui/src/bots/GroupCoordination.tsx", "anchor": "export function GroupCoordination" },

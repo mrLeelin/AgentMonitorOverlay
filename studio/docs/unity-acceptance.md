@@ -230,15 +230,22 @@
 
 ## 团队工单怎么走
 
-**原单和批准范围 → 执行卡提交 → 主控核对并冻结 → 共享树测试 → 主控出报告 → 人工终验 → 按授权接入**
+**单实现卡工单**　执行卡提交 → Host 冻结工单候选并实测 → 主控复核、接收和汇总 → 核对同版证据 → 主控出报告 → 终验和授权接入
+
+**多卡工单**　执行卡提交 → 主控逐卡验收和汇总 → Host 冻结整单并实测 → 主控出报告 → 终验和授权接入
 
 1. 主控把要求拆成有序的 `acceptanceChecks`。涉及交互时提前声明 `videoStep`，写清要看到的动作和变化。执行卡核对已有入口、测试程序集、依赖、资源和 GUID。原项目零修改要求下缺少必要入口应报告缺口。
-2. 执行卡用 `task_submit_result` 交付。待共享验证项提供 `playModeFile`、`playModeMethod` 和输出计划。主控先审源码与静态证据，此时不要求子卡给出尚未生成的共享运行号。
-3. 总主控可用 `action=plan` 取得 `shared.submissionFields`。正式提交使用 `unityPlayModeTest`、`playModeFile`、`playModeCheckCount` 和完整验收条件。可选 `unityAdditionalTests`。团队主方法和附加方法均不带前缀。主控提交后由 Host 准备候选并自动排队，不重复手动启动。
+2. 执行卡用 `task_submit_result` 交付。待共享验证项提供 `playModeFile`、`playModeMethod` 和输出计划。只有一张直属可写执行卡、共用已批准的 Unity 执行树时，Host 等执行回合结束后用独立的 `candidateId` 冻结工单版本。执行卡无权自行启动或签发正式报告。多卡、旧交付和待合并冲突仍走汇总后验收。
+3. `earlyUnity.state` 为 `pending` 时等通知。断言或夹具失败直接退回原卡，环境受阻保留候选，由总主控查 `team_unity_verification(action=status)`，恢复后用原方法 `action=start` 重试。运行通过后，总主控先核对源码、逐项结果与画面，再接收原卡。汇总保留原条件顺序和待验标记，按 `action=plan` 返回的 `shared.submissionFields` 提交 `unityPlayModeTest`、`playModeFile`、`playModeCheckCount` 和完整验收条件。主方法和附加方法均不带前缀。
+   Host 核对批准范围、主控任期、执行卡版本、目标分支基线、最终合并树、测试入口和源码、绑定样本、画面步骤、平台、Editor、框架和原始证据。全部一致才将同一轮 `runId` 绑定到整单 `resultId`。附加用例、强制加载框架、另行指定跨任务复用或上述任一条件变化时，按整单重新验收。不要为同一候选重复手动排队。
 4. 主控收到结束通知后查 `status`，逐项核对 `resultId`、完整 `commit`、最新 `runId`、NUnit、断言和画面。要求独立增量复核时，先确认其通过。用 `action=report` 提交结论，附必要的帧段、复核说明或返工路径。
 5. `ready` 表示运行产物可核对。主控报告通过后还需人工终验。接入前对照正式差异与完整验收版，按 Host 的 `fixtureFiles` 核对验收专用文件和配对元数据，检查正式资源没有引用夹具。禁止用全局忽略规则掩盖缺失文件。目标分支前进或分叉时重核基线，不能把无关提交一起推送。
 
 ### 机器人如何准备验收入口
+
+团队验收按目标版本声明的测试专用目录核对交付。Unity 的 `Assets` 下，测试根目录本身、子目录和资源文件都要有配套的 `.meta`。目录要有 `folderAsset: yes`，各项 GUID 必须有效且唯一。被 Git 忽略的文件须明确纳入交付清单。单卡提前验收和多卡合并都检查最终文件树。旧候选缺失时保留原提交和历史记录，退回补齐后重新冻结并验证，不能依靠 Unity 在导入时补写。
+
+后台团队 PlayMode 验收保留用例和环境两项结果。确认用例失败且收尾又遇到环境异常时，原卡仍须修复用例，同时按运行号核对环境。只有环境问题时保留候选，恢复后重试原版本。Host 会在 Editor 退出后核对验收树和版本，按文件摘要归档可识别的输出。遇到未知改动时，保留该工程现场并报告路径，核对后再重试。其他工程仍可排队。
 
 总主控派工前先调 `team_unity_verification(action=plan)`。尚未提交时也能用 `status` 查看 `fixtures`。将 `fixturePaths`、`assemblies`、检查顺序和隔离要求交给原实现卡。缺少方法名时，规划不会启动 Unity，主控应先查找或安排实现本单的测试。
 

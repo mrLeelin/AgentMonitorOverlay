@@ -34,6 +34,8 @@
       { "label": "写入交付前在后台计算测试快照", "path": "studio/packages/host/src/features/checkout/prepare-snapshot.ts", "anchor": "export function prepareSnapshot(" },
       { "label": "并发交付的最长连续等待回归", "path": "studio/packages/host/src/features/taskplans/lead-tree.test.ts", "anchor": "async function duringOtherSession" },
       { "label": "仅供验收的测试目录", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function fixturePaths" },
+      { "label": "团队验收目录、文件和 GUID 冻结校验", "path": "studio/packages/host/src/features/unityproject/fixture-meta.ts", "anchor": "export async function verifyFixtureMetas" },
+      { "label": "团队验收生成物归档与中断恢复", "path": "studio/packages/host/src/features/unity/team-output.ts", "anchor": "export async function archiveTeamOutput" },
       { "label": "原单索引", "path": "studio/packages/host/src/features/teamtasks/dispatch-facts.ts", "anchor": "export function workerItemIndex" },
       { "label": "Host 注册独占资源", "path": "studio/packages/host/src/service.ts", "anchor": "registerResourceQueue(queue:" },
       { "label": "原项目资源申请资格", "path": "studio/packages/host/src/features/verification/resource-caller.ts", "anchor": "export function resourceCaller(" },
