@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import type { RefsDriveRequest } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import { cleanupScript, maintenanceScript } from "./refs-maintenance.js";
+import { optimizationRead, optimizationWrite } from "./refs-optimization.js";
 
 const run = promisify(execFile);
 const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -38,7 +39,7 @@ function Check-Host($c) {
 }
 `;
 
-export const inspectScript = common + String.raw`
+export const inspectScript = common + optimizationRead + String.raw`
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 if ([Environment]::OSVersion.Version.Build -lt 22621 -or !(Get-Command Format-Volume).Parameters.ContainsKey('DevDrive')) { exit 11 }
 $vols=Get-Volume
@@ -65,6 +66,8 @@ if ($c) {
   } elseif ($present -and !$c.auto -and $c.releasing -eq $c.disk) { $state='cleanup' }
   $d=@{host=$c.host;volume=$c.volume;letter=$c.letter;disk=$c.disk;sizeGiB=$c.sizeGiB;auto=$c.auto;state=$state;freeGiB=$free;fileBytes=$bytes;volumeId=$c.id}
   if ($c.expandingGiB) { $d.expandingGiB=$c.expandingGiB }
+  if ($state -eq 'mounted') { $d.optimization=Plan-State $c }
+  if ($c.auto) { $d.startupUpgrade=($c.bootVersion -ne 2) }
 }
 @{hosts=$hosts;letters=$letters;drive=$d} | ConvertTo-Json -Depth 4 -Compress
 `;
@@ -88,13 +91,14 @@ function Check-Storage($file) {
 }
 `;
 const attach = String.raw`
-function Attach-Drive($c) {
+function Attach-Drive($c,$requireMounted=$false) {
   $null=Check-Host $c
   $dir="$($c.host):\AMO-ReFS"
   $path="$dir\Worktrees.vhdx"
   Check-Storage $dir
   Check-Storage $path
   if (!(Get-DiskImage -ImagePath $path).Attached) {
+    if ($requireMounted) { throw 'offline' }
     if (Get-PSDrive -Name $c.letter -ErrorAction SilentlyContinue) { throw 'letter' }
     Mount-DiskImage -ImagePath $path -NoDriveLetter | Out-Null
   }
@@ -104,15 +108,21 @@ function Attach-Drive($c) {
   if (@($p).Count -ne 1) { throw 'partition' }
   $v=Get-Volume -Partition $p
   if ($v.UniqueId -ne $c.id -or $v.FileSystem -ne 'ReFS') { throw 'volume' }
-  if (!$p.DriveLetter -or $p.DriveLetter -eq [char]0) { Set-Partition -InputObject $p -NewDriveLetter $c.letter }
+  if (!$p.DriveLetter -or $p.DriveLetter -eq [char]0) {
+    if ($requireMounted) { throw 'unassigned' }
+    Set-Partition -InputObject $p -NewDriveLetter $c.letter
+  }
   elseif ($p.DriveLetter -ne $c.letter) { throw 'letter' }
   if ((Get-Volume -DriveLetter $c.letter).UniqueId -ne $c.id) { throw 'assignment' }
 }
 `;
-export const startupScript = "param([switch]$Setup)\n" + common + mount + attach + String.raw`
+export const startupScript = "param([switch]$Setup)\n" + common + mount + optimizationRead + attach + String.raw`
 if ($Setup) { return }
 $c=Read-Config
-if ($c -and $c.auto) { Attach-Drive $c }
+if ($c -and $c.auto) {
+  Attach-Drive $c
+  if ((Plan-State $c) -in @('included','unknown','custom')) { Write-Warning 'Check ScheduledDefrag in AMO Studio ReFS settings.' }
+}
 `;
 
 const create = String.raw`
@@ -187,23 +197,42 @@ function Preserve-Failure($c) {
 
 const control = String.raw`
 function Save-Config($record) { Set-ItemProperty -LiteralPath $key -Name Config -Value ($record | ConvertTo-Json -Compress) }
-function Set-Startup($c,$wanted) {
+function Set-Startup($c,$wanted,$upgrade=$false) {
+  function Assert-Startup($task) {
+    if (!$task -or $task.State -ne 'Ready' -or $task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or
+        $task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne $exe -or $task.Actions[0].WorkingDirectory -or
+        $task.Triggers.Count -ne 1 -or !$task.Triggers[0].Enabled -or $task.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger') { exit 26 }
+  }
   $name='AMO Studio ReFS'
   $exe="$PSHOME\powershell.exe"
   $cmd='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($boot.ToString()))
-  $existing=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+  $existing=Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -eq $name
   $expected=if ($c.bootArgs) { $c.bootArgs } else { $cmd }
-  if ($existing -and ($existing.Actions.Count -ne 1 -or $existing.Actions[0].Execute -ne $exe -or $existing.Actions[0].Arguments -cne $expected)) { exit 26 }
-  if ($wanted -and $existing -and ($existing.State -eq 'Disabled' -or $existing.Actions[0].Arguments -cne $cmd)) { exit 26 }
+  if ($upgrade -and (!$c.auto -or !$c.bootArgs -or $c.bootVersion -eq 2)) { exit 21 }
+  if ($existing -and ($existing.Actions.Count -ne 1 -or $existing.Actions[0].Execute -ne $exe -or
+      ($existing.Actions[0].Arguments -cne $expected -and !($upgrade -and $existing.Actions[0].Arguments -ceq $cmd)))) { exit 26 }
+  if ($wanted -and $existing) {
+    Assert-Startup $existing
+    if ($existing.Actions[0].Arguments -cne $cmd) {
+      if (!$upgrade) { exit 26 }
+      $action=$existing.Actions[0]
+      $action.Arguments=$cmd
+      Set-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -ErrorAction Stop | Out-Null
+    }
+  }
   if ($wanted -and !$existing) {
     $a=New-ScheduledTaskAction -Execute $exe -Argument $cmd
     $t=New-ScheduledTaskTrigger -AtStartup
     $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $a -Trigger $t -User 'SYSTEM' -RunLevel Highest -Settings $s | Out-Null
-    $registered=Get-ScheduledTask -TaskName $name -TaskPath '\'
-    if (!$registered -or $registered.State -eq 'Disabled' -or $registered.Actions[0].Arguments -ne $cmd) { exit 26 }
   } elseif (!$wanted -and $existing) {
     Unregister-ScheduledTask -InputObject $existing -Confirm:$false
+  }
+  if ($wanted) {
+    $registered=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+    Assert-Startup $registered
+    if ($registered.Actions[0].Arguments -cne $cmd) { exit 26 }
+    if ($c -is [hashtable]) { $c.bootVersion=2 } else { $c | Add-Member -NotePropertyName bootVersion -NotePropertyValue 2 -Force }
   }
   $c.auto=$wanted
   $c.bootArgs=if ($wanted) { $cmd } else { '' }
@@ -215,12 +244,30 @@ try {
   $script:step=21
   if ($inputData.action -eq 'create') {
     $c=Create-Drive $inputData
+    $recordedDisk=$c.disk
+    $step=47
+    $c=Read-Config
+    if (!$c -or $c.disk -ne $recordedDisk) { throw 'changed' }
+    Attach-Drive $c $true
+    # Startup registration and protection are independent once the volume is mounted.
+    $protectionFailed=$false
+    try { Protect-Drive $c } catch { $protectionFailed=$true }
     $step=26
     if ($inputData.auto) { Set-Startup $c $true }
+    if ($protectionFailed) { exit 47 }
   } else {
     $c=Read-Config
     if (!$c -or $c.disk -ne $inputData.disk -or ($inputData.action -eq 'enable' -and $c.auto) -or ($inputData.action -eq 'disable' -and !$c.auto)) { exit 21 }
-    if ($inputData.action -eq 'mount') {
+    if ($inputData.action -eq 'upgrade-startup') {
+      $step=27
+      Attach-Drive $c $true
+      $step=26
+      Set-Startup $c $true $true
+    } elseif ($inputData.action -eq 'protect') {
+      $step=47
+      Attach-Drive $c $true
+      Protect-Drive $c
+    } elseif ($inputData.action -eq 'mount') {
       $step=27
       Attach-Drive $c
       if ($c.releasing) { $c.PSObject.Properties.Remove('releasing'); Save-Config $c }
@@ -260,7 +307,8 @@ const errors: Record<number, string> = {
   35: "已取消彻底释放，磁盘保持原状。",
   36: "盘内仍有工作树、Git 基准、Unity 验收工程或其他文件。请核对工作树和验收存储，永久保留的目录会阻止释放磁盘。",
   37: "未能删除虚拟盘，文件已保留。请刷新并检查挂载和开机设置。",
-  38: "释放后的清理尚未完成，请核对 AMO-ReFS 目录并重试清理。",
+  38: "释放后的清理尚未完成，请核对 AMO-ReFS 目录和 Windows 自动优化计划，再重试清理。",
+  47: "未能确认自动优化排除设置。虚拟盘已保留，请刷新并在 Windows 自动优化结束后重试。",
   39: "开机任务与登记不符或无法关闭。文件已保留，请刷新盘符并检查任务计划程序。",
   41: "容量或剩余空间已变化，请刷新，并为存放虚拟盘的磁盘保留 10 GiB。",
   42: "虚拟盘文件未确认扩容。请检查剩余空间，刷新后重试扩容。",
@@ -293,17 +341,17 @@ export async function inspectDisks(): Promise<unknown> {
 export function elevationCommand(input: Change) {
   const payload = encode(JSON.stringify(input.action === "release" ? { ...input, expires: Date.now() + 150000 } : input));
   const data = "$inputData=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" + payload + "')) | ConvertFrom-Json\n";
-  const script = input.action === "cleanup" ? common + mount + data + cleanupScript : input.action !== "create" && "letter" in input
-    ? common + mount + data + maintenanceScript(input.action, attach)
-    : "$boot={\n" + startupScript + "\n}\n. $boot -Setup\n" + data + (input.action === "create" ? create : "") + control;
-  // Use a single UTF-8 payload for the longer growth command, still entirely in memory.
-  if (input.action === "expand") {
+  const script = input.action === "cleanup" ? common + mount + optimizationRead + optimizationWrite + data + cleanupScript : input.action !== "create" && "letter" in input
+    ? common + mount + (input.action === "release" ? optimizationRead + optimizationWrite : "") + data + maintenanceScript(input.action, attach)
+    : "$boot={\n" + startupScript + "\n}\n. $boot -Setup\n" + data + (input.action === "create" ? create : "") +
+      (input.action === "create" || input.action === "protect" ? optimizationWrite : "") + control;
+  // Use UTF-8 for long commands, still entirely in memory.
+  const encoded = encode(script);
+  if (input.action === "expand" || encoded.length > 31000) {
     const bytes = Buffer.from(script, "utf8").toString("base64");
-    if (bytes.length > 29000) throw new HostError("runtime_error", "扩容操作超出 Windows 命令长度限制。");
+    if (bytes.length > 29000) throw new HostError("runtime_error", "磁盘操作超出 Windows 命令长度限制。");
     return elevationLauncher("-Command . ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + bytes + "'))))");
   }
-  const encoded = encode(script);
-  if (encoded.length > 31000) throw new HostError("runtime_error", "磁盘操作超出 Windows 命令长度限制。");
   return elevationLauncher("-EncodedCommand " + encoded);
 }
 

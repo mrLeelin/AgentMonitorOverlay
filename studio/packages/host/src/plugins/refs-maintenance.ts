@@ -193,6 +193,7 @@ const finish = String.raw`
     if (Test-Path -LiteralPath $note) { [IO.File]::Delete($note) }
     [IO.Directory]::Delete($dir,$false)
   }
+  if ($c.optimizationBefore) { Restore-Plan $c }
   Remove-ItemProperty -LiteralPath $key -Name Config
 `;
 

@@ -12,7 +12,7 @@ const size = z.number().int().min(50).max(65536);
 const request = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("inspect") }),
   z.strictObject({ action: z.literal("create"), host: letter, volume: guid, letter, sizeGiB: size, auto: z.boolean() }),
-  z.strictObject({ action: z.enum(["mount", "enable", "disable", "cleanup"]), disk: guid }),
+  z.strictObject({ action: z.enum(["mount", "enable", "disable", "cleanup", "protect", "upgrade-startup"]), disk: guid }),
   z.strictObject({ action: z.literal("expand"), disk: guid, letter, fromGiB: size, sizeGiB: size }),
   z.strictObject({ action: z.enum(["detach", "compact"]), disk: guid, letter }),
   z.strictObject({ action: z.literal("release"), disk: guid, letter, confirmation: z.string().regex(/^[D-Z]:$/) }),
@@ -25,6 +25,8 @@ const inventory = z.strictObject({
   drive: z.strictObject({
     host: letter, volume: guid, letter, disk: guid, sizeGiB: size, auto: z.boolean(), freeGiB: count.nullable(),
     state: z.enum(["mounted", "offline", "missing", "conflict", "cleanup"]), fileBytes: count.nullable(), expandingGiB: size.optional(), volumeId: z.string().min(1),
+    optimization: z.enum(["managed", "excluded", "included", "disabled", "custom", "unknown"]).optional(),
+    startupUpgrade: z.boolean().optional(),
   }).nullable(),
 });
 
@@ -64,6 +66,8 @@ function checkAction(action: Exclude<RefsDriveRequest, { action: "inspect" }>, s
       (action.action === "release" && action.confirmation !== drive.letter + ":") :
       action.action === "cleanup" ? drive.state !== "cleanup" || drive.auto || drive.fileBytes !== null :
       action.action === "mount" ? drive.state !== "offline" :
+      action.action === "protect" ? drive.state !== "mounted" || drive.optimization !== "included" :
+      action.action === "upgrade-startup" ? drive.state !== "mounted" || !drive.auto || !drive.startupUpgrade :
       action.action === "enable" ? drive.auto || drive.state !== "mounted" : !drive.auto)) {
     throw new HostError("conflict", "虚拟磁盘状态已变化，请刷新后重试。");
   }
@@ -101,6 +105,11 @@ export async function refsDrive(manager: InternalPluginManager, body: unknown,
       await changeDisk(input);
       const status = await readStatus(manager);
       const d = status.drive;
+      if (input.action === "upgrade-startup" && (!d?.auto || d.startupUpgrade !== false || d.volumeId !== before.drive?.volumeId || d.letter !== before.drive?.letter))
+        throw new HostError("conflict", "未确认开机挂载任务已更新，请刷新并核对 Windows 任务计划程序。");
+      if (input.action === "protect" && (d?.volumeId !== before.drive?.volumeId || d?.letter !== before.drive?.letter ||
+        (d?.optimization !== "managed" && d?.optimization !== "excluded")))
+        throw new HostError("conflict", "未确认虚拟盘已排除。请刷新并检查 Windows 自动优化计划。");
       if (input.action === "release" || input.action === "cleanup") {
         if (d || !status.hosts.some(h => h.volume === before.drive?.volume && !h.occupied))
           throw new HostError("conflict", "无法确认虚拟盘已释放，请核对磁盘和登记。");

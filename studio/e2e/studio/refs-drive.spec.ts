@@ -31,8 +31,16 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
       if (body.action !== "inspect") calls.push(body);
       if (body.action === "create") {
         const { action, ...config } = body;
-        status.drive = { ...config, state: "mounted", disk: "fixture-disk", freeGiB: 78, fileBytes: 324 * 1024 ** 2, volumeId: "fixture-volume" };
+        status.drive = { ...config, state: "mounted", optimization: "managed", disk: "fixture-disk", freeGiB: 78, fileBytes: 324 * 1024 ** 2, volumeId: "fixture-volume" };
         hosts[1]!.freeGiB = 90;
+      } else if (status.drive && body.action === "protect") {
+        status.drive.optimization = "managed";
+      } else if (status.drive && body.action === "upgrade-startup") {
+        if (calls.filter(c => c.action === "upgrade-startup").length === 1) {
+          await route.fulfill({ status: 409, json: { error: { code: "conflict", message: "未确认开机挂载任务已更新" } } });
+          return;
+        }
+        status.drive.startupUpgrade = false;
       } else if (status.drive && body.action === "mount") {
         status.drive.state = "mounted";
         status.drive.freeGiB = 65;
@@ -92,6 +100,7 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     const confirmation = page.getByRole("alertdialog");
     await expect(confirmation).toContainText("80 GiB");
     await expect(confirmation).toContainText("挂载为 W:");
+    await expect(confirmation).toContainText("将 W 盘排除在 Windows 自动优化之外");
     await screenshot(app, "studio", "refs-drive-confirm", page);
     await confirmation.getByText("取消", { exact: true }).click();
     expect(calls).toEqual([]);
@@ -108,7 +117,56 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     await expect(dialog.locator(".settings-kpi-card svg")).toHaveCount(2);
     await expect(dialog.locator(".settings-kpi-card svg").first()).toHaveClass(/lucide-hard-drive/);
     await expect(dialog.locator(".settings-kpi-card svg").last()).toHaveClass(/lucide-database/);
+    const protection = dialog.getByTestId("refs-optimization");
+    const repair = protection.getByRole("button", { name: "排除 W 盘" });
+    const refresh = dialog.getByRole("button", { name: "刷新", exact: true });
+    await expect(protection).toContainText("W 盘已排除");
+    await expect(protection).toContainText("AMO 已排除此盘");
+    await expect(protection.locator("svg")).toHaveClass(/lucide-shield-check/);
+    await expect(repair).toHaveCount(0);
     await screenshot(app, "studio", "refs-drive-mounted", page);
+    status.drive!.startupUpgrade = true;
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    const warning = page.getByTestId("refs-drive-notice");
+    await expect(warning).toContainText("ReFS 开机挂载任务需要更新");
+    await screenshot(app, "studio", "refs-drive-upgrade-notice", page);
+    await warning.getByRole("button", { name: "查看设置" }).click();
+    await expect(dialog).toContainText("旧任务缺少自动优化检查");
+    const upgrade = dialog.getByRole("button", { name: "更新开机任务" });
+    await expect(upgrade).toBeEnabled();
+    await expect(auto).toBeChecked();
+    await screenshot(app, "studio", "refs-drive-upgrade-ready", page);
+    await upgrade.click();
+    await expect(dialog).toContainText("未确认开机挂载任务已更新");
+    await expect(auto).toBeChecked();
+    await expect(upgrade).toBeEnabled();
+    await upgrade.click();
+    await expect(dialog).toContainText("开机挂载任务已更新");
+    await expect(upgrade).toHaveCount(0);
+    await expect(auto).toBeChecked();
+    await expect(protection).toContainText("W 盘已排除");
+    await screenshot(app, "studio", "refs-drive-upgraded", page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await settings.click();
+    await expect(protection).toContainText("W 盘已排除");
+    await expect(upgrade).toHaveCount(0);
+    await expect(auto).toBeChecked();
+    for (const [state, message, label, icon] of [
+      ["disabled", "重新启用后请刷新检查", "计划已停用", "lucide-shield"],
+      ["custom", "检测到自定义计划", "待核对", "lucide-shield-alert"],
+      ["unknown", "无法读取 Windows", "待核对", "lucide-shield-alert"],
+      ["excluded", "此盘已有排除设置", "W 盘已排除", "lucide-shield-check"],
+    ] as const) {
+      status.drive!.optimization = state;
+      await refresh.click();
+      await expect(protection).toContainText(message);
+      await expect(protection).toContainText(label);
+      await expect(protection.locator("svg")).toHaveClass(new RegExp(icon + "(?: |$)"));
+      await expect(protection.getByRole("button")).toHaveCount(0);
+    }
     await auto.click();
     await expect(auto).not.toBeChecked();
     await page.keyboard.press("Escape");
@@ -117,17 +175,48 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     status.drive!.freeGiB = null;
     await settings.click();
     await expect(dialog).toContainText("未挂载");
+    await expect(protection).toHaveCount(0);
+    status.drive!.optimization = "included";
     await expect(auto).not.toBeChecked();
     await expect(dialog.locator(".settings-kpi-value")).toHaveText(["—", "90"]);
     await dialog.getByRole("button", { name: "立即挂载" }).click();
     await expect(dialog).toContainText("已挂载");
     await expect(dialog.locator(".settings-kpi-value")).toHaveText(["65", "90"]);
+    await expect(protection).toContainText("碎片整理和合并可能拆分共享块");
+    await expect(protection.locator("svg")).toHaveClass(/lucide-shield-alert/);
+    await expect(repair).toBeEnabled();
+    await page.reload();
+    await expect(warning).toContainText("W 盘仍在 Windows 自动优化计划中");
+    await expect(warning).not.toContainText("开机挂载任务需要更新");
+    await warning.getByRole("button", { name: "关闭提示" }).click();
+    await settings.click();
+    await selectSettingsPage(dialog, "内部插件");
+    await card.getByRole("button", { name: "打开ReFS 虚拟磁盘" }).click();
+    await expect(repair).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await settings.click();
+    await expect(repair).toBeEnabled();
+    await expect(warning).toHaveCount(0);
+    await screenshot(app, "studio", "refs-drive-unprotected", page);
+    await repair.click();
+    await expect(protection).toContainText("W 盘已排除");
+    await expect(protection).toContainText("AMO 已排除此盘");
+    await expect(protection.locator("svg")).toHaveClass(/lucide-shield-check/);
+    await expect(repair).toHaveCount(0);
+    await screenshot(app, "studio", "refs-drive-protected", page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(warning).toHaveCount(0);
+    await settings.click();
+    await expect(protection).toContainText("W 盘已排除");
     await auto.click();
     await expect(auto).toBeChecked();
     status.drive!.state = "conflict";
     status.drive!.freeGiB = null;
     await dialog.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(dialog).toContainText("盘符或卷标识不匹配");
+    await expect(protection).toHaveCount(0);
     await expect(create).toHaveCount(0);
     await screenshot(app, "studio", "refs-drive-conflict", page);
     const button = (name: string) => dialog.getByRole("button", { name, exact: true });
@@ -212,6 +301,7 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     await confirmation.getByRole("textbox").fill("W:");
     await expect(remove).toBeEnabled();
     await expect(confirmation).toContainText("E:\\AMO-ReFS\\Worktrees.vhdx");
+    await expect(confirmation).toContainText("撤销 AMO 为 W 盘添加的排除");
     await screenshot(app, "studio", "refs-drive-release-confirm", page);
     await remove.click();
     await expect(dialog).toContainText("释放后的清理尚未完成");
@@ -224,7 +314,8 @@ test("enables the ReFS plugin and confirms, mounts and refreshes only isolated d
     expect(storageReads).toBe(0);
     expect(calls).toEqual([
       { action: "create", host: "E", volume: "fixture-second", letter: "W", sizeGiB: 80, auto: true },
-      { action: "disable", disk: "fixture-disk" }, { action: "mount", disk: "fixture-disk" }, { action: "enable", disk: "fixture-disk" },
+      ...Array(2).fill({ action: "upgrade-startup", disk: "fixture-disk" }),
+      { action: "disable", disk: "fixture-disk" }, { action: "mount", disk: "fixture-disk" }, { action: "protect", disk: "fixture-disk" }, { action: "enable", disk: "fixture-disk" },
       ...Array(2).fill({ action: "expand", disk: "fixture-disk", letter: "W", fromGiB: 80, sizeGiB: 100 }),
       { action: "compact", disk: "fixture-disk", letter: "W" }, { action: "detach", disk: "fixture-disk", letter: "W" },
       { action: "mount", disk: "fixture-disk" }, { action: "release", disk: "fixture-disk", letter: "W", confirmation: "W:" },

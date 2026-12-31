@@ -9,7 +9,7 @@ import { assignedVolume } from "../../plugins/refs-storage.js";
 import { volumeDigest } from "../../plugins/refs-volumes.js";
 import type { Store } from "../../store/store.js";
 import { git } from "../repository/git.js";
-import { baselineKey, populateFromBaseline, privateFolder, withGitBaseline } from "./git-baselines.js";
+import { BaselineQuarantined, baselineKey, populateFromBaseline, privateFolder, withGitBaseline } from "./git-baselines.js";
 import { checkWorktreeMount, type RefsWorktree } from "./refs-worktree.js";
 
 const options = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.sparseCheckout=false", "-c", "core.longpaths=true",
@@ -34,7 +34,7 @@ async function prepare(store: Store, repo: string, storage: RefsWorktree, commit
     checkWorktreeMount(storage);
     if (!current() || assignedVolume(store, "worktrees")?.id !== volume.id) throw new HostError("conflict", "ReFS 分配已变化，请重试。");
   };
-  return withGitBaseline(key, async () => {
+  const attempt = async () => {
     guard();
     await checkGitInstall(storage);
     const checkout = join(storage.directory, "worktree");
@@ -49,29 +49,33 @@ async function prepare(store: Store, repo: string, storage: RefsWorktree, commit
       await mkdir(files);
       const isolated = (cwd: string, indexPath: string, ...args: string[]) =>
         git(cwd, [...options, ...args], undefined, 600_000, { ...process.env, GIT_DIR: common, GIT_WORK_TREE: cwd, GIT_INDEX_FILE: indexPath });
-      const run = (...args: string[]) => isolated(files, index, ...args);
+      const canAdvance = async (base: string) => {
+        guard();
+        const attrs = await git(repo, ["diff", "--name-only", "-z", "--no-renames", base, commit, "--"]).catch(() => null);
+        return attrs !== null && !attrs.split("\0").some(path => basename(path).toLowerCase() === ".gitattributes");
+      };
       reason = "基准目录或 ReFS 块克隆不可用";
-      const receipt = await populateFromBaseline(store, root, volume, key, basename(repo), commit, files, async (source, seedIndex) => {
-        reason = "无法从指定提交生成 Git 基准";
-        await isolated(source, seedIndex, "read-tree", "--reset", "-u", commit);
-        reason = "ReFS 块克隆或共享空间检测失败";
-      }, async (base, data) => {
+      const receipt = await populateFromBaseline(store, root, volume, key, basename(repo), commit, { files, index }, guard, canAdvance, async (stage, source) => {
+        guard();
+        const run = (...args: string[]) => isolated(stage.files, stage.index, ...args);
+        if (!source) {
+          reason = "无法从指定提交生成 Git 基准";
+          await run("read-tree", "--reset", "-u", commit);
+          reason = "ReFS 块克隆或共享空间检测失败";
+          return;
+        }
         reason = "Git 基准内容与原提交不符或原提交已不可用";
-        await writeFile(index, data, { flag: "wx" });
+        await writeFile(stage.index, source.index, { flag: "wx" });
         await run("update-index", "--really-refresh");
         if (await run("ls-files", "-z", "--others")) throw new Error("extra files");
-        if (base !== commit) {
+        if (source.commit !== commit) {
           reason = "无法增量检出目标提交";
-          const attrs = await git(repo, ["diff", "--name-only", "-z", "--no-renames", base, commit, "--"]);
-          if (attrs.split("\0").some(path => basename(path) === ".gitattributes")) {
-            reason = "目标提交的文件转换规则已变化";
-            throw new Error("attributes");
-          }
-          await run("read-tree", "-m", "-u", base, commit);
+          await run("read-tree", "-m", "-u", source.commit, commit);
         }
         if ((await run("write-tree")).trim() !== (await git(repo, ["rev-parse", commit + "^{tree}"])).trim()) throw new Error("tree");
         await run("diff-files", "--quiet", "--");
         guard();
+        reason = "ReFS 块克隆或共享空间检测失败";
       });
       guard();
       // Only publish a verified tree. Once Git has reserved the path or branch, never retry over it.
@@ -95,10 +99,18 @@ async function prepare(store: Store, repo: string, storage: RefsWorktree, commit
       await unlink(marker);
       return receipt;
     } catch (error) {
-      if (installing) throw error;
+      if (installing || error instanceof BaselineQuarantined) throw error;
       guard();
       return error instanceof HostError ? error.message : reason;
     } finally { await scratch.discard(); }
+  };
+  return withGitBaseline(key, async () => {
+    // Never reuse a scratch tree containing bytes from the rejected generation.
+    try { return await attempt(); }
+    catch (error) {
+      if (!(error instanceof BaselineQuarantined)) throw error;
+      return attempt();
+    }
   });
 }
 

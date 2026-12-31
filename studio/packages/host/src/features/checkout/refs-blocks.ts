@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 
 const run = promisify(execFile);
+export class InvalidBaselineLayout extends Error {}
 const result = z.strictObject({ bytes: z.number().int().nonnegative(), shared: z.number().int().nonnegative(), stamp: z.string().regex(/^[A-F0-9]{64}$/) });
 
 // One process per tree. Copying by filename alone does not establish that ReFS shared any blocks.
@@ -76,11 +77,11 @@ public class AmoGitBlocks {
         if (measure) Measure(output);
     }
     static void Walk(DirectoryInfo dir, string dest, string prefix, BinaryWriter manifest, bool measure) {
-        if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException();
+        if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
         FileSystemInfo[] entries = dir.GetFileSystemInfos();
         Array.Sort(entries, (a,b) => String.CompareOrdinal(a.Name,b.Name));
         foreach (FileSystemInfo item in entries) {
-            if ((item.Attributes & FileAttributes.ReparsePoint) != 0 || String.Equals(item.Name,".git",StringComparison.OrdinalIgnoreCase)) throw new IOException();
+            if ((item.Attributes & FileAttributes.ReparsePoint) != 0 || String.Equals(item.Name,".git",StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
             string target = dest == null ? null : Path.Combine(dest,item.Name);
             string name = prefix + item.Name;
             manifest.Write(name);
@@ -113,7 +114,8 @@ public class AmoGitBlocks {
         cluster = sectors*bytes;
         using (SHA256 hash = SHA256.Create())
         using (BinaryWriter manifest = new BinaryWriter(new CryptoStream(Stream.Null,hash,CryptoStreamMode.Write))) {
-            Walk(new DirectoryInfo(source),String.IsNullOrEmpty(dest) ? null : dest,"",manifest,measure);
+            try { Walk(new DirectoryInfo(source),String.IsNullOrEmpty(dest) ? null : dest,"",manifest,measure); }
+            catch (InvalidDataException) { return "invalid-layout"; }
             Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 6 }, job => job());
             foreach (byte[] digest in hashes) manifest.Write(digest);
             manifest.Close();
@@ -131,5 +133,6 @@ export async function refsBlocks(source: string, dest?: string, measure = false)
     windowsHide: true, timeout: 600_000, encoding: "utf8",
     env: { ...process.env, AMO_CLONE_SOURCE: source, AMO_CLONE_DEST: dest ?? "", AMO_CLONE_MEASURE: measure ? "1" : "0" },
   });
+  if (stdout.trim() === "invalid-layout") throw new InvalidBaselineLayout();
   return result.parse(JSON.parse(stdout));
 }

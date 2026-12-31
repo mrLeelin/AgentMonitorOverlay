@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HardDrive, Folder, Power, Database, HardDriveDownload, Trash2, Maximize2, Minimize2 } from "lucide-react";
+import { HardDrive, Folder, Power, Database, HardDriveDownload, Trash2, Maximize2, Minimize2, ShieldCheck, ShieldAlert, Shield } from "lucide-react";
 import type { RefsDriveRequest, RefsDriveStatus } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -13,6 +13,26 @@ function fileSize(bytes: number) {
   return bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + " GiB" : Math.round(bytes / 1024 ** 2) + " MiB";
 }
 const query = (link: HostLink, body: RefsDriveRequest) => call(link, "POST /api/internal-plugins/refs-drive", {}, body);
+
+function OptimizationField({ drive, busy, repair }: { drive: NonNullable<RefsDriveStatus["drive"]>; busy: boolean; repair: () => void }) {
+  const state = drive.optimization ?? "unknown";
+  const protectedDrive = state === "managed" || state === "excluded";
+  const disabled = state === "disabled";
+  const hint = {
+    managed: "AMO 已排除此盘，避免碎片整理和合并拆分共享块。",
+    excluded: "此盘已有排除设置，彻底释放时会保留。",
+    included: "碎片整理和合并可能拆分共享块，增加占用。排除此盘需要管理员授权。",
+    disabled: "Windows 已停用自动优化计划。重新启用后请刷新检查。",
+    custom: "检测到自定义计划。请在 Windows「优化驱动器」中手动核对此盘。",
+    unknown: "无法读取 Windows 自动优化计划。请刷新或在「优化驱动器」中核对。",
+  }[state];
+  return <SettingField label="Windows 自动优化" testId="refs-optimization" hint={hint}
+    icon={protectedDrive ? <ShieldCheck size={18} /> : disabled ? <Shield size={18} /> : <ShieldAlert size={18} />}
+    iconTone={protectedDrive ? "green" : disabled ? "neutral" : "amber"}>
+    {state === "included" ? <button type="button" className="btn-primary small" disabled={busy} onClick={repair}>排除 {drive.letter} 盘</button> :
+      <span className="settings-hint">{protectedDrive ? `${drive.letter} 盘已排除` : disabled ? "计划已停用" : "待核对"}</span>}
+  </SettingField>;
+}
 
 export default function RefsDrivePage({ link }: { link: HostLink }) {
   const [data, setData] = useState<RefsDriveStatus>();
@@ -47,6 +67,7 @@ export default function RefsDrivePage({ link }: { link: HostLink }) {
     try {
       const next = await query(link, request);
       load(next);
+      if (request.action === "upgrade-startup") setNotice("开机挂载任务已更新，已加入自动优化检查。");
       if (request.action === "expand") setNotice(`${request.letter} 盘已从 ${request.fromGiB} GiB 扩容至 ${request.sizeGiB} GiB，已重新挂载。`);
       if (request.action === "detach") setNotice("磁盘已卸载，开机挂载已关闭。虚拟盘文件和其中的数据均保留。");
       if (request.action === "release" || request.action === "cleanup") setNotice("虚拟磁盘已删除，开机挂载和磁盘登记已清除。");
@@ -95,7 +116,11 @@ export default function RefsDrivePage({ link }: { link: HostLink }) {
           {d.state === "cleanup" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void run({ action: "cleanup", disk: d.disk })}>重试清理</button>}
           {d.state === "offline" && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void run({ action: "mount", disk: d.disk })}>立即挂载</button>}
         </SettingField>
-        <SettingField label="开机自动挂载" htmlFor="refs-auto" icon={<Power size={18} />} hint="Windows 启动时执行。关闭后保留文件和当前挂载。">
+        {d.state === "mounted" && <OptimizationField drive={d} busy={busy} repair={() => void run({ action: "protect", disk: d.disk })} />}
+        <SettingField label="开机自动挂载" htmlFor="refs-auto" icon={<Power size={18} />} iconTone={d.auto && d.startupUpgrade ? "amber" : "cyan"}
+          hint={d.auto && d.startupUpgrade ? d.state === "mounted" ? "旧任务缺少自动优化检查。更新需要管理员授权。" : "挂载后可更新旧任务，加入自动优化检查。" : "Windows 启动时执行。关闭后保留文件和当前挂载。"}>
+          {d.state === "mounted" && d.auto && d.startupUpgrade && <button type="button" className="btn-ghost small" disabled={busy}
+            onClick={() => void run({ action: "upgrade-startup", disk: d.disk })}>更新开机任务</button>}
           <SettingSwitch id="refs-auto" checked={d.auto} disabled={busy || (!d.auto && d.state !== "mounted")} onChange={on => void run({ action: on ? "enable" : "disable", disk: d.disk })} />
         </SettingField>
       </SettingCard>
@@ -131,6 +156,7 @@ export default function RefsDrivePage({ link }: { link: HostLink }) {
           {action === "compact" && <p>暂时断开 {d.letter}:，将可回收的空间还给 {d.host}:。文件大小可能不变。完成后会尝试恢复原盘符。</p>}
           {action === "detach" && <p>卸载 {d.letter}: 并关闭开机挂载。文件仍占用 {d.host}: 的空间，重新挂载前无法访问盘内数据。</p>}
           {action === "release" && <>
+            {d.optimization === "managed" && <p>若 Windows 自动优化计划未被改动，将撤销 AMO 为 {d.letter} 盘添加的排除。</p>}
             <p>将删除 {d.letter}: 内所有文件，包括非 AMO 文件和基准快照。绑定原卷的历史任务将无法从此盘恢复。请先备份，删除后无法撤销。</p>
             <label className="settings-row">输入 {d.letter}: 确认删除
               <input className="field" value={typed} autoComplete="off" onChange={e => setTyped(e.target.value)} />
@@ -139,7 +165,7 @@ export default function RefsDrivePage({ link }: { link: HostLink }) {
           <p className="settings-hint">请先关闭使用此盘的编辑器和终端。检测到占用时会停止操作。</p>
         </div>
       </ConfirmDialog>}
-      {d.state === "mounted" ? null : d.state === "cleanup" ? <p className="settings-hint">仅清理已核实的创建记录、空目录和磁盘登记，不会删除磁盘文件。</p>
+      {d.state === "mounted" ? null : d.state === "cleanup" ? <p className="settings-hint">清理创建记录、空目录和磁盘登记，并核对 AMO 添加的自动优化排除。不会删除磁盘文件。</p>
         : d.state !== "offline" && <p className="form-error">请在磁盘管理中核对原文件和 {d.letter}: 盘符。不会重建或覆盖已有磁盘。</p>}
       {target && target.freeGiB < 10 && <p className="form-error">{d.host} 盘可用空间不足 10 GiB，请先释放空间再写入虚拟盘。</p>}
     </> : <>
@@ -174,6 +200,7 @@ export default function RefsDrivePage({ link }: { link: HostLink }) {
       {confirm && valid && target && <ConfirmDialog title="确认创建 ReFS 虚拟磁盘" action="确认创建" onCancel={() => setConfirm(false)}
         onConfirm={() => void run({ action: "create", host, volume: target.volume, letter, auto, sizeGiB: +size })}>
         <p>在 {pathOf(host)} 新建动态虚拟磁盘，上限 {size} GiB，按需占用 {host} 盘空间。仅将新盘格式化为 ReFS 并挂载为 {letter}:。</p>
+        <p>挂载后会将 {letter} 盘排除在 Windows 自动优化之外，保护共享块。自定义计划需手动核对。</p>
         <p>{auto ? "同时创建 Windows 系统任务 AMO Studio ReFS，开机自动挂载。可在此页关闭。" : "本次不设置开机自动挂载。"}</p>
       </ConfirmDialog>}
     </>)}

@@ -128,7 +128,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 Import-Module Microsoft.PowerShell.Utility
 $PSModuleAutoLoadingPreference='None'
-$c=@{host='fixture';letter='W';id='volume';bootArgs='args';auto=$true}
+$c=@{host='fixture';letter='W';id='volume';bootArgs='args';auto=$true;optimizationBefore='fixture'}
 $inputData=@{confirmation='W:';expires=100}
 $dir='fixture'
 $path='fixture-image'
@@ -151,6 +151,7 @@ function Attach-Drive { $script:events+='mount ' }
 function Fake-DeleteImage { if ($case -eq 'no-delete') {throw 'no-delete'}; $script:events+='delete ' }
 function FakeRemove-ItemProperty { $script:events+='forget ' }
 function Fake-Cleanup { $script:events+='cleanup ' }
+function Restore-Plan { $script:events+='restore ' }
 ` + [fixture("release"), fixture("compact"), fixture("detach")].join("\n") + String.raw`
 foreach($case in 'swap','busy','cancel','expired','extra','error','attached','no-delete','no-space','detach','compact','release') {
   $clock=if ($case -eq 'expired') { 101 } else { 1 }
@@ -161,7 +162,7 @@ foreach($case in 'swap','busy','cancel','expired','extra','error','attached','no
   if ($case -eq 'no-delete') {$expected='detach task save save '}
   if ($case -eq 'no-space') {$expected='detach mount '}
   if ($case -eq 'compact') {$expected='detach compact mount '}
-  if ($case -eq 'release') {$expected='detach task save save delete cleanup forget '}
+  if ($case -eq 'release') {$expected='detach task save save delete cleanup restore forget '}
   try {
     if ($case -in 'no-space','compact') { Run-compact }
     elseif ($case -eq 'detach') { Run-detach }

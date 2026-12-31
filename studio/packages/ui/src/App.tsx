@@ -8,6 +8,7 @@ import { transitionOut } from "./shell/motion.js";
 import { useSessionNotifications } from "./lib/sessionNotify.js";
 import { openResponsibility } from "./task/responsibilityNavigation.js";
 import { useSettingsWindow } from "./settings/useSettingsWindow.js";
+import { useRefsNotice } from "./settings/useRefsNotice.js";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
 import { usePluginNotifications } from "./external/PluginSidebar.js";
@@ -206,6 +207,9 @@ export function App() {
     return () => setDutyOpener(null);
   }, []);
   const { current: settingsOpen, dialog: settingsDialog, open: openSettings, dismiss: dismissSettings } = useSettingsWindow(settings);
+  const refs = settings?.internalPlugins?.find(p => p.id === "refs-drive");
+  useRefsNotice(!remote && refs?.installed && refs.enabled && !refs.stopping && refs.permissions.includes("refs.plan") ? draftHost : null,
+    !!settingsOpen, openSettings);
   const versions = useToolVersions(!!settingsOpen);
   const [quickOpen, setQuickOpen] = useState(false);
   const [taskBarSource, setTaskBarSource] = useState<TaskBarSource | null>(null);

@@ -75,7 +75,7 @@ export interface GitCheckoutReceipt {
 export type RefsDriveRequest =
   | { action: "inspect" }
   | { action: "create"; host: string; volume: string; letter: string; sizeGiB: number; auto: boolean }
-  | { action: "mount" | "enable" | "disable" | "cleanup"; disk: string }
+  | { action: "mount" | "enable" | "disable" | "cleanup" | "protect" | "upgrade-startup"; disk: string }
   | { action: "expand"; disk: string; letter: string; fromGiB: number; sizeGiB: number }
   | { action: "detach" | "compact"; disk: string; letter: string }
   | { action: "release"; disk: string; letter: string; confirmation: string };
@@ -86,6 +86,8 @@ export interface RefsDriveStatus {
   drive: {
     host: string; volume: string; disk: string; letter: string; sizeGiB: number; auto: boolean;
     state: "mounted" | "offline" | "missing" | "conflict" | "cleanup";
+    optimization?: "managed" | "excluded" | "included" | "disabled" | "custom" | "unknown";
+    startupUpgrade?: boolean;
     freeGiB: number | null;
     fileBytes: number | null;
     expandingGiB?: number;

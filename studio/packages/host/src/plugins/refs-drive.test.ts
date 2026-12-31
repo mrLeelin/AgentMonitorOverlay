@@ -6,9 +6,14 @@ import { InternalPluginManager } from "./manager.js";
 import { refsDrive } from "./refs-drive.js";
 import * as windows from "./refs-windows.js";
 
+function elevatedBody(cmd: string) {
+  const wide = cmd.match(/-EncodedCommand ([a-z0-9+/=]+)/i);
+  if (wide) return Buffer.from(wide[1]!, "base64").toString("utf16le");
+  return Buffer.from(cmd.match(/FromBase64String\(''([a-z0-9+/=]+)''/i)![1]!, "base64").toString();
+}
+
 it.skipIf(process.platform !== "win32")("runs identity and formatting guards against isolated storage objects", () => {
-  const encoded = windows.elevationCommand(create).match(/-EncodedCommand ([a-z0-9+/=]+)/i)![1]!;
-  const code = Buffer.from(encoded, "base64").toString("utf16le");
+  const code = elevatedBody(windows.elevationCommand(create));
   const image = code.slice(code.indexOf("function Image-Disk"), code.indexOf("function Check-Storage"));
   const checks = code.slice(code.indexOf("  $d=Image-Disk $path\n  if ($d.PartitionStyle"), code.indexOf("  $script:step=25"));
   expect(checks).toContain("Format-Volume -Partition");
@@ -91,6 +96,7 @@ $ErrorActionPreference='Stop'
 function FakeTest-Path { $true }
 function FakeGet-Item { @{Length=123456} }
 function FakeGet-ItemProperty { @{Config=($record | ConvertTo-Json -Compress)} }
+function Plan-State { 'excluded' }
 $record=@{host='D';letter='W';sizeGiB=80;auto=$false;part='{26517691-5540-4f41-859d-2cd0fe0d08a6}';volume='08a15bea-ee16-47a3-9258-930b8f4894ed';disk='26517691-5540-4f41-859d-2cd0fe0d08a6';id='\\?\Volume{08a15bea-ee16-47a3-9258-930b8f4894ed}\'}
 $hosts=@(@{host='D';volume=$record.volume})
 $vols=@([pscustomobject]@{UniqueId=$record.id;FileSystem='ReFS';DriveLetter=[char]0;SizeRemaining=70GB})
@@ -160,6 +166,40 @@ it("serializes changes, reads back the new identity, refuses duplicates, and onl
   await expect(request({ action: "mount", disk })).resolves.toMatchObject({ drive });
   await expect(request({ action: "disable", disk })).rejects.toThrow(/未确认/);
   expect(windows.changeDisk).toHaveBeenCalledTimes(3);
+});
+
+it("upgrades only a mounted legacy registration, with a verified readback", async () => {
+  await enable();
+  const action = { action: "upgrade-startup", disk };
+  for (const state of [{ auto: false }, { startupUpgrade: false }, { state: "offline" as const }]) {
+    data.drive = { ...drive, startupUpgrade: true, ...state };
+    await expect(request(action)).rejects.toThrow(/变化/);
+  }
+  data.drive = { ...drive, startupUpgrade: true };
+  await expect(request({ ...action, disk: volume })).rejects.toThrow(/变化/);
+  await expect(request({ ...action, args: "other" })).rejects.toThrow(/操作/);
+  expect(windows.changeDisk).not.toHaveBeenCalled();
+  await expect(request(action)).rejects.toThrow(/未确认开机挂载/);
+  vi.mocked(windows.changeDisk).mockImplementationOnce(async () => { data.drive = { ...drive, startupUpgrade: false }; });
+  await expect(request(action)).resolves.toMatchObject({ drive: { startupUpgrade: false, auto: true } });
+});
+
+it("protects only a registered included disk and checks the result after elevation", async () => {
+  await enable();
+  const action = { action: "protect", disk };
+  for (const optimization of ["custom", "disabled", "unknown", "managed", "excluded"] as const) {
+    data.drive = { ...drive, optimization };
+    await expect(request(action)).rejects.toThrow(/变化/);
+  }
+  data.drive = { ...drive, state: "offline", optimization: "included" };
+  await expect(request(action)).rejects.toThrow(/变化/);
+  data.drive = { ...drive, optimization: "included" };
+  await expect(request({ ...action, disk: volume })).rejects.toThrow(/变化/);
+  await expect(request({ ...action, letter: "X" })).rejects.toThrow(/操作/);
+  expect(windows.changeDisk).not.toHaveBeenCalled();
+  await expect(request(action)).rejects.toThrow(/未确认虚拟盘已排除/);
+  vi.mocked(windows.changeDisk).mockImplementationOnce(async () => { data.drive = { ...drive, optimization: "managed" }; });
+  await expect(request(action)).resolves.toMatchObject({ drive: { optimization: "managed" } });
 });
 
 it("requires a matching mounted disk, live occupancy check and explicit target confirmation", async () => {
@@ -234,6 +274,100 @@ it("checks the mount and automatic startup state after compact and detach", asyn
   await expect(perform("detach")).resolves.toMatchObject({ drive: { state: "offline", auto: false } });
 });
 
+it.skipIf(process.platform !== "win32")("attempts protection and startup independently after a verified creation", () => {
+  const script = elevatedBody(windows.elevationCommand(create));
+  const flow = script.slice(script.indexOf("    $c=Create-Drive $inputData"), script.indexOf("\n  } else {\n    $c=Read-Config"))
+    .replace(/exit (\d+)/g, "throw '$1'");
+  expect(flow).toContain("Protect-Drive $c");
+  expect(flow.replaceAll("Set-Startup", "FixtureStartup")).not.toMatch(/\b(?:Get|Set|New|Format|Initialize|Mount|Clear|Remove|Start)-|\.exe|::|&/i);
+  const harness = String.raw`
+$ErrorActionPreference='Stop'
+$PSModuleAutoLoadingPreference='None'
+function Create-Drive { @{disk='owned'} }
+function Read-Config { @{disk='owned'} }
+function Attach-Drive($disk,$requireMounted) {
+  if (!$requireMounted -or $case -eq 'swapped') { throw 'volume' }
+  $script:events+='check '
+}
+function Protect-Drive { $script:events+='protect '; if ($case -eq 'failed') { throw 'plan' } }
+function Set-Startup { $script:events+='startup '; if ($case -eq 'busy') { throw 'startup' } }
+function Run-Fixture {
+` + flow + String.raw`
+}
+foreach ($case in 'swapped','failed','busy','no-auto','ok') {
+  $inputData=@{auto=($case -ne 'no-auto')}
+  $events=''; $failure=''
+  try { Run-Fixture } catch { $failure=$_.Exception.Message }
+  $expected=if ($case -eq 'swapped') {''} elseif ($case -eq 'no-auto') {'check protect '} else {'check protect startup '}
+  $errorText=if ($case -eq 'swapped') {'volume'} elseif ($case -eq 'failed') {'47'} elseif ($case -eq 'busy') {'startup'} else {''}
+  if ($events -ne $expected -or $failure -ne $errorText) { throw "$case $events $failure" }
+}
+`;
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(harness, "utf16le").toString("base64")], { windowsHide: true });
+});
+
+it.skipIf(process.platform !== "win32")("upgrades only the recorded boot action and reconciles an interrupted registration in isolation", () => {
+  const script = elevatedBody(windows.elevationCommand({ action: "upgrade-startup", disk }));
+  const isolated = script.slice(script.indexOf("function Set-Startup"), script.indexOf("$mutex="))
+    .replace(/\b((?:Get|Set|New|Register|Unregister)-ScheduledTask(?:Trigger|Action|SettingsSet)?)\b/g, "Fake$1")
+    .replace(/exit (\d+)/g, "throw '$1'");
+  expect(isolated).toContain("FakeSet-ScheduledTask");
+  expect(isolated).not.toMatch(/\b(?:Get|Set|New|Register|Unregister|Remove|Start|Stop)-ScheduledTask|Set-ItemProperty|Invoke-|[&]/i);
+  const harness = String.raw`
+$ErrorActionPreference='Stop'
+Import-Module Microsoft.PowerShell.Utility
+$PSModuleAutoLoadingPreference='None'
+$boot={ 'fixture' }
+function Save-Config($record) { $script:saved=$record | ConvertTo-Json -Compress | ConvertFrom-Json }
+function FakeGet-ScheduledTask { $script:task }
+function FakeSet-ScheduledTask {
+  param($TaskName,$TaskPath,$Action)
+  if ($TaskName -ne 'AMO Studio ReFS' -or $TaskPath -ne '\') { throw 'wrong task' }
+  $script:writes++
+  if ($case -eq 'readback') { $script:task.Actions[0].Arguments='other' }
+  if ($case -eq 'changedUser') { $script:task.Principal.UserId='other' }
+  if ($case -eq 'changedTrigger') { $script:task.Triggers[0].Enabled=$false }
+}
+function FakeNew-ScheduledTaskAction { param($Execute,$Argument) @{Execute=$Execute;Arguments=$Argument} }
+function FakeNew-ScheduledTaskTrigger { $trigger }
+function FakeNew-ScheduledTaskSettingsSet {}
+function FakeRegister-ScheduledTask {
+  param($Action)
+  $script:writes++
+  $script:task=$original
+  $script:task.Actions=@($Action)
+}
+function FakeUnregister-ScheduledTask { throw 'unexpected removal' }
+` + isolated + String.raw`
+foreach ($case in 'legacy','absent','resume','foreign','running','principal','trigger','disabled','readback','changedUser','changedTrigger','off') {
+  $writes=0; $saved=$null
+  $c=[pscustomobject]@{auto=$true;bootArgs='old';optimizationBefore='keep'}
+  $trigger=@{Enabled=$true;CimClass=@{CimClassName='MSFT_TaskBootTrigger'}}
+  $task=[pscustomobject]@{State='Ready';TaskName='AMO Studio ReFS';Principal=@{UserId='SYSTEM'};Triggers=@($trigger);Actions=@(@{Execute="$PSHOME\powershell.exe";Arguments='old'})}
+  $original=$task
+  switch ($case) {
+    absent { $task=$null }
+    resume { $task.Actions[0].Arguments=$updated }
+    foreign { $task.Actions[0].Arguments='foreign' }
+    running { $task.State='Running' }
+    principal { $task.Principal.UserId='different' }
+    trigger { $trigger.Enabled=$false }
+    disabled { $task.State='Disabled' }
+    off { $c.auto=$false }
+  }
+  $ok=$false
+  try { Set-Startup $c $true $true; $ok=$true } catch { if ($_.Exception.Message -notin '21','26') { throw } }
+  if ($ok -ne ($case -in 'legacy','absent','resume')) { throw "unexpected result $case" }
+  if ($writes -ne [int]($case -in 'legacy','absent','readback','changedUser','changedTrigger')) { throw "unexpected write $case" }
+  if ($ok) {
+    if (!$saved.auto -or $saved.bootVersion -ne 2 -or $saved.bootArgs -eq 'old' -or $saved.optimizationBefore -ne 'keep') { throw 'registration' }
+    $updated=$saved.bootArgs
+  } elseif ($saved) { throw 'incorrect acknowledgement' }
+}
+`;
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Console]::InputEncoding=[Text.Encoding]::UTF8; . ([scriptblock]::Create([Console]::In.ReadToEnd()))"], { input: harness, windowsHide: true });
+});
+
 it.skipIf(process.platform !== "win32")("parses the actual Windows commands without invoking them and keeps formatting out of all recovery paths", { timeout: 30000 }, () => {
   const parse = (script: string) => {
     // Parse untrusted text from stdin as data only. Never pass the generated storage command to a shell.
@@ -243,12 +377,15 @@ it.skipIf(process.platform !== "win32")("parses the actual Windows commands with
   parse(windows.inspectScript);
   parse(windows.startupScript);
   expect(windows.startupScript).not.toMatch(/Initialize-Disk|Format-Volume|New-Partition|DiskPart|Register-ScheduledTask/i);
-  for (const action of ["create", "mount", "disable", "enable", "release", "detach", "compact", "expand", "cleanup"] as const) {
+  for (const action of ["create", "mount", "protect", "upgrade-startup", "disable", "enable", "release", "detach", "compact", "expand", "cleanup"] as const) {
     const cmd = windows.elevationCommand(action === "create" ? create : action === "release" ? { action, disk, letter: "R", confirmation: "R:" } :
       action === "expand" ? { action, disk, letter: "R", sizeGiB: 120, fromGiB: 100 } : action === "detach" || action === "compact" ? { action, disk, letter: "R" } : { action, disk });
     if (action === "expand") expect(cmd).toContain("-Command . ([scriptblock]::Create");
     expect(cmd.length).toBeLessThan(32000);
-    const body = action === "expand" ? Buffer.from(cmd.match(/FromBase64String\(''([a-z0-9+/=]+)''/i)![1]!, "base64").toString() : Buffer.from(cmd.match(/-EncodedCommand ([a-z0-9+/=]+)/i)![1]!, "base64").toString("utf16le");
+    const body = elevatedBody(cmd);
+    expect(body.includes("Set-ScheduledTask @defragTask ")).toBe(["create", "protect", "release", "cleanup"].includes(action));
+    if (action === "protect") expect(body).toContain("Attach-Drive $c $true\n      Protect-Drive $c");
+    if (action === "release" || action === "cleanup") expect(body).toContain("if ($c.optimizationBefore) { Restore-Plan $c }");
     parse(cmd);
     parse(body);
     if (action === "cleanup") {

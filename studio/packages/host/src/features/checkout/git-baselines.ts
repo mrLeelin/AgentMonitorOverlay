@@ -6,7 +6,7 @@ import type { GitBaseline, RefsVolume, StudioWorktreeEntry } from "@amo-studio/p
 import { HostError } from "../../core/shared.js";
 import { reserveVolume, volumeSerial } from "../../plugins/refs-volumes.js";
 import type { Store } from "../../store/store.js";
-import { refsBlocks } from "./refs-blocks.js";
+import { InvalidBaselineLayout, refsBlocks } from "./refs-blocks.js";
 
 const prefix = "refs.git-baseline:";
 const id = z.string().regex(/^[a-f0-9]{64}$/);
@@ -15,9 +15,13 @@ const schema = z.strictObject({
   name: z.string(), commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), createdAt: z.number().int().positive(),
   stamp: z.string().regex(/^[A-F0-9]{64}$/), indexHash: id, bytes: z.number().int().nonnegative(),
   sharedBytes: z.number().int().nonnegative().optional(), measuredAt: z.number().int().positive().optional(),
+  quarantined: z.literal(true).optional(),
 });
 type Record = z.infer<typeof schema>;
 const issue = () => new HostError("conflict", "Git 基准目录、文件或卷已变化，已保留现场。请核对后重试。");
+export class BaselineQuarantined extends HostError {
+  constructor() { super("conflict", "Git 基准校验失败，已隔离并保留现场。"); }
+}
 const queues = new Map<string, Promise<void>>();
 
 // A Store has one writer. Serialize cold starts, rotation and cleanup for the same project only.
@@ -43,7 +47,7 @@ function records(store: Store, key = "") {
 }
 
 export function gitBaselines(store: Store, volumes: RefsVolume[]): GitBaseline[] {
-  return records(store).map(({ volume, stamp, indexHash, serial, ...row }) => ({ ...row, offline: !volumes.some(v => v.id === volume) }));
+  return records(store).filter(r => !r.quarantined).map(({ volume, stamp, indexHash, serial, ...row }) => ({ ...row, offline: !volumes.some(v => v.id === volume) }));
 }
 
 const marker = (row: Record) => JSON.stringify([row.key, row.generation, row.volume, row.commit, row.stamp, row.indexHash]);
@@ -105,7 +109,7 @@ export async function gitBaselineTrees(store: Store, projects: { common: string;
     const folder = join(row.drive + ":\\", "AMO", "Baselines", row.key + "-" + row.generation);
     const path = join(folder, "files");
     const syncedAt = new Date(row.createdAt).toISOString();
-    let unavailable = false;
+    let unavailable = !!row.quarantined;
     try {
       await checked(path, row.serial);
       const tag = join(folder, ".amo-git"), info = await lstat(tag);
@@ -115,7 +119,7 @@ export async function gitBaselineTrees(store: Store, projects: { common: string;
       id: GIT_BASELINE_ID + row.generation, name: row.name, kind: "baseline", owner: "AMO 自动维护",
       workspaceId: project?.id ?? GIT_BASELINE_ID + row.key, workspace: project?.name ?? row.name, repoPath: project?.repo,
       path, head: row.commit, branch: null, state: "blocked", occupants: [], releasedAt: null, reclaimAt: null, createdAt: syncedAt,
-      reason: unavailable ? "基准目录或原卷不可用，已保留登记。" : GIT_BASELINE_RETAINED,
+      reason: row.quarantined ? "基准校验失败，已隔离并保留现场，不再用于检出。" : unavailable ? "基准目录或原卷不可用，已保留登记。" : GIT_BASELINE_RETAINED,
       baseline: { syncedAt, bytes: row.bytes, sharedBytes: row.sharedBytes, unavailable },
     });
   }
@@ -127,6 +131,7 @@ export async function measureGitBaseline(store: Store, key: string, generation: 
   await withGitBaseline(key, async () => {
     const row = records(store, key).find(r => r.generation === generation);
     if (!row) throw new HostError("conflict", "基准已更新或清理，请刷新。");
+    if (row.quarantined) throw new BaselineQuarantined();
     const root = rootFor(row.volume);
     if (!root || !volumes.some(v => v.id === row.volume && v.serial === row.serial && v.drive === row.drive) || !current()) throw issue();
     const release = reserveVolume(row.drive);
@@ -146,32 +151,61 @@ async function remove(store: Store, root: string, row: Record) {
   store.deleteKv(prefix + row.key + ":" + row.generation);
 }
 
+interface CheckoutStage {
+  files: string;
+  index: string;
+}
+
 export async function populateFromBaseline(store: Store, root: string, volume: RefsVolume, key: string, name: string,
-  commit: string, target: string, seed: (files: string, index: string) => Promise<void>, verify: (base: string, index: Buffer) => Promise<void>) {
-  const old = records(store, key)[0];
+  commit: string, target: CheckoutStage, guard: () => void, canAdvance: (base: string) => Promise<boolean>,
+  prepare: (stage: CheckoutStage, source?: { commit: string; index: Buffer }) => Promise<void>) {
+  const latest = records(store, key)[0];
+  const old = latest?.quarantined ? undefined : latest;
   if (old && (old.volume !== volume.id || old.serial !== volume.serial || old.drive !== volume.drive)) throw issue();
+  async function quarantine(row: Record): Promise<never> {
+    guard();
+    await home(root, row.serial, true);
+    guard();
+    save(store, { ...row, quarantined: true });
+    throw new BaselineQuarantined();
+  }
+  async function clonePrevious(row: Record, stage: CheckoutStage) {
+    const { folder, index } = await owned(root, row).catch(error => {
+      if (error instanceof HostError || error?.code === "ENOENT") return quarantine(row);
+      throw error;
+    });
+    const info = await refsBlocks(join(folder, "files"), stage.files, row.commit === commit).catch(error => {
+      if (error instanceof InvalidBaselineLayout) return quarantine(row);
+      throw error;
+    });
+    if (info.stamp !== row.stamp) return quarantine(row);
+    await prepare(stage, { commit: row.commit, index });
+    return info;
+  }
   // Avoid rebuilding for every short-lived topic branch. Roll forward on the next different commit after a day.
   if (old && (old.commit === commit || Date.now() - old.createdAt < 86_400_000)) {
-    const { folder, index } = await owned(root, old);
-    const info = await refsBlocks(join(folder, "files"), target, old.commit === commit);
-    if (info.stamp !== old.stamp) throw issue();
-    await verify(old.commit, index);
+    if (old.commit !== commit && !await canAdvance(old.commit)) throw new HostError("conflict", "目标提交的文件转换规则已变化或原提交不可用");
+    const info = await clonePrevious(old, target);
     return { method: "clone" as const, commit: old.commit, sharedBytes: old.commit === commit ? info.shared : undefined };
   }
   const generation = randomUUID();
   const folder = await privateFolder(await home(root, volume.serial, true), key + "-" + generation, volume.serial);
   let published = false;
   try {
-    const files = join(folder.path, "files");
-    await mkdir(files);
-    await seed(files, join(folder.path, "index"));
+    const stage = { files: join(folder.path, "files"), index: join(folder.path, "index") };
+    await mkdir(stage.files);
+    // Existing checkouts still reference the previous generation's extents. Advance a private
+    // clone so Git writes only changed paths. A fresh checkout is needed for changed filters.
+    if (old && await canAdvance(old.commit)) await clonePrevious(old, stage);
+    else await prepare(stage);
     const index = await indexData(folder.path);
-    const info = await refsBlocks(files, target, true);
-    await verify(commit, index);
-    const row = { key, generation, name, commit, createdAt: Date.now(), volume: volume.id, drive: volume.drive,
+    const info = await refsBlocks(stage.files, target.files, true);
+    await prepare(target, { commit, index });
+    const row = { key, generation, name, commit, createdAt: Math.max(Date.now(), (latest?.createdAt ?? 0) + 1), volume: volume.id, drive: volume.drive,
       serial: volume.serial, stamp: info.stamp, indexHash: digest(index), bytes: info.bytes, sharedBytes: info.shared, measuredAt: Date.now() };
     await writeFile(join(folder.path, ".amo-git"), marker(row), { flag: "wx" });
     await owned(root, row);
+    guard();
     save(store, row);
     published = true;
     if (old) {
