@@ -33,6 +33,8 @@ electron.contextBridge.exposeInMainWorld("amo", {
       return () => electron.ipcRenderer.removeListener("amo:window-maximized", listener);
     },
   },
+  openReport: (html: string, index: number, path: string) => electron.ipcRenderer.invoke("amo:open-report", html, index, path),
+  readReport: () => electron.ipcRenderer.invoke("amo:read-report"),
   openReview: (target: { workspaceId: string; sessionId?: string; file?: string; commit?: string }): Promise<void> => electron.ipcRenderer.invoke("amo:open-review", target),
   switchReview: (target: { workspaceId: string; commit: string }): Promise<void> => electron.ipcRenderer.invoke("amo:switch-review", target),
   openViewer: (target: { path: string; pack?: string; item?: string; workspaceId?: string; line?: number; endLine?: number; mode?: "file" | "changes"; remote?: string; cwd?: string }): Promise<void> =>

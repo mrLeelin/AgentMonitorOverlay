@@ -5,6 +5,10 @@ import { tokensOf } from "./splitview.js";
 import { recordedTokensFor } from "./tokens.js";
 
 describe("recorded turn review", () => {
+  it("keeps increment and decrement lines in headerless report hunks", () => {
+    const diff = turnDiff({ path: "a.js", change: "update", added: 1, removed: 1, diff: "@@ -1 +1 @@\n---a\n+++b", hunksOnly: true });
+    expect(diff.lines.map(line => line.text)).toEqual(["--a", "++b"]);
+  });
   it("keeps hunk line numbers and repeated edits without reading the current file", () => {
     const diff = turnDiff({ path: "a.ts", change: "update", added: 2, removed: 2, diff: "@@ -10,2 +12,2 @@\n same\n-before\n+after\n@@ -13 +13 @@\n-after\n+last\n" });
     expect(diff.lines).toEqual([

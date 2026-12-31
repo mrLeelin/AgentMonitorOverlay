@@ -15,13 +15,13 @@ export function recordedDiffRows(patches: readonly (GitFileDiff | FileDiff)[]): 
 }
 
 /** Render only the recorded patch. The current file and Git HEAD may have changed since this turn. */
-export function turnDiff(file: FileDiff): GitFileDiff {
+export function turnDiff(file: FileDiff & { hunksOnly?: boolean }): GitFileDiff {
   const lines: GitFileDiff["lines"] = [];
   const hunks: GitDiffHunk[] = [];
   let oldLine = 1;
   let newLine = 1;
   let hunk: GitDiffHunk | null = null;
-  for (const row of diffRows(file)) {
+  for (const row of diffRows(file, file.hunksOnly)) {
     if (row.kind === "hunk") {
       const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row.text);
       if (header) {

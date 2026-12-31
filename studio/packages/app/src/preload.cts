@@ -179,6 +179,9 @@ electron.contextBridge.exposeInMainWorld("amo", {
    * The project's Git Review window (one per project), at a file when `file` is given (stage 13: 用 git diff 看), or a
    * commit's (one per commit, S13-B).
    */
+  openReport: (html: string, index: number) => electron.ipcRenderer.invoke("amo:open-report", html, index),
+  readReport: () => electron.ipcRenderer.invoke("amo:read-report"),
+  reportLinks: (action: "status" | "enable" | "disable") => electron.ipcRenderer.invoke("amo:report-links", action),
   openReview: (target: { workspaceId: string; sessionId?: string; file?: string; commit?: string }): Promise<void> =>
     electron.ipcRenderer.invoke("amo:open-review", target),
   /** A commit's review window only: show another commit of the same project here. */

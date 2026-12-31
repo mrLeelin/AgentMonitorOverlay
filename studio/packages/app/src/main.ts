@@ -12,7 +12,8 @@ import { tmpdir } from "node:os";
 import { resolveDataDir, writePortableConfig } from "./paths.js";
 import { runSetup, SETUP_TEMP_PROFILE } from "./setup.js";
 import { installNotesLink } from "./notes-link.js";
-import { installWindowControls, sendMaximized, setupReviewWindows, setupViewerWindows } from "@amo-studio/reviewer";
+import { installWindowControls, manageReportLinks, reportOptOut, sendMaximized, setupReviewWindows, setupViewerWindows } from "@amo-studio/reviewer";
+import type { StudioSettings } from "@amo-studio/protocol";
 import { TrayMenu, menuHeight, menuHtml, type MenuEntry } from "@amo-studio/traymenu";
 import { installMarksWindow } from "./marks-window.js";
 import { installOutcomeWindow } from "./outcome-window.js";
@@ -22,7 +23,7 @@ import { desktopAccess } from "./desktop-access.js";
 import { ResizeTrace } from "./resize-trace.js";
 import { setupBotFlight } from "./bot-window.js";
 import { installFolderIpc } from "./folders.js";
-import { readJsonFile } from "@amo-studio/updates";
+import { readJsonFile, writeJsonFile } from "@amo-studio/updates";
 import { desktopUpdates } from "@amo-studio/updates/electron";
 import { pendingUpdates } from "./tool-versions.js";
 import { checkRelease, releaseCatalog, VersionJobs, type Run } from "./version-jobs.js";
@@ -99,7 +100,7 @@ const prefs = new ShellPrefs(dataDir);
 // HDR 显示 (2026-12-15): must be appended before app.whenReady(). Off by default so SDR monitors never wash out.
 const hdrActive = process.env.AMO_STUDIO_HDR === "1" || (process.env.AMO_STUDIO_HDR !== "0" && prefs.hdr());
 if (hdrActive) app.commandLine.appendSwitch("force-color-profile", "scrgb-linear");
-const reviews = setupReviewWindows({ url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null), preload: join(here, "preload.cjs"), icon: APP_ICON, testMode });
+const reviews = setupReviewWindows({ program: "studio", url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null), preload: join(here, "preload.cjs"), icon: APP_ICON, testMode });
 // The angry robot that flies about the screen when something waited too long (2026-10-15 evening).
 const bot = setupBotFlight({
   url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null),
@@ -444,6 +445,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
   app.quit();
 } else {
   app.on("second-instance", (_event, argv) => {
+    if (reviews.reportArgs(argv)) return;
     // The restart script owns relaunch and rollback. A delayed signal cannot close its replacement.
     if (detachAsked(argv)) {
       if (host && (!testMode || !host.child) && !quittingCompletely && argv.includes("--amo-detach-desktop=" + process.pid)) app.quit();
@@ -467,6 +469,25 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
     if (!appQuitting && host && host.url === url && mainWindow?.webContents === event.sender && event.senderFrame === event.sender.mainFrame) writeShellFile(true);
   });
   installVersionIpc();
+  ipcMain.handle("amo:report-links", async (event, action: unknown) => {
+    if (!host || mainWindow?.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame ||
+        process.platform !== "win32" || (action !== "status" && action !== "enable" && action !== "disable")) return "unavailable";
+    const settings = await readHostJson<StudioSettings>(host, "/api/settings");
+    const orders = settings?.internalPlugins?.find(p => p.id === "orders");
+    if (!orders?.installed || !orders.enabled || orders.stopping || !orders.permissions.includes("orders.manage") ||
+        mainWindow?.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) return "unavailable";
+    // Tests supply their own protocol adapter. Never fall through to the user's associations.
+    const protocols = testMode ? (globalThis as { __amoReportProtocols?: Parameters<typeof manageReportLinks>[0] }).__amoReportProtocols : app;
+    if (!protocols) return "unavailable";
+    const entry = app.isPackaged ? null : join(studioRoot, "scripts", "open-report.mjs");
+    if (entry && !existsSync(entry)) return "unavailable";
+    const state = manageReportLinks(protocols, process.execPath, entry, action);
+    if (!testMode && app.isPackaged && state !== "other") {
+      if (action === "disable") writeJsonFile(reportOptOut(), { disabled: true });
+      if (action === "enable") rmSync(reportOptOut(), { force: true });
+    }
+    return state;
+  });
   installTeamGorillaView(() => mainWindow, () => host, prefs);
   // The pages draw the title bar and its window buttons (minimise, maximise / restore, close), each for its own window
   // (2026-10-29: 书签, the 画布小窗, Git Review, the viewer and the setup too). The workbench's × only hides it: its
@@ -784,6 +805,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
         },
       });
       mainWindow = createMainWindow(host);
+      reviews.startReports();
       mainWindow.on("closed", () => {
         mainWindow = null;
         // Focus, the review and the viewer windows live with the workbench window.

@@ -44,7 +44,14 @@ function checkTools(service, temp, selected, amoToolsFor) {
   if (selected.unity && process.platform === "win32") editor.push("team_unity_verification");
   for (const enabled of selected.teamPlatform ? [true, false] : [false]) {
     if (selected.teamPlatform && !enabled) service.config.updateSettings({ teamTasksEnabled: false });
-    const platform = enabled ? [...chat, "team_task_get"] : chat;
+    const platform = enabled ? [...chat, "team_task_get", "team_task_comment", "team_task_upload"] : chat;
+    if (enabled) {
+      for (const name of ["team_task_comment", "team_task_upload"]) {
+        const tool = amoToolsFor(service, caller).find(entry => entry.name === name);
+        assert.equal(tool?.readOnly, false);
+        assert.equal(tool?.autoApprove, false);
+      }
+    }
     const ordinary = names(caller);
     const anonymous = names(null);
     assert.ok(ordinary.includes("session_start"));

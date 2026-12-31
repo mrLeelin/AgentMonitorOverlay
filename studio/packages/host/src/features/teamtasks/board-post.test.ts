@@ -18,6 +18,7 @@ import { readBoardMedia } from "./board-media.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const mp4 = readFileSync(new URL("../../../../../e2e/fixtures/viewer-video.mp4", import.meta.url));
+const html = Buffer.from('\uFEFF \n<!-- 报告 -->\n<!doctype html><html lang="zh"><body>差异<script>throw Error("不应执行")</script></body></html>');
 
 it("sends an independent comment and media through MCP, pins the ticket and never retries an uncertain POST", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-board-post-"));
@@ -76,6 +77,7 @@ it("sends an independent comment and media through MCP, pins the ticket and neve
     await createAmoMcpServer(host, caller).connect(a);
     await client.connect(b);
     const { tools } = await client.listTools();
+    expect(tools.find(t => t.name === "team_task_upload")?.description).toContain("UTF-8 HTML");
     for (const name of ["team_task_comment", "team_task_upload"]) {
       expect(tools.find(t => t.name === name)?.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
       expect(PROMPTED_WRITE_TOOLS).toContain(name);
@@ -92,11 +94,11 @@ it("sends an independent comment and media through MCP, pins the ticket and neve
     const { target, item } = await call("get", { ticket });
     expect(target).toEqual({ itemId: card.id, projectId: project.id, robotId: robot.id });
     expect(item.title).toBe(card.title);
-    const text = "两份测试附件见工单";
+    const text = "测试附件见工单";
     const mentions = ["us_fixture"];
     expect(await call("comment", { target, text, mentions })).toMatchObject({ type: "comment", id: "comment-0" });
     expect(comments).toEqual([{ id: "comment-0", author: robot, text, mentions }]);
-    for (const [path, bytes, mime] of [["图 #1.png", png, "image/png"], ["clip.mp4", mp4, "video/mp4"]] as const) {
+    for (const [path, bytes, mime] of [["图 #1.png", png, "image/png"], ["clip.mp4", mp4, "video/mp4"], ["交付 #1.HTML", html, "text/html"]] as const) {
       writeFileSync(join(root, path), bytes);
       expect(await call("upload", { target, path })).toMatchObject({ type: "attachment", name: path, mime, size: bytes.length });
       expect(bodies.at(-1)?.equals(bytes)).toBe(true);
@@ -104,23 +106,26 @@ it("sends an independent comment and media through MCP, pins the ticket and neve
     const page = await call("get", { ticket: card.id });
     expect(page.item.files).toEqual(files);
     expect(page.comments.items[0].text).toBe(text);
-    expect(posts).toEqual(["tasks/cd_fixture/comments", "tasks/cd_fixture/files", "tasks/cd_fixture/files"]);
+    expect(posts).toEqual(["tasks/cd_fixture/comments", "tasks/cd_fixture/files", "tasks/cd_fixture/files", "tasks/cd_fixture/files"]);
+    writeFileSync(join(root, "fake.html"), png);
+    expect(await call("upload", { target, path: "fake.html" }, true)).toContain("UTF-8");
     card.assignee = { ...robot, id: "another" };
     expect(await call("upload", { target, path: "clip.mp4" }, true)).toContain("直接派给");
+    expect(await call("upload", { target, path: "交付 #1.HTML" }, true)).toContain("直接派给");
     for (const mismatch of [{ projectId: "pj_another" }, { robotId: "rb_other" }]) {
       await call("comment", { target: { ...target, ...mismatch }, text }, true);
     }
     card.key = "#251";
     await call("get", { ticket }, true);
     card.key = ticket;
-    expect(posts).toHaveLength(3);
+    expect(posts).toHaveLength(4);
     deny = true;
     expect(await call("comment", { target, text }, true)).toContain("权限");
     deny = false;
     loseReply = true;
     expect(await call("comment", { target, text: "核对回执" }, true)).toContain("不要重复发送");
     expect((await call("get", { ticket, section: "comments" })).comments.items[0].text).toBe("核对回执");
-    expect(posts).toHaveLength(5);
+    expect(posts).toHaveLength(6);
     const reader = await host.tasks.addSession(task.id, { profileId: "mock", options: { permission: "read-only" } });
     const readerTools = amoToolsFor(host, { sessionId: reader.id });
     const count = fetch.mock.calls.length;
@@ -138,7 +143,7 @@ it("sends an independent comment and media through MCP, pins the ticket and neve
     host.config.updateSettings({ teamTasksEnabled: false });
     expect((await cached.run({ target, path: "clip.mp4" })).isError).toBe(true);
     expect(amoToolsFor(host, caller).some(t => t.name.startsWith("team_task_"))).toBe(false);
-    expect(posts).toHaveLength(5);
+    expect(posts).toHaveLength(6);
   } finally {
     await client.close();
     await servers.close();
@@ -160,10 +165,30 @@ it("rejects renamed files, path escapes, junctions and oversized media", async (
     for (const path of ["../outside/image.png", "link/image.png"]) await expect(readBoardMedia(root, path)).rejects.toThrow("工作目录");
     writeFileSync(join(root, "fake.mp4"), png);
     await expect(readBoardMedia(root, "fake.mp4")).rejects.toThrow("文件头");
-    for (const [name, data, limit] of [["file.png", png, 20], ["file.mp4", mp4, 100]] as const) {
+    for (const [name, data, limit] of [["file.png", png, 20], ["file.mp4", mp4, 100], ["report.html", html, 20]] as const) {
       writeFileSync(join(root, name), data);
       truncateSync(join(root, name), limit * 1024 * 1024 + 1);
       await expect(readBoardMedia(root, name)).rejects.toThrow(limit + " MB");
     }
   } finally { await removeTempDir(dir); }
+});
+
+it("preserves UTF-8 HTML bytes and checks the complete document for invalid bytes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-test-board-html-"));
+  try {
+    const file = join(root, "report.htm");
+    const valid = Buffer.from('<HTML lang="zh-CN"><body>交付报告</body></HTML>');
+    writeFileSync(file, valid);
+    const { name, body } = await readBoardMedia(root, file);
+    expect([name, body.type]).toEqual(["report.htm", "text/html"]);
+    expect(Buffer.from(await body.arrayBuffer())).toEqual(valid);
+    for (const invalid of ["<htmlish>", "<!doctype htmlx>", "普通文本", "<!-- <html> -->", ""]) {
+      writeFileSync(file, invalid);
+      await expect(readBoardMedia(root, file)).rejects.toThrow();
+    }
+    for (const byte of [0, 0xff]) {
+      writeFileSync(file, Buffer.concat([valid, Buffer.alloc(500, 32), Buffer.from([byte])]));
+      await expect(readBoardMedia(root, file)).rejects.toThrow("UTF-8");
+    }
+  } finally { await removeTempDir(root); }
 });

@@ -34,7 +34,7 @@ if (process.platform === "win32") app.setAppUserModelId("AMO.Reviewer");
 
 let host: RunningReviewerHost | null = null;
 const pageUrl = () => (host ? `${host.info.url}/reviewer.html` : null);
-const reviews = setupReviewWindows({ url: pageUrl, preload, icon: ICON, testMode });
+const reviews = setupReviewWindows({ program: "reviewer", url: pageUrl, preload, icon: ICON, testMode });
 const viewers = setupViewerWindows({ url: pageUrl, preload, icon: ICON, testMode });
 
 /** What the command line asks to open: a folder (its changes, or a file of it), as `amo-review` takes it. */
@@ -156,7 +156,7 @@ async function start(): Promise<void> {
   });
   if (testMode) Object.assign(globalThis, { __reviewerHost: { url: host.info.url, token: host.token, dataDir } });
 
-  await openFromArgs(process.argv);
+  if (!reviews.startReports()) await openFromArgs(process.argv);
 }
 
 const runningFile = join(home, "running.json");
@@ -182,7 +182,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   writeRunning();
   app.on("will-quit", removeRunning);
-  app.on("second-instance", (_event, argv) => void openFromArgs(argv));
+  app.on("second-instance", (_event, argv) => {
+    if (!reviews.reportArgs(argv)) void openFromArgs(argv);
+  });
   // Started without a folder it waits for amo-review; it ends with its last window once one was opened.
   let hadWindow = false;
   app.on("browser-window-created", () => (hadWindow = true));

@@ -47,6 +47,7 @@ import { inAmo } from "../lib/where.js";
 import { VisualReview } from "./VisualReview.js";
 import { WindowPlaceholder } from "../shell/WindowControls.js";
 import { TurnReview } from "./TurnReview.js";
+import { ReportReview } from "./ReportReview.js";
 import { formalCommitFiles, planeDeliveryFiles, projectDeliveryFiles } from "../teamtasks/planeDeliveryFiles.js";
 import { SessionChangesReview } from "./SessionChangesReview.js";
 import { useReviewDrag } from "./useReviewDrag.js";
@@ -57,6 +58,10 @@ import { RemoteReviewScope, RemoteStaleBar, remoteProjectPath, remoteWorkspace, 
 // (S13-B, from 历史) it shows one commit's changes against its first parent instead, read-only.
 
 export function ReviewApp() {
+  return location.hash.startsWith("#review?report=") ? <ReportReview /> : <WorkspaceReview />;
+}
+
+function WorkspaceReview() {
   const host = useHostState();
   const [target, setTarget] = useState<ReviewTarget | null>(() => parseReviewHash(location.hash));
   const settings = useSettings(host.kind === "ready" && target?.planeDelivery ? host.link : { url: "", token: "" });

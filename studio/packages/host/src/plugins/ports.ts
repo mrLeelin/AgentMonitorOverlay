@@ -26,6 +26,10 @@ export function pluginEnabled(store: Store, id: string): boolean {
   return bindings.get(store)?.enabled(id) ?? false;
 }
 
+export function orderPreferences(store: Store) {
+  return broker(store).preferences("orders");
+}
+
 function broker(store: Store) {
   const manager = bindings.get(store);
   if (!manager) throw new HostError("read_only", "内部插件尚未装配或已退出。");

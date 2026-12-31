@@ -171,8 +171,8 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
       }),
     },
     {
-      name: "team_task_upload", title: "向猩球工单上传图片或视频",
-      description: "仅在本人明确授权工单和文件后上传现有 PNG、JPEG、GIF、WebP（最多 20 MB）或 MP4、WebM（最多 100 MB）。仅限直接派给当前机器人的工单。添加到工单附件，不发评论、不提交验收。回执不明时先回读，勿重传。",
+      name: "team_task_upload", title: "向猩球工单上传 HTML、图片或视频",
+      description: "仅在本人明确授权工单和文件后上传现有 UTF-8 HTML（.html 或 .htm）、PNG、JPEG、GIF、WebP（最多 20 MB）或 MP4、WebM（最多 100 MB）。仅限直接派给当前机器人的工单。添加到工单附件，不发评论、不提交验收。回执不明时先回读，勿重传。",
       inputSchema: uploadInput.shape, readOnly: false, autoApprove: false,
       run: args => run(async taskId => {
         const input = uploadInput.safeParse(args);

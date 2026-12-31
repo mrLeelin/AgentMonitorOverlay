@@ -16,9 +16,11 @@ const ROBOT_CACHE_KEY = "team-board:gorilla-robot";
 const TIMEOUT = 12_000;
 const MAX_VISUAL_BYTES = 100 * 1024 * 1024;
 export const GORILLA_SUMMARY_LIMIT = 40_100;
+export type ReportReceipt = { name: string; hash: string; size: number };
 export type GorillaDelivery = {
   resultId: string;
   summary: string;
+  report?: { identity: ReportReceipt; upload?: { body: Blob; beforeSend: () => void } };
   image?: { runId: string; format: UnityImageFormat; size?: number; media: () => { path: string; size: number } };
   reconcile: boolean;
   beforeSubmit: () => void;
@@ -527,7 +529,7 @@ export class GorillaTeamBoard extends PlatformFeature {
     });
   }
 
-  async submitCardForRobot({ itemId, projectId, robotId, resultId, summary, reconcile, image, check, beforeSubmit }: CardSubmission): Promise<string> {
+  async submitCardForRobot({ itemId, projectId, robotId, resultId, summary, reconcile, image, report, check, beforeSubmit }: CardSubmission): Promise<string> {
     return withPluginWork(this.store, PLUGIN_ID, async () => {
       const key = this.key();
       if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
@@ -540,6 +542,43 @@ export class GorillaTeamBoard extends PlatformFeature {
       checkCurrent();
       const reviewed = detail.card.role === "review" || detail.card.role === "done";
       if (reviewed && !reconcile) throw new HostError("conflict", "原单已在待验收或完成列，AMO 尚未提交本版交付，请核对原单。");
+      if (report) {
+        const { name, size, hash } = report.identity;
+        const assertOrder = (card: GorillaCardDetail["card"]) => {
+          if (card.archived || !reviewed && (card.role !== "doing" || card.assignee?.kind !== "robot" || card.assignee.id !== robotId))
+            throw new HostError("conflict", "原单状态或负责人已变化，已停止交付报告上传。");
+        };
+        assertOrder(detail.card);
+        let matches = detail.files?.filter(file => file.name === name) ?? [];
+        if (!matches.length && !reviewed && report.upload) {
+          const { body, beforeSend } = report.upload;
+          if (body.type !== "text/html" || !size || size > MAX_ATTACHMENT_BYTES || size !== body.size)
+            throw new HostError("conflict", "交付报告无效或超过 20 MB。");
+          checkCurrent();
+          // Persist the identity before POST. Recovery can read back the same attachment, never post it twice.
+          beforeSend();
+          const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", body);
+          await response.body?.cancel();
+          checkCurrent();
+          const latest = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
+          checkCurrent();
+          assertOrder(latest.card);
+          matches = latest.files?.filter(file => file.name === name) ?? [];
+        }
+        if (!matches.length) throw new HostError("runtime_error", "暂未查到本版 HTML 报告，请核对原单附件。重试只核对，不重复上传。");
+        const attached = matches[0]!;
+        if (matches.length !== 1 || attached.size !== size || attached.mime !== "text/html" || attached.uploader && attached.uploader.id !== robotId)
+          throw new HostError("conflict", "原单 HTML 报告记录不一致，请核对附件。");
+        const { data } = await this.readCardAttachment(itemId, projectId, robotId, attached.id);
+        checkCurrent();
+        if (createHash("sha256").update(data).digest("hex") !== hash) throw new HostError("conflict", "原单 HTML 报告内容与本版不一致，已停止送审。");
+        const verified = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
+        checkCurrent();
+        assertOrder(verified.card);
+        if (!verified.files?.some(file => file.id === attached.id && file.name === name && file.size === size))
+          throw new HostError("conflict", "送审前原单附件已变化，请核对交付报告。");
+        summary = "完整交付报告见附件 " + name + "\n\n" + summary;
+      }
       if (image) {
         if (image.format !== "png" && image.format !== "gif") throw new HostError("bad_request", "验收图片仅支持 PNG 或 GIF。");
         // 提交可能已成功但回执丢失。先查本轮附件，重试时不依赖仍有本机图片。

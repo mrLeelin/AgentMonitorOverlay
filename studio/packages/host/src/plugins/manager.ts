@@ -7,7 +7,7 @@ import { internalCatalog, operations } from "./catalog.js";
 import { PluginProcess } from "./process.js";
 import type { Input, Operation, Output, PluginRegistration, RefreshEvent, PluginLifecycle } from "./sdk.js";
 
-const preferences = z.strictObject({ sessionTool: z.boolean(), autoRefresh: z.boolean() });
+const preferences = z.strictObject({ sessionTool: z.boolean(), autoRefresh: z.boolean(), deliveryReport: z.boolean().optional(), reportCode: z.boolean().optional() });
 const changeSchema = z.union([
   z.strictObject({ action: z.enum(["enable", "disable", "restart"]) }),
   z.strictObject({ action: z.literal("configure"), preferences }),
@@ -239,7 +239,9 @@ class InstalledPlugin {
         await this.worker.start();
       } else if (action === "configure") {
         const prefs: InternalPluginPreferences = control.preferences;
-        if ((!this.spec.tools.length && !this.spec.events.length) ||
+        const orders = this.spec.id === "orders" && this.spec.permissions.includes("orders.manage");
+        if ((!orders && (!this.spec.tools.length && !this.spec.events.length || prefs.deliveryReport !== undefined || prefs.reportCode !== undefined)) ||
+            (orders && (!enabled || prefs.deliveryReport === undefined || prefs.reportCode && !prefs.deliveryReport)) ||
             (prefs.sessionTool && !this.spec.tools.length) || (prefs.autoRefresh && !this.spec.events.length)) {
           throw new HostError("read_only", "当前插件未提供此能力。");
         }
@@ -322,6 +324,8 @@ export class InternalPluginManager {
   }
 
   list() { return [...this.entries.values()].map(entry => entry.status()); }
+
+  preferences(id: string) { return this.get(id).status().preferences; }
 
   revision(id: string) { return this.get(id).revision; }
 

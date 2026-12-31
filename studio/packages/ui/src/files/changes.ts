@@ -107,14 +107,14 @@ export interface DiffRow {
  * A unified diff as rows. Hunk headers (`@@ -1,4 +1,6 @@`) give the new file's line numbers; diffs without them (a
  * replaced block) have none. A new file whose "diff" is just its text shows every line as added.
  */
-export function diffRows(file: Pick<FileDiff, "change" | "diff">): DiffRow[] {
+export function diffRows(file: Pick<FileDiff, "change" | "diff">, hunksOnly = false): DiffRow[] {
   if (!file.diff) return [];
   const lines = patchLines(file.diff);
   if (isRawAddition(file.change, lines)) return lines.map((text, i) => ({ kind: "add", text, newLine: i + 1 }));
   const rows: DiffRow[] = [];
   let next: number | undefined;
   for (const line of lines) {
-    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("\\ ") || line.startsWith("diff --git") || line.startsWith("index ")) continue;
+    if ((!hunksOnly && (line.startsWith("+++") || line.startsWith("---"))) || line.startsWith("\\ ") || line.startsWith("diff --git") || line.startsWith("index ")) continue;
     if (line.startsWith("@@")) {
       const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
       next = m ? Number(m[1]) : undefined;

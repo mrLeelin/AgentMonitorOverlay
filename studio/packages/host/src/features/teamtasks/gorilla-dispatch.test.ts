@@ -15,6 +15,7 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { GORILLA_BOARD_CREDENTIAL } from "../gorilla/board.js";
+import { buildDeliveryReport } from "./delivery-report.js";
 
 function initGitRepo(dir: string) {
   const run = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { windowsHide: true, stdio: "ignore" });
@@ -45,6 +46,8 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
   const file = { id: "bf_fixture", name: "倍率按钮.jpg", mime: "image/jpeg", size: jpeg.length };
   const foreignFileId = "bf_othercard";
   let files: Array<typeof file> = [];
+  let reportBytes = new Uint8Array();
+  let droppedUpload = true;
   const remoteCalls: string[] = [];
   let role = "todo";
   let review: { status?: string; note: string } | undefined;
@@ -74,6 +77,14 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     if (path === "me") return Response.json({ robot: { id: "rb_fixture", name: "AMO 机器人" } });
     if (path === "projects") return Response.json({ projects: [{ id: projectId, name: "猩球演练看板" }] });
     if (path === `files/${file.id}` || path === `files/${foreignFileId}`) return new Response(jpeg, { headers: { "content-type": "application/octet-stream" } });
+    if (path === "files/bf_report") return new Response(reportBytes);
+    if (path === `tasks/${itemId}/files`) {
+      const blob = init?.body as Blob;
+      reportBytes = new Uint8Array(await blob.arrayBuffer());
+      files.push({ id: "bf_report", name: url.searchParams.get("name")!, mime: blob.type, size: blob.size });
+      if (droppedUpload) { droppedUpload = false; throw new Error("lost report upload receipt"); }
+      return Response.json({ id: "bf_report" });
+    }
     if (path === `tasks/${itemId}/claim`) {
       expect(init?.method).toBe("POST");
       role = "doing";
@@ -357,6 +368,40 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     }
 
     // 5. Verify delivery writeback & done feedback
+    const { identity, body } = await buildDeliveryReport("<!doctype html><p>报告</p>", "res-1");
+    const beforeSend = vi.fn(), beforeSubmit = vi.fn();
+    const submission = { taskId: job.rootTaskId!, source, viewerId: "rb_fixture", itemId, resultId: "res-1", summary: "交付摘要内容",
+      current: () => true, reconcile: false, beforeSubmit, report: { identity, upload: { body, beforeSend } } };
+    await expect(host.teamTasks.board.finishPlaneBotItem(submission)).rejects.toThrow();
+    expect(beforeSend).toHaveBeenCalledOnce();
+    expect(beforeSubmit).not.toHaveBeenCalled();
+    const entry = files.pop()!;
+    expect(entry).toMatchObject({ name: identity.name, mime: "text/html", size: body.size });
+    const retry = { ...submission, report: { identity } };
+    await expect(host.teamTasks.board.finishPlaneBotItem(retry)).rejects.toThrow(/不重复上传/);
+    files.push(entry);
+    reportBytes[0] = 0;
+    await expect(host.teamTasks.board.finishPlaneBotItem(retry)).rejects.toThrow(/内容与本版不一致/);
+    expect(beforeSubmit).not.toHaveBeenCalled();
+    reportBytes = new Uint8Array(await body.arrayBuffer());
+    expect(await host.teamTasks.board.finishPlaneBotItem(retry)).toBe("gorilla-review-1");
+    expect(submittedSummary).toContain(identity.name);
+    expect(beforeSubmit).toHaveBeenCalledOnce();
+    expect(await host.teamTasks.board.finishPlaneBotItem({ ...retry, reconcile: true })).toBe("gorilla-submit:res-1");
+    expect(beforeSubmit).toHaveBeenCalledOnce();
+    // An ordinary second report must be checked after a successful POST too.
+    role = "doing";
+    files = [file];
+    const fresh = await buildDeliveryReport("<!doctype html><p>第二版</p>", "res-2");
+    const next = { ...submission, resultId: "res-2", report: { identity: fresh.identity, upload: { body: fresh.body, beforeSend } } };
+    assignee.id = "rb_other";
+    await expect(host.teamTasks.board.finishPlaneBotItem(next)).rejects.toThrow(/负责人/);
+    expect(beforeSend).toHaveBeenCalledOnce();
+    assignee.id = "rb_fixture";
+    expect(await host.teamTasks.board.finishPlaneBotItem(next)).toBe("gorilla-review-1");
+    expect(submittedSummary).toContain(fresh.identity.name);
+    expect(beforeSubmit).toHaveBeenCalledTimes(2);
+    role = "doing";
     const receipt = await host.teamTasks.board.finishPlaneBotItem({ taskId: job.rootTaskId!, source, viewerId: "rb_fixture", itemId,
       resultId: "res-1", summary: "交付摘要内容", current: () => true, reconcile: false, beforeSubmit: vi.fn() });
     expect(receipt).toBe("gorilla-review-1");
@@ -398,7 +443,8 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     expect(store.db.prepare("SELECT requester_comment_id FROM plane_bot_writebacks WHERE job_id = ?").get(job.jobId!))
       .toEqual({ requester_comment_id: "gorilla-done:res-1" });
     expect(attempts).toHaveLength(7);
-    expect(remoteCalls.filter((call) => call.startsWith("POST"))).toEqual([`POST tasks/${itemId}/claim`, ...Array(7).fill(`POST tasks/${itemId}/comments`), `POST tasks/${itemId}/submit`]);
+    expect(remoteCalls.filter((call) => call.startsWith("POST"))).toEqual([`POST tasks/${itemId}/claim`, ...Array(7).fill(`POST tasks/${itemId}/comments`),
+      `POST tasks/${itemId}/files`, `POST tasks/${itemId}/submit`, `POST tasks/${itemId}/files`, `POST tasks/${itemId}/submit`, `POST tasks/${itemId}/submit`]);
   } finally {
     host.teamTasks.planeBots.stopRecoveryRetries();
     await host.retention.stop();

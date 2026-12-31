@@ -287,8 +287,9 @@ export function RenderedReview({ link, workspace, file, kind, line, active, sess
     });
   }
   const closeZoom = useCallback(() => setZoom(null), []);
-  const latest = useRef({ sendMarks, follow, zoomOn });
-  latest.current = { sendMarks, follow, zoomOn };
+  const latest = useRef({ sendMarks, follow, zoomOn, text, active, path: file.path });
+  const openingReport = useRef(false);
+  latest.current = { sendMarks, follow, zoomOn, text, active, path: file.path };
   const followLink = useCallback((href: string) => latest.current.follow(href), []);
   // Pictures beside the Markdown file show in it (2026-10-29): a remote task's through this Host from its computer.
   const imageUrl = useCallback(
@@ -303,6 +304,17 @@ export function RenderedReview({ link, workspace, file, kind, line, active, sess
     if (kind !== "html") return;
     const on = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
+      // The sandbox can request a file index, never supply paths or a Review target.
+      const request = e.data?.amoReport;
+      if (request && latest.current.active && navigator.userActivation.isActive && Number.isSafeInteger(request.index) &&
+          typeof request.id === "string" && /^[a-zA-Z0-9-]{1,64}$/.test(request.id)) {
+        const bridge = window.amo as { openReport?(html: string, index: number, path: string): Promise<boolean> } | undefined;
+        const reply = (ok: boolean) => frame.current?.contentWindow?.postMessage({ amoReportResult: { id: request.id, ok } }, "*");
+        if (!bridge?.openReport || openingReport.current) return reply(false);
+        openingReport.current = true;
+        void bridge.openReport(latest.current.text, request.index, latest.current.path).then(reply, () => reply(false)).finally(() => { openingReport.current = false; });
+        return;
+      }
       const m = (e.data as { amoPassage?: FrameMessage } | null)?.amoPassage;
       if (!m) return;
       if (m.type === "ready") latest.current.sendMarks();

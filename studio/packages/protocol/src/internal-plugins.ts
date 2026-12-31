@@ -28,6 +28,8 @@ export interface InternalPluginManifest {
 export interface InternalPluginPreferences {
   sessionTool: boolean;
   autoRefresh: boolean;
+  deliveryReport?: boolean;
+  reportCode?: boolean;
 }
 export interface InternalPluginStatus extends InternalPluginManifest {
   /** An activation change invalidates outstanding desktop gestures, even after a quick re-enable. */

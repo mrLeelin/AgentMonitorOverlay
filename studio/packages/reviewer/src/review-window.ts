@@ -1,4 +1,9 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { basename, join } from "node:path";
+import { registeredStudio, registerReports, reportOptOut, studioScheme, type ReportApp } from "./report-routing.js";
+import { existsSync } from "node:fs";
+import { listenForReports, localReportPath, receiveReport, runningStudio, sendToStudio, transferDirectory } from "./report-transfer.js";
+import { loadReport, readReport, reportRequest, reportScheme, type Report } from "./report.js";
 import { opensInBackground, presentPreview } from "./viewer-rules.js";
 import { sendMaximized } from "./window-controls.js";
 
@@ -9,6 +14,7 @@ import { sendMaximized } from "./window-controls.js";
 // window, so opening that commit again brings it forward.
 
 export interface ReviewWindowOptions {
+  program: ReportApp;
   /** The UI's address (Host or dev server), once the Host is connected. */
   url(): string | null;
   preload: string;
@@ -86,10 +92,96 @@ export function reviewHash(target: unknown): { key: string; hash: string } | nul
 }
 
 /** Handles `amo:open-review` from the pages; returns what the main window needs to close the reviews with it. */
-export function setupReviewWindows(options: ReviewWindowOptions): { closeAll(): void; open(target: unknown): void } {
+export function setupReviewWindows(options: ReviewWindowOptions) {
   /** Each window and what it shows (its key). */
   const windows = new Map<BrowserWindow, string>();
   const find = (key: string) => [...windows].find(([w, k]) => k === key && !w.isDestroyed())?.[0];
+
+  // Reports have no workspace. The snapshot lives only as long as its own read-only Review window.
+  const reports = new WeakMap<BrowserWindow, Report>();
+  function openReport(report: Report | null): boolean {
+    const url = options.url();
+    if (!report || !url) return false;
+    const key = "report:" + report.digest;
+    const hash = "#review?report=" + report.digest + "&n=" + ++opened;
+    const existing = find(key);
+    const win = existing ?? createReviewWindow(url + hash, options, false);
+    reports.set(win, report);
+    if (existing) {
+      void win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`);
+      presentPreview(win, false, false, options.testMode);
+    } else {
+      windows.set(win, key);
+      win.on("closed", () => windows.delete(win));
+    }
+    return true;
+  }
+  ipcMain.handle("amo:read-report", event => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return win && event.senderFrame === event.sender.mainFrame ? reports.get(win) ?? null : null;
+  });
+  const studio = options.program === "studio";
+  const dir = process.platform === "win32" ? transferDirectory(options.testMode) : null;
+  async function forward(link: string, path: string | null) {
+    if (studio || !dir) return false;
+    return sendToStudio(dir, link, path, async url => {
+      if (await runningStudio(dir, url)) return;
+      if (options.testMode || !await registeredStudio(app)) throw new Error("Studio unavailable");
+      await shell.openExternal(url);
+    });
+  }
+  ipcMain.handle("amo:open-report", async (event, html: string, index: number, path: unknown) => {
+    const url = options.url();
+    if (!url || event.senderFrame !== event.sender.mainFrame || !event.sender.getURL().startsWith(url + "#viewer")) return false;
+    const report = readReport(html, index);
+    if (!report) return false;
+    if (!studio && localReportPath(path)) {
+      const link = reportScheme + "://report/" + report.digest + "/" + index + "/" + encodeURIComponent(basename(path));
+      if (await forward(link, path)) return true;
+    }
+    return openReport(report);
+  });
+
+  let ready = false, choosing = false;
+  let pending = process.argv;
+  async function openDownload(arg: string) {
+    const transfer = studio && dir && arg.startsWith(studioScheme + ":") ? await receiveReport(dir, arg) : null;
+    const request = transfer?.request ?? reportRequest(arg);
+    if (!request || choosing) return;
+    if (!studio && await forward(arg, null)) {
+      if (!BrowserWindow.getAllWindows().length) app.quit();
+      return;
+    }
+    const downloads = app.getPath("downloads");
+    if (openReport(await loadReport(transfer?.path ?? join(downloads, request.name), request)) || choosing || options.testMode) return;
+    choosing = true;
+    try {
+      const picked = await dialog.showOpenDialog({ title: "请选择刚才打开的 HTML 交付报告", defaultPath: downloads,
+        properties: ["openFile"], filters: [{ name: "HTML 交付报告", extensions: ["html", "htm"] }] });
+      const path = picked.filePaths[0];
+      if (path && !openReport(await loadReport(path, request))) {
+        await dialog.showMessageBox({ type: "warning", message: "无法打开这份交付报告", detail: "请确认选择的是同一份报告，且文件完整、大小不超过 20 MB。" });
+      }
+    } finally { choosing = false; }
+  }
+  function reportArgs(argv: string[]): boolean {
+    const arg = argv.find(s => s.toLowerCase().startsWith(reportScheme + ":") || (studio && s.startsWith(studioScheme + ":")));
+    if (!arg) return false;
+    if (!ready) pending = argv;
+    else void openDownload(arg).catch(() => console.warn("AMO Reviewer: cannot open report"));
+    return true;
+  }
+  function startReports() {
+    ready = true;
+    if (studio && dir) {
+      const stop = listenForReports(dir, arg => reportArgs([arg]));
+      app.once("will-quit", stop);
+    }
+    if (process.platform === "win32" && app.isPackaged && !options.testMode) {
+      void registerReports(app, options.program, undefined, existsSync(reportOptOut())).catch(() => console.warn("AMO Reviewer: cannot register report links"));
+    }
+    return reportArgs(pending);
+  }
 
   // Opened from a page (amo:open-review) or, in the AMO Reviewer program, by the main process itself (2026-10-23).
   const open = (target: unknown): void => {
@@ -121,6 +213,8 @@ export function setupReviewWindows(options: ReviewWindowOptions): { closeAll(): 
 
   return {
     open,
+    reportArgs,
+    startReports,
     closeAll: () => {
       for (const w of windows.keys()) if (!w.isDestroyed()) w.destroy();
       windows.clear();

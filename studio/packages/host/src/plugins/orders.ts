@@ -27,6 +27,7 @@ export type OrderDispatchInput = {
 };
 export type OrderDeliveryInput = Pick<TaskResult, "summary" | "verification" | "acceptanceChecks"> & {
   limit: number;
+  report?: { number: string; title: string };
   pushed?: { branch: string; commit: string };
   bound?: { automatic: boolean; branch: string };
   incompleteReport?: boolean;
@@ -37,19 +38,19 @@ declare module "./sdk.js" {
   interface PluginOperations {
     "orders.intake": PluginOperation<OrderIntakeInput, z.infer<typeof intakeReply>>;
     "orders.dispatch": PluginOperation<OrderDispatchInput, { ready: string[] }>;
-    "orders.delivery": PluginOperation<OrderDeliveryInput, { text: string }>;
+    "orders.delivery": PluginOperation<OrderDeliveryInput, { text: string; html?: string }>;
   }
 }
 
 export const ordersOperations = {
   "orders.intake": { permission: "orders.manage", kind: "request", reply: intakeReply },
   "orders.dispatch": { permission: "orders.manage", kind: "request", reply: z.strictObject({ ready: z.array(z.string()) }) },
-  "orders.delivery": { permission: "orders.manage", kind: "request", reply: z.strictObject({ text: z.string().min(1) }) },
+  "orders.delivery": { permission: "orders.manage", kind: "request", reply: z.strictObject({ text: z.string().min(1), html: z.string().startsWith("<!doctype html>").max(8 * 1024 * 1024).optional() }) },
 } as const;
 
 export const ordersPlugin = {
   id: "orders", name: "团队工单", version: "1.0.0", apiVersion: 1, preinstalled: true,
-  description: "分派团队工单、按条件自动接单，并生成验收交付摘要。",
+  description: "按条件接单、分派任务，交付时生成验收摘要和可选的 HTML 报告。",
   requires: ["gorilla"], permissions: ["orders.manage"],
   operations: ["orders.intake", "orders.dispatch", "orders.delivery"], tools: [], events: [],
 } as const satisfies PluginRegistration;

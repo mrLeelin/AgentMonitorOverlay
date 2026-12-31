@@ -79,6 +79,26 @@ it("rejects ambiguous entries, unsupported APIs, forged grants and arbitrary pat
   expect(launches).toHaveLength(0);
 });
 
+it("keeps report sharing opt-in and scoped to the orders plugin", async () => {
+  const preferences = { sessionTool: false, autoRefresh: false, deliveryReport: true, reportCode: true };
+  const config = { action: "configure", preferences };
+  expect(manager.preferences("orders").deliveryReport).toBeUndefined();
+  await expect(manager.change("usage", config)).rejects.toThrow(/能力/);
+  await expect(manager.change("orders", { ...config, preferences: { ...preferences, deliveryReport: false } })).rejects.toThrow(/能力/);
+  await manager.change("orders", config);
+  await manager.stop();
+  manager = new InternalPluginManager(host());
+  expect(manager.preferences("orders")).toEqual(preferences);
+  const rendered = await manager.call("orders", "orders.delivery", () => ({
+    summary: "验收完成", verification: "内部记录", limit: 200, bound: { branch: "main", automatic: true },
+    report: { number: "#1", title: "交付测试" },
+  }));
+  expect(rendered.html).toContain("验收完成");
+  expect(rendered.html).not.toContain("内部记录");
+  await manager.change("orders", { action: "disable" });
+  await expect(manager.change("orders", config)).rejects.toThrow(/能力/);
+});
+
 it("rejects installation and removal for every bundled plugin without changing activation or storage", async () => {
   const snapshot = manager.list();
   const write = vi.spyOn(store, "setKv");

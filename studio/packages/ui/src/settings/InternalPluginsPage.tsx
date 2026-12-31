@@ -6,6 +6,7 @@ import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { settingsPageForPlugin, type InternalPluginPage } from "../modules/internalPlugins.js";
 import { SettingField, SettingIconBadge, SettingSwitch, type SettingIconTone } from "./SettingField.js";
 import { pluginActions } from "./pluginActions.js";
+import { OrderReportSettings } from "./OrderReportSettings.js";
 
 const STATES: Record<InternalPluginStatus["state"], { label: string; tone?: string }> = {
   uninstalled: { label: "不可用" },
@@ -422,9 +423,9 @@ function PluginBentoCard({ plugin, plugins, busy, error, selected, showingConfir
             </>
           )}
         </div>
-        <button type="button" className="btn-ghost small ip-detail-btn" onClick={onOpenDrawer} aria-label={`查看「${plugin.name}」详情与权限`}>
+        <button type="button" className="btn-ghost small ip-detail-btn" onClick={onOpenDrawer} aria-label={plugin.id === "orders" ? "团队工单交付设置、详情与权限" : `查看「${plugin.name}」详情与权限`}>
           <span className="ip-inline-icon" aria-hidden="true">{ICON_SLIDERS}</span>
-          <span>详情</span>
+          <span>{plugin.id === "orders" ? "交付设置" : "详情"}</span>
         </button>
       </div>
     </section>
@@ -477,6 +478,9 @@ function PluginDrawer({ plugin, plugins, busy, error, onClose, onSelectPlugin, o
           {plugin.error && <div className="ip-alert is-error">{plugin.error}</div>}
           {blocker && <div className="ip-alert is-warn">{blocker}。</div>}
           {error && <p className="settings-hint error" role="alert">{error}</p>}
+
+          {plugin.id === "orders" && plugin.installed && plugin.permissions.includes("orders.manage") &&
+            <OrderReportSettings key={plugin.id} plugin={plugin} busy={busy} onChange={onChange} />}
 
           {prefs.length > 0 && (
             <div className="ip-drawer-section">

@@ -12,7 +12,9 @@ import { unityFixturePlan } from "./unity-fixtures.js";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, PENDING_DELIVERY_DECISION, textPreview } from "../../core/shared.js";
 import { unityCriteria, unityVisualFile } from "../../core/unity-test-plan.js";
-import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
+import { callPlugin, orderPreferences, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
+import { buildDeliveryReport, type ReportCommit } from "./delivery-report.js";
+import type { GorillaDelivery, ReportReceipt } from "../gorilla/board.js";
 import type { OrderDispatchInput } from "../../plugins/orders.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
@@ -68,7 +70,7 @@ type JobRow = {
 };
 type ApprovalRow = { plan_hash: string; operation_id: string; plan: string; base_commit: string; workspace_id: string; project_path: string; target: string };
 type WritebackRow = { result_id: string; comment_id: string | null; started_at: string; sent_at: string | null };
-type WritebackAttempt = { resultId: string; runId?: string; image?: UnityImageFormat; size?: number; submitStarted: boolean };
+type WritebackAttempt = { resultId: string; runId?: string; image?: UnityImageFormat; size?: number; submitStarted: boolean; report?: ReportReceipt; reportEnabled?: boolean; reportCode?: boolean };
 type Item = Pick<PlaneWorkItemDetail, "id" | "number" | "title" | "creator" | "creatorAvatarUrl"> & { scopeHash?: string };
 type WorkerQuestions = Pick<PlaneBotJob, "decisions" | "requests" | "requestTaskIds" | "pendingOperation"> & { awaitingSession?: boolean };
 type WorkerProgress = WorkerQuestions & {
@@ -3068,8 +3070,11 @@ export class PlaneBotJobs {
       }
     }
     const evidence = original?.state === "integrated" ? original.evidence : undefined;
-    const { text } = await callPlugin(this.store, "orders", "orders.delivery", () => ({
+    const prefs = orderPreferences(this.store);
+    const item = JSON.parse(job.item_data) as Item;
+    const { text, html } = await callPlugin(this.store, "orders", "orders.delivery", () => ({
       summary: result.summary, verification: result.verification, acceptanceChecks: result.acceptanceChecks,
+      ...(prefs.deliveryReport && { report: { title: item.title, number: String(item.number) } }),
       ...(result.reportOnly && { incompleteReport: true }),
       limit: GORILLA_SUMMARY_LIMIT, bound: target ? { automatic: result.reviewedBy === "automation", branch: target.branch } : undefined,
       pushed: delivery ?? (pushed && original ? { branch: original.branch, commit: pushed } : undefined),
@@ -3091,7 +3096,8 @@ export class PlaneBotJobs {
         ? this.verification?.reviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
       // 旧版仅保留回写行，沿用原来的对账方式。新版单独记录是否已经开始提交摘要。
       // Only attach pictures from this exact run. Keep legacy recordings available locally.
-      const pending = { resultId: result.id, ...(run?.state === "ready" && run.image && { runId: run.id, image: run.image }), submitStarted: !fresh };
+      const pending = { resultId: result.id, ...(run?.state === "ready" && run.image && { runId: run.id, image: run.image }), submitStarted: !fresh,
+        ...(fresh && prefs.deliveryReport && { reportEnabled: true, reportCode: !!prefs.reportCode }) };
       this.store.setKv(attemptKey, JSON.stringify(pending));
       return pending;
     });
@@ -3109,7 +3115,25 @@ export class PlaneBotJobs {
         }
         return file;
       } } : undefined;
-      comment = await this.board.finishPlaneBotItem({ taskId, source: job.source, viewerId: job.viewer_id, itemId: job.item_id,
+      let report: GorillaDelivery["report"] = attempt.report ? { identity: attempt.report } : undefined;
+      if (!report && !attempt.submitStarted && attempt.reportEnabled && prefs.deliveryReport) {
+        if (!html) throw new HostError("conflict", "团队工单插件未返回 HTML 报告，请核对插件版本。");
+        let commit: ReportCommit | undefined;
+        if (scope && prefs.reportCode && attempt.reportCode && !result.reportOnly) {
+          if (delivery && !delivery.unchanged) commit = { cwd: scope.path, commit: delivery.commit };
+          else if (!delivery && pushed && original?.target && pushed === (original.integrationCommit ?? original.commit) && pushed !== original.target)
+            commit = { cwd: scope.path, commit: pushed, base: original.target };
+        }
+        const { identity, body } = await buildDeliveryReport(html, result.id, commit, image);
+        report = { identity, upload: { body, beforeSend: () => {
+          const latest = orderPreferences(this.store);
+          if (!latest.deliveryReport || commit && !latest.reportCode || !currentResult())
+            throw new HostError("conflict", "交付版本或报告分享设置已变化，请重新核对。");
+          attempt.report = identity;
+          this.store.setKv(attemptKey, JSON.stringify(attempt));
+        } } };
+      }
+      comment = await this.board.finishPlaneBotItem({ taskId, source: job.source, viewerId: job.viewer_id, itemId: job.item_id, report,
         resultId: result.id, summary: text, current: currentResult, image, reconcile: attempt.submitStarted,
         beforeSubmit: () => {
           if (result.reportOnly) this.host.orchestration.assertCurrentOrderReport(taskId, result.id);

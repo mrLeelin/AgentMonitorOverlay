@@ -2579,9 +2579,16 @@ it("accepts independent Plane jobs for one Bot, keeps overflow in order, and fil
   await vi.waitFor(async () => expect(await jobs.forItem(thirdItemId)).toMatchObject({ state: "executing", rootTaskId: expect.any(String) }), waitOptions);
   expect(await jobs.forItem(fourthItemId)).toMatchObject({ state: "queued" });
   const finish = vi.spyOn(board, "finishPlaneBotItem").mockResolvedValue("delivery-comment");
+  await host.internalPlugins.change("orders", { action: "configure", preferences: { sessionTool: false, autoRefresh: false, deliveryReport: true } });
   host.orchestration.reviewByUser(rootId, result.id, true, "工程验收通过");
   await vi.waitFor(async () => expect(await jobs.forItem(itemId)).toMatchObject({ state: "sent", requesterReview: "waiting" }), waitOptions);
   const comment = finish.mock.calls[0]![0].summary;
+  const attachment = finish.mock.calls[0]![0].report!;
+  expect(attachment.identity.name).toMatch(/\.html$/);
+  const html = await attachment.upload!.body.text();
+  expect(html).toContain("摘".repeat(20_000));
+  expect(html).toContain("证".repeat(20_000));
+  expect(html).not.toContain('id="amo-review-v1"');
   expect(comment).toContain("【已验证】项目文件可读取\n在执行目录读取 fixture.txt，内容符合预期。");
   expect(comment).toContain("内容已截断");
   expect(comment.length).toBeLessThanOrEqual(40_100);
