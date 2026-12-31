@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>芽芽号</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(-7 64 74)">
+    <path fill="#73d8c2" d="M25 143Q26 101 50 98H80Q103 104 106 143"/>
+    <rect x="43" y="113" width="42" height="10" rx="4" fill="#253650"/>
+    <path fill="none" stroke="#75fff1" stroke-width="3" d="M52 118h12"/>
+    <path fill="none" stroke="#393546" stroke-width="5" d="M65 42V26"/>
+    <path fill="#bcd972" d="M64 30Q47 36 36 13Q57 8 64 30Z"/>
+    <path fill="#7ec781" d="M64 31Q65 7 94 8Q88 34 64 31Z"/>
+    <rect x="3" y="58" width="122" height="29" rx="11" fill="#73d8c2"/>
+    <rect x="12" y="35" width="104" height="71" rx="28" fill="#fffaf0"/>
+    <path fill="#d0e2e6" stroke="none" d="M17 83Q21 97 43 98H88Q104 99 111 84Q107 104 88 104H41Q21 104 17 83"/>
+    <rect x="23" y="50" width="82" height="40" rx="18" fill="#253650"/>
+    <rect x="40" y="62" width="8" height="16" rx="4" fill="#75fff1" stroke="none"/>
+    <rect x="80" y="62" width="8" height="16" rx="4" fill="#75fff1" stroke="none"/>
+    <path fill="none" stroke="#75fff1" stroke-width="2.6" d="M59 74q5 5 10 0"/>
+    <path fill="none" stroke="#ff907f" stroke-width="4" d="M28 92h8M92 92h8"/>
+    <path fill="none" stroke="#73d8c2" stroke-width="4" d="M51 42h25"/>
+    </g>
+    <path fill="#fff3db" stroke="none" d="M16 14q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+  </g>
+</svg>

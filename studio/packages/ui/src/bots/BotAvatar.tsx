@@ -67,9 +67,9 @@ export function BotAvatar({ botId, name, avatar, size = 24, onOpenHome, onOpen =
   </span>;
 }
 
-export function BotGroupAvatar({ members, size = 21, onOpenHome }: { members: readonly StudioBot[]; size?: number; onOpenHome?(id: string): void }) {
+export function BotGroupAvatar({ members, size = 21, onOpenHome, passive }: { members: readonly StudioBot[]; size?: number; onOpenHome?(id: string): void; passive?: boolean }) {
   return <span className="bot-group-faces">
-    {members.slice(0, 2).map((bot) => <BotAvatar botId={bot.id} key={bot.id} name={bot.name} avatar={bot.avatar} size={size} onOpenHome={onOpenHome} />)}
+    {members.slice(0, 2).map((bot) => <BotAvatar botId={passive ? null : bot.id} key={bot.id} name={bot.name} avatar={bot.avatar} size={size} onOpenHome={onOpenHome} />)}
     {!members.length && <span className="bot-group-empty-face" style={{ width: size, height: size }}><IconPeople /></span>}
   </span>;
 }

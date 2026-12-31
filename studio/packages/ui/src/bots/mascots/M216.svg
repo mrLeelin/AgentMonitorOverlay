@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>云上热气球</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#fffaf2" stroke="#6587a6" stroke-width="2.4" d="M-9 54q2-9 11-8q10-18 22 0q10-1 12 8z"/>
+    <path fill="#fffaf2" stroke="#6587a6" stroke-width="2.4" d="M87 80q2-9 11-8q10-18 22 0q10-1 12 8z"/>
+    <path fill="#fff3db" stroke="none" d="M26 12q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+    <path fill="#fff3db" stroke="none" d="M107 26q1 7 8 8q-7 1 -8 8q-1 -7 -8 -8q7 -1 8 -8"/>
+    <path fill="#fbfbff" stroke="#729ab8" stroke-width="2.5" d="M-4 96Q4 78 26 87Q45 87 53 110H-4Z"/>
+    <path fill="#90c597" d="M-8 116Q18 94 65 112Q107 88 137 101V133H-8"/>
+    <g transform="rotate(9 64 62)">
+    <path fill="none" stroke="#393546" stroke-width="3" d="M49 84l6 17m24-17-6 17"/>
+    <rect x="51" y="96" width="26" height="16" rx="4" fill="#c48a54"/>
+    <path fill="#fa7667" d="M48 85C4 49 31 12 64 12C103 12 119 54 80 85Z"/>
+    <path fill="#fff3db" d="M56 85C32 51 43 17 64 12C87 18 95 51 72 85Z"/>
+    <path fill="#ffb552" stroke="none" d="M62 84Q49 40 64 15Q80 40 67 84Z"/>
+    <path fill="none" stroke="#393546" stroke-width="3" d="M32 35Q42 63 64 46Q88 63 96 35"/>
+    <ellipse fill="#393546" stroke="none" cx="64" cy="46" rx="4" ry="4"/>
+    <ellipse fill="#fff0a1" stroke="none" cx="64" cy="46" rx="2.5" ry="2.5"/>
+    <rect x="47" y="81" width="34" height="9" rx="3" fill="#da7154"/>
+    </g>
+    <path fill="#fffaf2" stroke="#6587a6" stroke-width="2.4" d="M88 108q2-9 11-8q10-18 22 0q10-1 12 8z"/>
+    <path fill="#76ae8b" d="M-12 136Q16 105 55 117Q89 106 134 130V143H-7"/>
+  </g>
+</svg>

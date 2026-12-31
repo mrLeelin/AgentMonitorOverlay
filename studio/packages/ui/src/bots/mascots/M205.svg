@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>杏仁小鹿</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(-7 64 71)">
+    <path fill="none" stroke="#66483e" stroke-width="8" d="M43 46Q29 33 32 9M30 28Q17 24 16 14M83 45Q101 31 94 9M95 25Q111 22 111 13"/>
+    <path fill="#db8c4e" d="M30 141Q28 110 39 102Q10 94 21 69Q-1 62 3 34Q21 32 36 46Q66 26 91 46Q110 29 126 36Q128 61 107 69Q114 93 90 104Q102 112 100 142"/>
+    <path fill="#ffb7a1" stroke="none" d="M26 60Q11 59 11 42Q25 46 26 60M101 60Q115 58 117 43Q105 44 101 60"/>
+    <path fill="#fff3db" stroke="none" d="M22 82Q35 70 50 84Q64 72 77 84Q97 69 106 83Q106 97 83 104Q97 128 86 140H45Q34 115 45 104Q20 97 22 82"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="52" cy="57" rx="4" ry="4"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="65" cy="50" rx="4" ry="4"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="78" cy="57" rx="4" ry="4"/>
+    <ellipse fill="#27344a" stroke="none" cx="42" cy="75" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="43.8" cy="73" rx="1.8" ry="1.8"/>
+    <ellipse fill="#27344a" stroke="none" cx="84" cy="75" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="85.8" cy="73" rx="1.8" ry="1.8"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="32" cy="88" rx="7" ry="4"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="94" cy="88" rx="7" ry="4"/>
+    <ellipse fill="#393546" stroke="none" cx="64" cy="83" rx="6" ry="4"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M56 90q4 6 8 0q4 6 8 0"/>
+    <path fill="#469caa" d="M31 108Q61 118 98 106l4 12q-35 12-73 2z"/>
+    <ellipse fill="#ffd158" cx="64" cy="125" rx="8" ry="8"/>
+    </g>
+  </g>
+</svg>

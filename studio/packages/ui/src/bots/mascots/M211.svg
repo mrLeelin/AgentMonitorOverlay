@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>星环探测器</title>
+  <path fill="#8197cd" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#fff3db" stroke="none" d="M15 13q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+    <path fill="#fff3db" stroke="none" d="M110 31q1 8 9 9q-8 1 -9 9q-1 -8 -9 -9q8 -1 9 -9"/>
+    <ellipse fill="#fff3db" stroke="none" cx="91" cy="12" rx="3" ry="3"/>
+    <g transform="rotate(-10 64 72)">
+    <path fill="#a79be9" d="M25 143Q26 101 50 98H80Q103 104 106 143"/>
+    <rect x="43" y="113" width="42" height="10" rx="4" fill="#253650"/>
+    <path fill="none" stroke="#75fff1" stroke-width="3" d="M52 118h12"/>
+    <path fill="#393546" stroke="#393546" stroke-width="5" d="M70 32L83 15"/>
+    <ellipse fill="#ff94b8" cx="84" cy="15" rx="8" ry="8"/>
+    <rect x="4" y="59" width="120" height="30" rx="11" fill="#a79be9"/>
+    <ellipse fill="#efeaff" cx="64" cy="69" rx="51" ry="42"/>
+    <ellipse fill="#253650" cx="64" cy="69" rx="41" ry="33"/>
+    <ellipse fill="#a79be9" cx="65" cy="68" rx="25" ry="25"/>
+    <ellipse fill="#253650" cx="65" cy="68" rx="17" ry="17"/>
+    <ellipse fill="#75fff1" stroke="none" cx="66" cy="68" rx="10" ry="10"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="72" cy="62" rx="4" ry="4"/>
+    <path fill="none" stroke="#393546" stroke-width="10" d="M6 83Q10 107 66 107Q122 107 122 83"/>
+    <path fill="none" stroke="#ffce67" stroke-width="4" d="M6 83Q10 107 66 107Q122 107 122 83"/>
+    <path fill="#fffaf0" stroke="none" d="M104 93q1 8 9 9q-8 1 -9 9q-1 -8 -9 -9q8 -1 9 -9"/>
+    </g>
+  </g>
+</svg>

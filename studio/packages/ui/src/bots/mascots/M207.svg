@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>竹叶熊猫</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(7 64 66)">
+    <ellipse fill="#383d51" cx="64" cy="127" rx="47" ry="44"/>
+    <ellipse fill="#393546" stroke="none" cx="28" cy="35" rx="21" ry="21"/>
+    <ellipse fill="#393546" stroke="none" cx="101" cy="35" rx="21" ry="21"/>
+    <path fill="#fffaf0" d="M11 77C8 41 36 25 64 25C97 25 121 45 117 80C114 117 10 119 11 77Z"/>
+    <g transform="rotate(38 40 68)">
+    <ellipse fill="#363e50" stroke="none" cx="40" cy="68" rx="13" ry="17"/>
+    </g>
+    <g transform="rotate(-38 89 68)">
+    <ellipse fill="#363e50" stroke="none" cx="89" cy="68" rx="13" ry="17"/>
+    </g>
+    <ellipse fill="#fffaf0" stroke="none" cx="44" cy="65" rx="3" ry="3"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="85" cy="65" rx="3" ry="3"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="32" cy="85" rx="7" ry="4"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="96" cy="85" rx="7" ry="4"/>
+    <path fill="#393546" stroke="#393546" stroke-width="2" d="M60 76q4-2 8 0q-4 7-8 0"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M64 79v3"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M56 82q4 6 8 0q4 6 8 0"/>
+    <path fill="#fffaf0" d="M35 140Q39 101 65 110Q92 105 99 140"/>
+    </g>
+    <path fill="none" stroke="#355b4c" stroke-width="8" d="M81 145Q87 97 122 78"/>
+    <path fill="none" stroke="#8dc469" stroke-width="4" d="M81 145Q87 97 122 78"/>
+    <path fill="#87c672" d="M99 98Q94 75 121 63Q123 86 99 98Z"/>
+    <path fill="#65b59a" d="M90 113Q113 90 133 103Q113 125 90 113Z"/>
+    <ellipse fill="#393546" cx="103" cy="127" rx="15" ry="15"/>
+    <path fill="#fff3db" stroke="none" d="M66 6q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+  </g>
+</svg>

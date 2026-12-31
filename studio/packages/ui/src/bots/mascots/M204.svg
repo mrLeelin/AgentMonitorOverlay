@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>围巾白熊</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(9 62 75)">
+    <path fill="#fffcf2" d="M15 140Q15 109 28 91L100 91Q113 115 114 140"/>
+    <path fill="#fffaf0" d="M10 69Q9 55 20 43C4 21 26 6 43 24Q64 16 84 24C105 4 125 27 107 45Q122 63 117 81C110 113 11 114 10 69Z"/>
+    <path fill="none" stroke="#f3b3a1" stroke-width="5" d="M25 33q-1-7 7-4M96 28q8-2 6 6"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="32" cy="78" rx="7" ry="4"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="104" cy="78" rx="7" ry="4"/>
+    <ellipse fill="#27344a" stroke="none" cx="45" cy="64" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="46.8" cy="62" rx="1.8" ry="1.8"/>
+    <ellipse fill="#27344a" stroke="none" cx="91" cy="64" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="92.8" cy="62" rx="1.8" ry="1.8"/>
+    <ellipse fill="#e1d0be" stroke="none" cx="69" cy="77" rx="18" ry="14"/>
+    <ellipse fill="#393546" stroke="none" cx="69" cy="71" rx="7" ry="4"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M69 74v5"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M61 79q4 6 8 0q4 6 8 0"/>
+    <path fill="#e75346" d="M30 100L45 103L35 137H14Q20 115 30 100"/>
+    <path fill="#fa7054" d="M19 88Q61 104 108 88Q116 96 109 109Q63 125 16 108Q11 98 19 88Z"/>
+    <path fill="none" stroke="#ffd592" stroke-width="8" d="M34 98l-2 11m27-9-1 13m27-15 2 12"/>
+    <path fill="none" stroke="#ffd592" stroke-width="6" d="M20 126l12 4"/>
+    </g>
+    <path fill="#fff3db" stroke="none" d="M14 67q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+    <path fill="#fff3db" stroke="none" d="M117 18q1 7 8 8q-7 1 -8 8q-1 -7 -8 -8q7 -1 8 -8"/>
+  </g>
+</svg>

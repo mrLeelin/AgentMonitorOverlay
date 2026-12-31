@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>星夜猫头鹰</title>
+  <path fill="#647caf" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse fill="#ffe6a1" stroke="none" cx="103" cy="28" rx="17" ry="17"/>
+    <ellipse fill="#647caf" stroke="none" cx="96" cy="21" rx="16" ry="16"/>
+    <path fill="#fff3db" stroke="none" d="M20 14q1 9 10 10q-9 1 -10 10q-1 -9 -10 -10q9 -1 10 -10"/>
+    <path fill="#fff3db" stroke="none" d="M69 11q1 5 6 6q-5 1 -6 6q-1 -5 -6 -6q5 -1 6 -6"/>
+    <ellipse fill="#fff3db" stroke="none" cx="9" cy="52" rx="2" ry="2"/>
+    <path fill="#fff3db" stroke="none" d="M120 54q1 5 6 6q-5 1 -6 6q-1 -5 -6 -6q5 -1 6 -6"/>
+    <g transform="rotate(-8 64 82)">
+    <path fill="#8576bb" d="M18 145Q12 121 19 99Q2 81 18 59L11 28Q30 25 46 39Q62 32 82 39Q103 23 118 29L110 59Q126 81 110 99Q116 117 110 145"/>
+    <path fill="#ffebc0" stroke="none" d="M16 73C24 48 45 44 64 64C80 42 108 48 112 73Q115 98 86 101Q96 119 94 141H34Q29 120 43 101Q13 99 16 73"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="40" cy="73" rx="18" ry="18"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="88" cy="73" rx="18" ry="18"/>
+    <ellipse fill="#27344a" stroke="none" cx="42" cy="72" rx="9" ry="9"/>
+    <ellipse fill="#fff" stroke="none" cx="43.8" cy="70" rx="1.8" ry="1.8"/>
+    <ellipse fill="#27344a" stroke="none" cx="86" cy="72" rx="9" ry="9"/>
+    <ellipse fill="#fff" stroke="none" cx="87.8" cy="70" rx="1.8" ry="1.8"/>
+    <ellipse fill="#f2a989" stroke="none" cx="30" cy="90" rx="7" ry="4"/>
+    <ellipse fill="#f2a989" stroke="none" cx="98" cy="90" rx="7" ry="4"/>
+    <path fill="#ffb248" d="M55 84L64 77L73 84L64 94Z"/>
+    <path fill="none" stroke="#c2a1ce" stroke-width="4" d="M40 42l13 8m35-8-13 8m-26 61 6 5 6-5m8 0 6 5 6-5"/>
+    <path fill="#66599d" d="M16 97Q33 101 31 129M112 97Q95 101 97 129"/>
+    </g>
+  </g>
+</svg>

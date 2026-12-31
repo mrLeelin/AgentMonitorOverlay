@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>快递小队长</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(-9 64 72)">
+    <path fill="#f77557" d="M25 143Q26 101 50 98H80Q103 104 106 143"/>
+    <rect x="43" y="113" width="42" height="10" rx="4" fill="#253650"/>
+    <path fill="none" stroke="#75fff1" stroke-width="3" d="M52 118h12"/>
+    <path fill="#f77557" d="M18 55Q16 17 63 16Q107 15 111 58"/>
+    <path fill="#fff3db" d="M34 50Q35 22 51 20L76 20Q92 22 93 50Z"/>
+    <rect x="5" y="59" width="118" height="33" rx="10" fill="#f77557"/>
+    <rect x="13" y="44" width="102" height="65" rx="24" fill="#fffaf0"/>
+    <rect x="23" y="56" width="82" height="40" rx="18" fill="#253650"/>
+    <rect x="40" y="68" width="8" height="16" rx="4" fill="#92eaff" stroke="none"/>
+    <rect x="80" y="68" width="8" height="16" rx="4" fill="#92eaff" stroke="none"/>
+    <path fill="none" stroke="#92eaff" stroke-width="2.6" d="M59 80q5 5 10 0"/>
+    <path fill="#f77557" d="M14 57Q-2 56 6 46L30 39H104Q118 40 116 58L99 54H25Z"/>
+    <ellipse fill="#fff3db" cx="64" cy="39" rx="13" ry="13"/>
+    <path fill="#e96042" stroke="none" d="M65 29L57 41H63L61 48L72 36H66Z"/>
+    <path fill="none" stroke="#f77557" stroke-width="4" d="M29 97l7 3M99 97l-7 3"/>
+    </g>
+    <path fill="none" stroke="#fffaf0" stroke-width="4" d="M10 23h13M6 32h10"/>
+  </g>
+</svg>

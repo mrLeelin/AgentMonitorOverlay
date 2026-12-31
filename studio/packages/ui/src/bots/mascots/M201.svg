@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>抱贝海獭</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(-9 64 76)">
+    <path fill="#b9805c" d="M13 142Q12 110 20 95Q3 73 18 48C1 31 24 14 37 30Q62 17 89 29C106 11 124 34 109 48Q127 74 109 94Q120 117 115 143"/>
+    <path fill="#fff3db" stroke="none" d="M16 74C16 49 36 37 55 42Q65 46 76 42C101 35 113 56 113 73Q114 96 84 104L95 143H33L44 104Q15 99 16 74"/>
+    <path fill="none" stroke="#885842" stroke-width="5" d="M20 40q-3-7 5-5M100 35q7-4 6 5"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="30" cy="80" rx="7" ry="4"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="100" cy="80" rx="7" ry="4"/>
+    <ellipse fill="#27344a" stroke="none" cx="41" cy="67" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="42.8" cy="65" rx="1.8" ry="1.8"/>
+    <ellipse fill="#27344a" stroke="none" cx="89" cy="67" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="90.8" cy="65" rx="1.8" ry="1.8"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="65" cy="80" rx="19" ry="14"/>
+    <ellipse fill="#393546" stroke="none" cx="65" cy="74" rx="7" ry="4.8"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M65 77v5"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M57 82q4 6 8 0q4 6 8 0"/>
+    <path fill="none" stroke="#393546" stroke-width="2" d="M37 83l-12-2m13 6-10 3m64-7 12-2m-12 6 10 3"/>
+    <path fill="#f6a1a4" d="M55 129Q30 106 46 103Q50 93 58 98Q66 86 74 98Q84 94 87 104Q102 109 76 130Z"/>
+    <path fill="none" stroke="#bf6266" stroke-width="3" d="M57 106l6 15m11-15-5 15"/>
+    <path fill="#c69168" d="M19 124C15 105 42 100 48 111Q54 124 36 131M111 124C111 105 90 101 84 111Q78 123 94 131"/>
+    </g>
+    <path fill="#fff3db" stroke="none" d="M18 8q1 7 8 8q-7 1 -8 8q-1 -7 -8 -8q7 -1 8 -8"/>
+    <path fill="#fff3db" stroke="none" d="M117 79q1 5 6 6q-5 1 -6 6q-1 -5 -6 -6q5 -1 6 -6"/>
+  </g>
+</svg>

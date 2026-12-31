@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>山间小屋</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse fill="#ffca76" cx="92" cy="31" rx="17" ry="17"/>
+    <path fill="#fffaf2" stroke="#6587a6" stroke-width="2.4" d="M-2 33q2-9 11-8q10-18 22 0q10-1 12 8z"/>
+    <path fill="#759cbb" d="M-8 87L40 30L85 88L108 58L136 84V138H-8"/>
+    <path fill="#fffaf0" d="M16 58L40 30L62 58L48 54L39 62L33 53Z"/>
+    <path fill="#87be80" d="M-6 82Q32 62 69 82Q95 65 137 71L141 134H-8"/>
+    <path fill="#407d6e" stroke="#393546" stroke-width="2.6" d="M101 44l-16.74 28.62h6.4799999999999995l-13.5 22.139999999999997h47.52l-13.5 -22.139999999999997h6.4799999999999995Z"/>
+    <path fill="#579273" stroke="#393546" stroke-width="2.6" d="M118 58l-14.26 24.380000000000003h5.52l-11.5 18.86h40.48l-11.5 -18.86h5.52Z"/>
+    <path fill="#fff3db" d="M26 79L57 53L94 79V112H26Z"/>
+    <rect x="72" y="51" width="11" height="20" rx="1" fill="#cc7757"/>
+    <path fill="#e8654e" d="M14 77L57 44L103 76L98 85L57 56L20 85Z"/>
+    <rect x="49" y="83" width="16" height="28" rx="8" fill="#935648"/>
+    <rect x="74" y="83" width="11" height="12" rx="2" fill="#ffe077"/>
+    <path fill="#b8d575" d="M-7 103Q37 91 66 106Q107 91 134 99V137H-8"/>
+    <path fill="#f9e3ad" stroke="none" d="M46 105Q60 100 69 107Q84 110 98 135H57Q70 116 46 105"/>
+    <path fill="#428c75" stroke="#393546" stroke-width="2.6" d="M15 61l-17.05 29.150000000000002h6.6l-13.75 22.549999999999997h48.4l-13.75 -22.549999999999997h6.6Z"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="38" cy="113" rx="3" ry="3"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="96" cy="111" rx="3" ry="3"/>
+  </g>
+</svg>

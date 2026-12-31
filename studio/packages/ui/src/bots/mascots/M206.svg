@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>浪花蓝鲸</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#effdff" stroke="#42729b" stroke-width="2.7" d="M58 33C34 28 44 6 56 21Q65-1 74 19C94 5 100 27 72 31L66 40Z"/>
+    <path fill="#579eda" d="M8 88C4 51 31 28 65 34Q93 39 99 74C112 74 102 43 113 47Q126 50 124 63Q141 64 132 80Q125 93 101 95Q86 117 53 118Q15 121 8 88Z"/>
+    <path fill="#fffaf0" stroke="none" d="M13 90Q44 72 77 91Q92 98 103 87Q89 115 54 116Q18 116 13 90"/>
+    <path fill="none" stroke="#9bdaef" stroke-width="6" d="M22 66Q26 54 37 50"/>
+    <ellipse fill="#27344a" stroke="none" cx="32" cy="80" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="33.8" cy="78" rx="1.8" ry="1.8"/>
+    <ellipse fill="#27344a" stroke="none" cx="73" cy="75" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="74.8" cy="73" rx="1.8" ry="1.8"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M47 83q5 7 11-1"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="24" cy="91" rx="6" ry="3"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="82" cy="85" rx="6" ry="3"/>
+    <path fill="#6bb1ed" d="M75 96q10 18 23 8q5-4-5-18"/>
+    <path fill="#76d5de" stroke="#346389" d="M-5 111Q13 100 26 113Q47 102 61 115Q77 107 90 117Q110 102 132 111V135H-5"/>
+    <path fill="none" stroke="#fffaf0" stroke-width="4" d="M4 119q12-7 18 0m69 5q19-12 27-6"/>
+    <path fill="#fff3db" stroke="none" d="M17 21q1 7 8 8q-7 1 -8 8q-1 -7 -8 -8q7 -1 8 -8"/>
+    <path fill="#fff3db" stroke="none" d="M104 23q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+  </g>
+</svg>

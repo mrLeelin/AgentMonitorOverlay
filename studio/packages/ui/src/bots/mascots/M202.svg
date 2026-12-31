@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>松果刺猬</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#935342" d="M0 129L-6 83L7 86Q-1 70 3 56L14 61Q8 40 19 29L27 39Q29 20 44 14L48 25Q56 10 72 9L72 21Q95 11 104 21L99 31Q116 27 122 40L115 51Q127 56 131 75L122 76L132 97L120 96L129 138"/>
+    <path fill="none" stroke="#db9871" stroke-width="5" d="M19 51l4 7m13-27 1 8m20-12 4 8m20-7-3 8m22 4-4 7M9 72l8 5M14 108l6-6m97-39-3 7"/>
+    <g transform="rotate(8 66 82)">
+    <path fill="#ffdfae" d="M32 137Q23 117 31 106Q6 88 29 66Q44 36 67 54Q94 33 105 70Q134 92 101 110Q108 123 104 138"/>
+    <path fill="#fff3db" stroke="none" d="M29 87C28 75 53 66 66 81Q94 58 110 88Q115 102 94 107L97 136H42L45 107Q29 101 29 87"/>
+    <ellipse fill="#27344a" stroke="none" cx="45" cy="78" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="46.8" cy="76" rx="1.8" ry="1.8"/>
+    <ellipse fill="#27344a" stroke="none" cx="89" cy="78" rx="6.2" ry="6.2"/>
+    <ellipse fill="#fff" stroke="none" cx="90.8" cy="76" rx="1.8" ry="1.8"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="36" cy="89" rx="7" ry="4"/>
+    <ellipse fill="#ffaf9f" stroke="none" cx="98" cy="89" rx="7" ry="4"/>
+    <ellipse fill="#393546" stroke="none" cx="68" cy="84" rx="6" ry="4.8"/>
+    <path fill="none" stroke="#393546" stroke-width="3.2" d="M60 91q4 6 8 0q4 6 8 0"/>
+    <path fill="#ffdbac" d="M46 126q-6-16 6-16q9 0 7 14M78 125q-1-15 8-15q11 0 6 17"/>
+    </g>
+    <g transform="rotate(-14 83 36)">
+    <path fill="#91c67e" d="M70 45Q70 16 106 14Q101 46 70 45"/>
+    <path fill="none" stroke="#477451" stroke-width="2.5" d="M67 48l23-22"/>
+    </g>
+  </g>
+</svg>

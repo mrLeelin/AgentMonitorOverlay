@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>极光雪山</title>
+  <path fill="#39457e" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#6194cc" stroke="none" d="M0 70C26 66 39 3 100 0H127C57 14 53 81 0 84"/>
+    <path fill="#6ad3d1" stroke="none" d="M0 61Q11 43 46 34T128 8V25Q96 50 53 46T0 72"/>
+    <path fill="none" stroke="#b9f3cd" stroke-width="4" d="M5 61Q23 37 58 39T127 20"/>
+    <path fill="#fffaf0" stroke="none" d="M29 14q1 7 8 8q-7 1 -8 8q-1 -7 -8 -8q7 -1 8 -8"/>
+    <path fill="#fff3db" stroke="none" d="M82 12q1 5 6 6q-5 1 -6 6q-1 -5 -6 -6q5 -1 6 -6"/>
+    <path fill="#fff3db" stroke="none" d="M109 44q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="54" cy="16" rx="2" ry="2"/>
+    <ellipse fill="#fffaf0" stroke="none" cx="13" cy="38" rx="2" ry="2"/>
+    <path fill="#819fcd" d="M-7 107L29 58L47 76L74 45L138 111V139H-7"/>
+    <path fill="#fffaf0" d="M44 80L74 45L105 77L87 72L78 83L65 67L56 79Z"/>
+    <path fill="#c7ddef" d="M10 84L29 58L45 74L34 72L29 80L23 74Z"/>
+    <path fill="#cae8fa" d="M-4 91L35 100L80 89L133 96L134 140H-4"/>
+    <path fill="#406485" stroke="#393546" stroke-width="2.6" d="M109 69l-14.879999999999999 25.44h5.76l-12 19.68h42.24l-12 -19.68h5.76Z"/>
+    <path fill="#426187" stroke="#393546" stroke-width="2.6" d="M19 71l-13.95 23.85h5.3999999999999995l-11.25 18.45h39.6l-11.25 -18.45h5.3999999999999995Z"/>
+    <path fill="#477392" stroke="#393546" stroke-width="2.6" d="M37 84l-13.02 22.26h5.04l-10.5 17.22h36.96l-10.5 -17.22h5.04Z"/>
+    <path fill="none" stroke="#96bde6" stroke-width="5" d="M55 106l28-6m-19 17 26-4"/>
+  </g>
+</svg>

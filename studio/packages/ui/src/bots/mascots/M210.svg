@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>蜂鸣号</title>
+  <path fill="#b2ddf8" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(7 65 71)">
+    <path fill="#ffd25b" d="M25 143Q26 101 50 98H80Q103 104 106 143"/>
+    <rect x="43" y="113" width="42" height="10" rx="4" fill="#253650"/>
+    <path fill="none" stroke="#75fff1" stroke-width="3" d="M52 118h12"/>
+    <path fill="none" stroke="#393546" stroke-width="5" d="M37 47L24 19M91 47L104 19"/>
+    <ellipse fill="#ffd25b" cx="23" cy="18" rx="8" ry="8"/>
+    <ellipse fill="#ffd25b" cx="105" cy="18" rx="8" ry="8"/>
+    <path fill="#ffd25b" d="M12 77Q6 32 64 28Q122 32 116 77Q115 110 64 110Q13 110 12 77Z"/>
+    <path fill="#fff3db" d="M13 74Q3 67 1 74V93Q5 103 19 95Z"/>
+    <path fill="#fff3db" d="M115 74Q125 67 127 74V93Q123 103 109 95Z"/>
+    <path fill="#393546" stroke="none" d="M53 31L60 49H69L75 31Z"/>
+    <rect x="23" y="51" width="82" height="40" rx="18" fill="#253650"/>
+    <rect x="40" y="63" width="8" height="16" rx="4" fill="#ffd25b" stroke="none"/>
+    <rect x="80" y="63" width="8" height="16" rx="4" fill="#ffd25b" stroke="none"/>
+    <path fill="none" stroke="#ffd25b" stroke-width="2.6" d="M59 75q5 5 10 0"/>
+    <path fill="none" stroke="#fffaf0" stroke-width="4" d="M33 47Q39 42 44 42"/>
+    <path fill="none" stroke="#b8742f" stroke-width="3" d="M52 99h24"/>
+    </g>
+    <path fill="#fff3db" stroke="none" d="M15 39q1 6 7 7q-6 1 -7 7q-1 -6 -7 -7q6 -1 7 -7"/>
+  </g>
+</svg>

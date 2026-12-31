@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>晚风帆船</title>
+  <path fill="#f59a89" d="M0 0h128v128H0z"/>
+  <g stroke="#393546" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse fill="#ffda78" stroke="none" cx="38" cy="49" rx="22" ry="22"/>
+    <path fill="#ffcca4" stroke="none" d="M-4 60H132V132H-4"/>
+    <path fill="none" stroke="#393546" stroke-width="2.8" d="M86 26q6-5 11 1q6-6 11-3M16 30q5-3 10 2q4-5 9-4"/>
+    <path fill="#ac7785" d="M-4 69Q19 56 42 73L-5 84Z"/>
+    <path fill="#7e7096" d="M129 53Q104 50 86 74L130 90Z"/>
+    <path fill="#579ec1" d="M-4 73H132V139H-4"/>
+    <path fill="none" stroke="#ffd99a" stroke-width="4" d="M18 80h38m-24 8h15m-30 9h35"/>
+    <path fill="none" stroke="#393546" stroke-width="4" d="M73 24v71"/>
+    <path fill="#fffaf0" d="M68 37L30 81Q45 74 68 79Z"/>
+    <path fill="#ffe3a2" d="M79 43Q103 62 107 81L79 78Z"/>
+    <path fill="#f56652" d="M73 20L93 26L73 34Z"/>
+    <path fill="#e3614d" d="M35 88H109L95 105H50Z"/>
+    <path fill="#4a89a7" d="M-4 105Q15 92 38 103Q54 114 84 102Q111 91 137 102V135H-4"/>
+    <path fill="none" stroke="#fffaf0" stroke-width="3.6" d="M10 111q9-6 23-1m36 4q20-10 33-6"/>
+  </g>
+</svg>
