@@ -10,6 +10,7 @@
     "anchors": [
       {"label":"群设置和临时邀请","path":"studio/packages/ui/src/bots/GroupPolicy.tsx","anchor":"export function GroupPolicyPanel"},
       {"label":"项目群消息语义判断","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function projectIntent("},
+      {"label":"明确交办模式的独立核对和选人","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function dispatchChoice("},
       {"label":"点名和最新方案绑定","path":"studio/packages/protocol/src/group-send.ts","anchor":"export function groupSendDecision"},
       {"label":"确认开工时复核执行人和方案","path":"studio/packages/host/src/features/botleads/group-work.ts","anchor":"private checkAutoStart("},
       {"label":"项目识别和分开发送","path":"studio/packages/ui/src/bots/BotGroupComposer.tsx","anchor":"function splitProjects"},

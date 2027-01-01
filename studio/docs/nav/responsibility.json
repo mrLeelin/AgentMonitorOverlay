@@ -3,7 +3,7 @@
   "topics": [{
     "id": "studio.responsibility",
     "label": "责任链、交办入口与跨层审批",
-    "aliases": ["责任链", "原入口", "跨层审批", "权限卡", "责任树", "关系图", "交付速览", "流转时间线", "责任转交", "异常回传", "本人验收", "补验", "交付完成", "自动完成", "排队追加", "异步答复", "交付卡片", "顶部胶囊", "交付记录", "responsibility"],
+    "aliases": ["责任链", "原入口", "跨层审批", "权限卡", "责任树", "关系图", "交付速览", "流转时间线", "责任转交", "异常回传", "本人验收", "补验", "交付完成", "自动完成", "排队追加", "异步答复", "交付卡片", "顶部胶囊", "交付记录", "看效果", "交付正文", "交付图片", "responsibility"],
     "category": "host",
     "purpose": "按最初交办入口查看负责人、执行进度、审批、问题和成果。下级由直属主控验收，新的本地工作可选择是否由本人最终验收，团队工单继续走原规则。",
     "steps": [
@@ -17,6 +17,9 @@
       "修改界面时同步核对顶栏、任务页、机器人聊天、群聊和团队工单。用隐藏 Electron 测试申请、退回、重开与重启恢复。"
     ],
     "anchors": [
+      { "label": "当前交付卡图片与原入口权限复查", "path": "studio/packages/host/src/features/responsibility/service.ts", "anchor": "deliveryImages(kind:" },
+      { "label": "交付卡片可见时加载正文图片", "path": "studio/packages/ui/src/task/DeliveryInbox.tsx", "anchor": "function DeliveryImages(" },
+      { "label": "聊天和交付正文共用的内嵌图片放大", "path": "studio/packages/ui/src/lib/markdown.tsx", "anchor": "function EmbeddedImage(" },
       { "label": "原聊天的审批、问题与回执", "path": "studio/packages/ui/src/task/ContactRequests.tsx", "anchor": "export function useContactCards(" },
       { "label": "外层工作、群组与咨询关系", "path": "studio/packages/ui/src/task/responsibilityProjection.ts", "anchor": "export function responsibilityBranches(" },
       { "label": "原会话和真实协作请求", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "responsibilityInteractions(kind: string" },
@@ -37,7 +40,8 @@
       { "label": "通用入口和无递归的责任树", "path": "studio/packages/protocol/src/responsibility.ts", "anchor": "export function responsibilityForest(" },
       { "label": "原始交办、历史来源恢复和转交", "path": "studio/packages/host/src/store/responsibility.ts", "anchor": "export function recoverContacts(" },
       { "label": "责任关系、入口资格和状态投影", "path": "studio/packages/host/src/features/responsibility/service.ts", "anchor": "export class ResponsibilitySnapshot" },
-      { "label": "原会话申请、处理记录与单次回应", "path": "studio/packages/host/src/features/responsibility/requests.ts", "anchor": "export function pendingRequests(" },
+      { "label": "原会话待处理申请和提问", "path": "studio/packages/host/src/store/pending-requests.ts", "anchor": "export function pendingRequests(" },
+      { "label": "处理记录与单次回应", "path": "studio/packages/host/src/features/responsibility/requests.ts", "anchor": "export function requestHistory(" },
       { "label": "追加要求与重开原工作", "path": "studio/packages/host/src/features/responsibility/follow-up.ts", "anchor": "export async function followUp(" },
       { "label": "排队和重试前校验归属", "path": "studio/packages/host/src/features/responsibility/follow-up.ts", "anchor": "export function validateFollowUp(" },
       { "label": "跨入口答复与重复处理保护", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async answerQuestion(" },

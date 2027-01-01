@@ -250,7 +250,7 @@
       "label": "会话：发消息、收件箱、子会话",
       "aliases": ["session", "SessionsFeature", "工具调用异常", "工具调用异常提醒", "重复调用", "连续失败", "重复分页", "会话收件箱", "SessionInbox", "排队", "插话", "立即发送", "子会话", "子会话进度", "子智能体", "原生子代理", "子代理协作", "主动协作", "SubAgent", "只读助手", "会话回报", "委派", "session_start", "session_wait", "session_send", "消息投递", "@派工组", "session_routes", "subsession"],
       "category": "host",
-      "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、停止；agent 和 Studio 自己往会话里送的东西（值守、传话）统一走会话收件箱；session_start 在同一任务内开子会话，用户点名模型时直接传 model，自动派工先用 session_routes 查询路线。普通本地 Codex 任务可用 session_switch_worktree 按用户指定的本地分支和检出类型（稀疏或全量）新建工作树，待本轮结束后在原线程切换目录。具体怎么跑交给 runtime。",
+      "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、停止；agent 和 Studio 自己往会话里送的东西（值守、传话）统一走会话收件箱；session_start 默认在同一任务内开子会话，普通本地主会话可按本人明确要求用 newTask 在指定项目新建独立任务，用户点名模型时直接传 model，自动派工先用 session_routes 查询路线。普通本地 Codex 任务可用 session_switch_worktree 按用户指定的本地分支和检出类型（稀疏或全量）新建工作树，待本轮结束后在原线程切换目录。具体怎么跑交给 runtime。",
       "steps": [
         "新的「往会话里送一句话」的来源：走 SessionInbox，不要直接调 runtime 发送（人停下的会话要先压着，见 message-delivery 方案）。",
         "用户选择等本轮结束时，发消息传 afterTurn。RuntimeRouter 把忙碌会话的消息交给 SessionInbox 持久排队，每一条单独开一轮；立即发送可以提前送某一条。",
@@ -628,6 +628,7 @@
       "anchors": [
         { "label": "会话工作树工具栏（打开文件夹、刷新、查看 Diff、清理）", "path": "studio/packages/ui/src/task/WorktreeBar.tsx", "anchor": "export function WorktreeBar" },
         { "label": "工作树管理页", "path": "studio/packages/ui/src/settings/WorktreesPage.tsx", "anchor": "export function WorktreesPage" },
+        { "label": "管理页后台统计工作树文件大小", "path": "studio/packages/host/src/features/worktrees/sizes.ts", "anchor": "export class WorktreeSizeScan" },
         { "label": "普通稀疏开发树、工单共享稀疏树与旧提示更新", "path": "studio/packages/host/src/features/checkout/registry.ts", "anchor": "export function sessionWorktreeInstructions" },
         { "label": "按 Git 项目标记拦截整工程和整个 Assets", "path": "studio/packages/host/src/features/checkout/sparse-unity.ts", "anchor": "export function guardSparsePaths" },
         { "label": "Windows 稀疏 Unity 会话命令保护", "path": "studio/packages/host/src/features/checkout/sparse-shell.ts", "anchor": "export function guardShellEnv" },

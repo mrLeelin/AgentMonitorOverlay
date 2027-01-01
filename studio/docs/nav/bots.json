@@ -36,12 +36,12 @@
       "label": "机器人群聊交办、按方案开工和原卡追加",
       "aliases": ["群主", "自动组织", "自动选人", "临时代管", "群里开工", "团队交办", "群聊带队", "按这个方案开工", "群内任务", "群工作卡", "从这条消息交办", "GroupWork", "群聊协作", "协作式", "交叉补充", "顺序接力", "讨论汇总", "自动退回", "协作进度"],
       "category": "host",
-      "purpose": "项目群发送后由主持人结合近期同项目对话判断意图。主要目录由 Host 只读列举。修改项目在本人确认开工后执行。也可手选回复，预览后由成员带队、独立做、用本地主控或追加到原任务。任务卡只向本人展示状态和交付。从私聊或成果发起的讨论可将单条意见带回原会话草稿。",
+      "purpose": "项目群由主持人结合近期同项目对话判断意图。明确交办模式按职责安排执行或带队，本地 Git 提交在原目录处理。先看方案模式保留确认开工。也可手选回复预览交办或追加到原任务。任务卡只向本人展示状态和交付。从私聊或成果发起的讨论可将单条意见带回原会话草稿。",
       "steps": [
-        "检查群、项目和来源归属。预览、提交和排队送达分别复核，默认回复人不自动带队。",
+        "项目群自动交办由模型独立判断和核对本人原话。后台校验原话出处、同一项目、点名、读写限制和撤销状态，不用措辞匹配代替意图判断。预览、提交和排队送达分别复核。",
         "机器人主控沿用任期操作，本地主控在同一事务保存关联和收件箱消息。测试双窗口重试、权限变化、换任、同群多卡、退回重提和删群保留任务。",
         "讨论、协作、接力先走独立文本回合。核对隔离渠道、成员授权、停止和中断不重放。只可采用完成的汇总，接力派工必须成链，自动退回以新建根任务为限。",
-        "修改界面后跑 group-panel.spec.ts、group-coordination.spec.ts、bot-library.spec.ts、bot-group-work.spec.ts，核对发言人与主持人、目录依据、消息菜单、私有工作卡、窄窗口和原验收弹窗。"
+        "修改界面后跑 group-auto-work.spec.ts、group-adversarial.spec.ts、group-panel.spec.ts、group-coordination.spec.ts、bot-library.spec.ts、bot-group-work.spec.ts，核对发言人与主持人、目录依据、消息菜单、私有工作卡、窄窗口和原验收弹窗。"
       ],
       "anchors": [
         { "label": "本机接口", "path": "studio/packages/protocol/src/bot-group-work.ts", "anchor": "export interface GroupWorkRoutes" },
@@ -50,7 +50,7 @@
         { "label": "默认群主与成员补位", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "private withGroupOwner(" },
         { "label": "点名、代管、候选成员和邀请上限", "path": "studio/packages/host/src/features/bots/group-organizer.ts", "anchor": "export function chooseChair" },
         { "label": "指定主持人、独立发言与复用上轮成员", "path": "studio/packages/host/src/features/bots/group-panel.ts", "anchor": "export function panelMembers" },
-        { "label": "项目群新议题与指代上轮原话的判断", "path": "studio/packages/host/src/features/bots/group-coordination.ts", "anchor": "const refersBack" },
+        { "label": "模型判断是否需要保留上轮发言", "path": "studio/packages/host/src/features/bots/group-coordination.ts", "anchor": "standalone = decision.panel.standalone" },
         { "label": "普通群按已送达记录去重与按段取原文", "path": "studio/packages/host/src/features/bots/message-context.ts", "anchor": "export function groupHistory" },
         { "label": "只在同项目内补充已查看的目录记录", "path": "studio/packages/host/src/features/bots/group-panel.ts", "anchor": "export function directoryRecord" },
         { "label": "主持人归纳和补充", "path": "studio/packages/host/src/features/bots/group-panel.ts", "anchor": "export function panelSummary(" },
@@ -61,6 +61,10 @@
         { "label": "项目群本地提交、工作区状态与差异片段", "path": "studio/packages/host/src/features/bots/group-git.ts", "anchor": "export async function inspectGit(" },
         { "label": "项目群文件检索与源码追查", "path": "studio/packages/host/src/features/bots/group-files.ts", "anchor": "export async function inspectFiles(" },
         { "label": "同项目追问、交办与方案引用", "path": "studio/packages/protocol/src/group-send.ts", "anchor": "export function groupSendDecision" },
+        { "label": "自动交办的原话、限制和点名范围", "path": "studio/packages/host/src/features/botdata/group-dispatch.ts", "anchor": "export function dispatchSource(" },
+        { "label": "按职责选择可用成员和落卡复核", "path": "studio/packages/host/src/features/botleads/group-work.ts", "anchor": "async startAutomatic(" },
+        { "label": "原群补充要求、负责人和排队复核", "path": "studio/packages/host/src/features/responsibility/follow-up.ts", "anchor": "export async function continueGroupWork(" },
+        { "label": "单聊与群聊共用的追加核对", "path": "studio/packages/host/src/features/botdata/conversation.ts", "anchor": "export function confirmsContinuation(" },
         { "label": "群聊方式建议", "path": "studio/packages/ui/src/bots/groupRouting.ts", "anchor": "export function inferCoordination" },
         { "label": "讨论汇总及继续讨论", "path": "studio/packages/ui/src/bots/GroupCoordination.tsx", "anchor": "export function GroupCoordination" },
         { "label": "讨论的隔离回复、交叉补充和停止", "path": "studio/packages/host/src/features/bots/group-coordination.ts", "anchor": "export class GroupCoordinations" },
@@ -120,6 +124,11 @@
       ],
       "anchors": [
         { "label": "主聊天内容识别和首次开工确认", "path": "studio/packages/ui/src/bots/HomeWorkComposer.tsx", "anchor": "export function useHomeWorkComposer" },
+        { "label": "单聊发送时核对原话与讨论方案", "path": "studio/packages/host/src/features/bots/home-conversation.ts", "anchor": "export async function resolveConversation(" },
+        { "label": "单聊开工、追加、进展和退回草稿", "path": "studio/packages/host/src/features/bots/work.ts", "anchor": "async resolveHome(" },
+        { "label": "核实任务回复属于原聊天", "path": "studio/packages/host/src/features/bots/commission-reply.ts", "anchor": "export function commissionReply(" },
+        { "label": "新委托首轮停在计划或漏交报告时限一次续办", "path": "studio/packages/host/src/features/bots/chat-completion.ts", "anchor": "export class ChatCompletion" },
+        { "label": "聊天中确认退回本版交付", "path": "studio/packages/ui/src/task/DeliveryReturn.tsx", "anchor": "export function ConversationReturn(" },
         { "label": "自动建卡意图与项目识别", "path": "studio/packages/host/src/features/bots/home-intent.ts", "anchor": "export function homeIntent" },
         { "label": "项目产出库、任务产出和草稿", "path": "studio/packages/ui/src/bots/OutcomeLibrary.tsx", "anchor": "export function ProjectOutcomes" },
         { "label": "任务产出独立窗口、复用和草稿回传", "path": "studio/packages/app/src/outcome-window.ts", "anchor": "export function installOutcomeWindow" },
@@ -225,6 +234,8 @@
         { "label": "同群 Bot 提问", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async askGroupMember" },
         { "label": "Bot 主动协作与工单转交工具", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "export function botsTools" },
         { "label": "Bot 建议的保存、去重与巡视线索", "path": "studio/packages/host/src/features/bots/suggestions.ts", "anchor": "export class BotSuggestions" },
+        { "label": "删除机器人时核对执行、主控和专题，保留原卡并暂停原任期", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "removalPreview(id:" },
+        { "label": "删除前转交、换任或保留任务，待接手标记来自原负责人删除状态", "path": "studio/packages/ui/src/bots/BotEntityDialog.tsx", "anchor": "function BotEntityDialog" },
         { "label": "Bot 换任、删除和巡视各自的工单条件", "path": "studio/packages/host/src/store/work-order.ts", "anchor": "export function activeRootOrder" },
         { "label": "Bot 首页的建议区", "path": "studio/packages/ui/src/bots/BotSuggestions.tsx", "anchor": "export function BotSuggestionSection" },
         { "label": "Bot 事项的保存与状态规则", "path": "studio/packages/host/src/features/bots/items.ts", "anchor": "export class BotItems" },
@@ -236,7 +247,7 @@
         { "label": "Bot 首页的事项区", "path": "studio/packages/ui/src/bots/BotItems.tsx", "anchor": "export function BotItemList" }
       ],
       "related": ["studio.groupWork", "studio.sessions", "studio.duty", "studio.archivedCopies", "studio.skills"],
-      "next": ["studio/plans/done/message-context.md", "studio/plans/done/task-delivery.md", "studio/plans/studio-bots.md", "studio/plans/bot-employee.md", "studio/e2e/studio/bots.spec.ts"]
+      "next": ["studio/plans/done/message-context.md", "studio/plans/done/task-delivery.md", "studio/plans/studio-bots.md", "studio/plans/bot-employee.md", "studio/plans/done/chat-to-delivery.md", "studio/e2e/studio/bots.spec.ts", "studio/e2e/studio/chat-to-delivery.spec.ts"]
     }
   ]
 }
