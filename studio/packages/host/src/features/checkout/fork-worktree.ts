@@ -52,8 +52,9 @@ export async function resolveProjectBranch(cwd: string, branch: string): Promise
   return commit;
 }
 
-export async function switchProjectBranch(cwd: string, branch: string): Promise<void> {
-  const current = (await git(cwd, ["symbolic-ref", "--quiet", "HEAD"]).catch(() => "")).trim();
+export async function switchProjectBranch(cwd: string, branch: string, checkedRef?: string): Promise<void> {
+  // Queue owners can pass the ref they just verified, keeping the last eligibility check and switch synchronous.
+  const current = checkedRef ?? (await git(cwd, ["symbolic-ref", "--quiet", "HEAD"]).catch(() => "")).trim();
   if (current === `refs/heads/${branch}`) return;
   try {
     await git(cwd, ["switch", "--no-guess", "--no-overwrite-ignore", "--", branch], undefined, 180_000);

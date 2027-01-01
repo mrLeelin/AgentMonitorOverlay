@@ -10,6 +10,7 @@ import {
   FolderOpen,
   GitBranch,
   GitCompareArrows,
+  HardDrive,
   Layers,
   ShieldCheck,
   Recycle,
@@ -18,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type PlaneWorktreeRetentionDays, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeState, type WorktreeProjectCleanupMode, type WorktreeSettings, type Workspace } from "@amo-studio/protocol";
+import { type PlaneWorktreeRetentionDays, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeState, type WorktreeProjectCleanupMode, type WorktreeSettings, type WorktreeSizes, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { call, type HostLink } from "../host/client.js";
 import { openReview } from "../gitreview/open.js";
@@ -127,13 +128,25 @@ function Release({ entry }: { entry: StudioWorktreeEntry }) {
   </>;
 }
 
-function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?: string }) {
+function WorktreeSize({ entry, sizes }: { entry: StudioWorktreeEntry; sizes?: WorktreeSizes }) {
+  const size = entry.baseline ?? sizes?.sizes[entry.id];
+  const partial = size && "partial" in size && size.partial;
+  const label = worktreeState(entry) === "removing" ? "删除中" : size ? (partial ? "至少 " : "") + baselineSize(size.bytes)
+    : size === undefined && (!sizes || sizes.scanning) ? "统计中…" : "无法统计";
+  const hint = entry.baseline ? "最近同步时的文件大小" : "目录内的文件总大小，含缓存和未跟踪文件，跳过根目录的 .git 和符号链接";
+  return <span className="wt-card-size" title={hint + (partial ? "。部分文件无法读取" : "") + "。存在共享块时，删除后释放的空间可能更小。"}>
+    <HardDrive size={13} aria-hidden="true" />{label}
+  </span>;
+}
+
+function WorktreeDetails({ entry, sizes, error }: { entry: StudioWorktreeEntry; sizes?: WorktreeSizes; error?: string }) {
   const failure = error ?? entry.removal?.error;
   const receipt = entry.checkoutReceipt;
   return <>
     <div className="worktree-dialog-path">{entry.path}</div>
     <dl className="worktree-facts">
       <dt>所属项目</dt><dd>{entry.workspace}</dd>
+      <dt>文件大小</dt><dd><WorktreeSize entry={entry} sizes={sizes} /></dd>
       {entry.repoPath && <><dt>Git 仓库</dt><dd><code>{entry.repoPath}</code></dd></>}
       {entry.remoteUrl && <><dt>远端地址</dt><dd><code>{entry.remoteUrl}</code></dd></>}
       <dt>{entry.kind === "baseline" ? "维护方式" : entry.kind === "unity" && entry.state !== "using" ? "上次验收" : "关联任务"}</dt><dd>{entry.owner}</dd>
@@ -143,7 +156,6 @@ function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?:
       <dt>提交</dt><dd title={entry.head}><code>{entry.head.slice(0, 12)}</code></dd>
       {entry.baseline ? <>
         <dt>最近同步</dt><dd><Time value={entry.baseline.syncedAt} /></dd>
-        <dt>文件大小</dt><dd>{baselineSize(entry.baseline.bytes)}</dd>
         {entry.baseline.sharedBytes !== undefined && <><dt>共享块</dt><dd>{baselineSize(entry.baseline.sharedBytes)}</dd></>}
       </> : <><dt>创建时间</dt><dd>{formatDateText(entry.createdAt)}</dd></>}
       {receipt && <>
@@ -174,6 +186,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
 }) {
   const [tab, setTab] = useState<"list" | "reclaim" | "settings">("list");
   const [entries, setEntries] = useState<StudioWorktreeEntry[] | null>(null);
+  const [sizes, setSizes] = useState<WorktreeSizes>();
   const [filter, setFilter] = useState<WorktreeFilter>("all");
   const [project, setProject] = useState(initialProject);
   const [groupBy, setGroupBy] = useState<GroupByMode>("git");
@@ -195,8 +208,11 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     const id = ++request.current;
     setLoading(true);
     try {
-      const found = await call(link, "GET /api/worktrees");
-      if (id === request.current) setEntries(found);
+      const found = await call(link, "GET /api/worktrees", {}, undefined, { measure: "true" });
+      if (id === request.current) {
+        setSizes(undefined);
+        setEntries(found);
+      }
     } catch (error) {
       if (id === request.current) setMessage({ text: errorText(error), error: true });
     } finally {
@@ -210,6 +226,20 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     void refresh();
     return () => { request.current++; };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!entries?.some(entry => !entry.baseline && worktreeState(entry) !== "removing")) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const result = await call(link, "GET /api/worktrees/sizes").catch(() => ({ scanning: false, sizes: {} }));
+      if (!active) return;
+      setSizes(result);
+      if (result.scanning) timer = setTimeout(poll, 1000);
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [entries, link]);
 
   useEffect(() => {
     const pending = entries?.filter(({ removal }) => removal && removal.error === undefined) ?? [];
@@ -356,6 +386,8 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
           </div>
 
           <div className="wt-card-meta">
+            <WorktreeSize entry={entry} sizes={sizes} />
+            <span className="wt-meta-sep" aria-hidden="true">·</span>
             {showRepoTag && !isUnity && entry.workspace !== title && <>
               <span className="wt-card-repo">{entry.workspace}</span>
               <span className="wt-meta-sep" aria-hidden="true">·</span>
@@ -402,8 +434,8 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
                 <BotAvatar botId={entry.bot.id} name={entry.bot.name} avatar={entry.bot.avatar} size={18} />
                 <span className="worktree-bot-name">{entry.bot.name}</span>
               </span>
-            ) : entry.baseline ? (
-              <span className="worktree-muted">{entry.baseline.unavailable ? "目录不可用" : entry.baseline.sharedBytes === undefined ? baselineSize(entry.baseline.bytes) : "共享 " + baselineSize(entry.baseline.sharedBytes)}</span>
+            ) : entry.baseline && (entry.baseline.unavailable || entry.baseline.sharedBytes !== undefined) ? (
+              <span className="worktree-muted">{entry.baseline.unavailable ? "目录不可用" : "共享 " + baselineSize(entry.baseline.sharedBytes!)}</span>
             ) : null}
             <span className="wt-card-time">
               {entry.baseline ? <>
@@ -769,7 +801,7 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
     </ConfirmDialog>}
     {selected && dialog?.mode === "force" && <ConfirmDialog key="force" title="强制删除工作树？" action="强制删除" danger busy={working}
       onCancel={() => setDialog(undefined)} onConfirm={() => void remove(selected, true)} testId="worktree-force-delete-confirm">
-      <WorktreeDetails entry={selected} error={dialog.error} />
+      <WorktreeDetails entry={selected} sizes={sizes} error={dialog.error} />
       <p>这会删除工作树目录、未提交的改动及本地文件。使用该目录的会话、终端或项目可能出错。Git 分支、当前提交和任务历史会保留。</p>
     </ConfirmDialog>}
     {selected && dialog?.mode === "details" && <Modal portal backdropClassName={showSparse ? "confirm-backdrop wt-sparse-layer" : "confirm-backdrop"}
@@ -786,9 +818,9 @@ export function WorktreesPage({ link, retentionDays, frameDays, worktreeSettings
         <button type="button" className="bot-icon-button" aria-label="关闭窗口" disabled={working} onClick={() => setDialog(undefined)}><X size={16} /></button>
       </div> : <span className="modal-title">{selected.name}</span>}
       {showSparse ? <div className="wt-sparse-columns">
-        <div className="wt-sparse-facts"><WorktreeDetails entry={selected} /></div>
+        <div className="wt-sparse-facts"><WorktreeDetails entry={selected} sizes={sizes} /></div>
         <SparseCheckoutDetails key={selected.id + selected.head} entry={selected} link={link} working={working} onWorking={setWorking} refresh={refresh} />
-      </div> : <WorktreeDetails entry={selected} />}
+      </div> : <WorktreeDetails entry={selected} sizes={sizes} />}
       <div className="settings-row end">
         <button type="button" className="btn-ghost small" disabled={selected.baseline?.unavailable} onClick={() => openWorktreeDir(link, selected.path)}>打开目录</button>
         <button type="button" className="btn-ghost small" onClick={() => copyWorktreePath(selected.path)}>复制路径</button>

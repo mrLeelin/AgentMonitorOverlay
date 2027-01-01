@@ -23,6 +23,7 @@ import { localGit, missingPath } from "../checkout/snapshot.js";
 import { botTreeDecision, type BotTreeDecision } from "../checkout/bot-delivery-state.js";
 import { verifyBotTreeArchive } from "../checkout/bot-archive.js";
 import { parseCheckouts, topicWorktrees, type Checkout } from "./topic.js";
+import { WorktreeSizeScan } from "./sizes.js";
 
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
 type Project = Pick<Workspace, "id" | "path" | "name">;
@@ -110,6 +111,7 @@ function removalError(error: unknown): HostError {
 }
 
 export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
+  readonly sizes = new WorktreeSizeScan();
   orderReclamation?: (id: Id) => { order: WorkOrder; result: TaskResult; eligible: () => boolean; reclaimAt: string | null } | undefined;
   reviewCheckouts?: () => UnityCheckout[];
   private readonly removing = new Map<Id, string[]>();
@@ -144,6 +146,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
 
   async shutdown(): Promise<void> {
     this.stopped = true;
+    this.sizes.stop();
     this.stopAutoCleanup();
     const results = await Promise.allSettled([this.draining, this.cleaning, this.manual.drain(), drainSparseOperations(this.store)]);
     for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -441,16 +444,19 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     return topicWorktrees(this.store, topicId, id => this.f.taskPlans.worktrees.canvasAssignment(id), detail);
   }
 
-  async list(workspaceId?: Id): Promise<StudioWorktreeEntry[]> {
+  async list(workspaceId?: Id, measure = false): Promise<StudioWorktreeEntry[]> {
     const listing: StudioWorktreeEntry[] = [];
-    const entries = new Map((await this.inspect({ workspaceId, listing })).map(({ entry }) => [entry.id, entry]));
+    const roots = measure && !workspaceId ? new Map<Id, string>() : undefined;
+    const entries = new Map((await this.inspect({ workspaceId, listing, roots })).map(({ entry }) => [entry.id, entry]));
     for (const row of listing) entries.set(row.id, row);
     for (const { target, error } of this.jobs()) {
       const original = target.inspection.entry;
       if (workspaceId && original.workspaceId !== workspaceId) continue;
       const entry = entries.get(original.id) ?? original;
       entries.set(entry.id, { ...entry, removal: { id: entry.id, error } });
+      if (error === undefined) roots?.delete(entry.id);
     }
+    if (roots && !this.stopped) this.sizes.start(roots);
     return [...entries.values()];
   }
 
@@ -783,7 +789,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
     return canonical;
   }
 
-  private async inspect({ id: onlyId, workspaceId: onlyWorkspaceId, ignoreOwnRemoval = false, force = false, listing }: { id?: Id; workspaceId?: Id; ignoreOwnRemoval?: boolean; force?: boolean; listing?: StudioWorktreeEntry[] } = {}): Promise<Inspection[]> {
+  private async inspect({ id: onlyId, workspaceId: onlyWorkspaceId, ignoreOwnRemoval = false, force = false, listing, roots }: { id?: Id; workspaceId?: Id; ignoreOwnRemoval?: boolean; force?: boolean; listing?: StudioWorktreeEntry[]; roots?: Map<Id, string> } = {}): Promise<Inspection[]> {
     const allWorkspaces = this.store.listWorkspaces().filter((workspace) => !isCommon(workspace));
     const workspaces = onlyWorkspaceId ? allWorkspaces.filter((workspace) => workspace.id === onlyWorkspaceId) : allWorkspaces;
     const byId = new Map<Id, Project>(workspaces.map((workspace) => [workspace.id, workspace]));
@@ -908,6 +914,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       let unavailable = false;
       try { checkWorktreeMount(registration.managed?.storage ?? registration.direct?.storage, true); }
       catch { unavailable = true; }
+      if (!unavailable) roots?.set(id, path);
       const guard = registrationIssue || unavailable ? { state: "blocked" as const, reason: registrationIssue || "工作树原卷不匹配，请恢复原磁盘及盘符。" }
         : await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim, force);
       const decision = listing && (registration.kind === "task" || registration.kind === "lead" || registration.kind === "fork")
@@ -961,6 +968,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
       if (onlyWorkspaceId && onlyWorkspaceId !== entry.workspaceId) return;
       if (listed.has(entry.id) || registered.has(worktreePathKey(checkout.path)) || !repos.has(worktreePathKey(repo)) || !await isRemovalRemainder(intent)) return;
       const occupancy = await this.occupancy(inspection.registration, entry.path);
+      roots?.set(entry.id, entry.path);
       result.push({ ...inspection, remainder: intent, entry: { ...entry, state: "blocked", reclaimAt: null, occupants: occupancy.occupants,
         reason: "Git 已移除工作树登记，目录里还有文件。解除文件占用后可强制清理剩余目录。" } });
     });

@@ -215,9 +215,16 @@ export interface TopicWorktree {
   changes?: { total: number; conflicts: number; files: string[] } | null;
 }
 
+export interface WorktreeSizes {
+  scanning: boolean;
+  /** Logical file bytes by worktree id. A missing result is pending while scanning, otherwise unavailable. */
+  sizes: Record<Id, { bytes: number; partial: boolean } | null>;
+}
+
 export interface WorktreeRoutes {
   "GET /api/topics/:id/worktrees": { req: void; res: TopicWorktree[] };
   "GET /api/worktrees": { req: void; res: StudioWorktreeEntry[] };
+  "GET /api/worktrees/sizes": { req: void; res: WorktreeSizes };
   "GET /api/worktrees/removals": { req: void; res: StudioWorktreeRemoval[] };
   "DELETE /api/worktrees/:id": { req: void; res: { ok: true; queued?: true } };
   "POST /api/worktrees/cleanup": { req: void; res: WorktreeCleanupResult };
