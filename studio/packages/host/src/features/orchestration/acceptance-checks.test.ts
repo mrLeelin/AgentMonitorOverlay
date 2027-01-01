@@ -5,6 +5,21 @@ import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, verified
 
 const pending = { criterion: "父界面绑定", status: "unverified" as const, detail: "等候选" };
 
+it("accepts a scoped static report but keeps missing required evidence blocking", () => {
+  const criterion = "核对点击链路并列出实测缺口";
+  const task = { requiredChecks: [{ id: "static", criterion }] } as Task;
+  const report = { requiredId: "static", criterion, status: "verified" as const, detail: "已核对事件订阅，开窗未实测",
+    testEvidence: { isolation: "只读核对", diffReview: "已核对测试目录与生产代码的差异" } };
+  const check = (rows: TaskAcceptanceCheck[]) => {
+    enforceRequired(task, rows, true, true, true);
+    assertReviewChecks(rows, "isolated", true);
+  };
+  expect(() => check([report])).not.toThrow();
+  expect(() => check([{ ...report, status: "unverified" }])).toThrow(/必须验收项/);
+  expect(() => check([report, pending])).toThrow(/测试项尚未通过/);
+  expect(() => check([])).toThrow(/漏项/);
+});
+
 it("extends the local evidence scope only with literal project paths and discards caller-supplied pins", () => {
   const parse = (paths: string[]) => parseAcceptanceChecks([{ ...pending, testEvidence: {
     isolation: "隔离目录", diffReview: "已查看", paths, source: { scope: [{ path: "fake", digest: "fake" }] },

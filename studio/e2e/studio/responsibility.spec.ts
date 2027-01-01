@@ -246,6 +246,12 @@ test("group work survives an isolated desktop restart, supports a return jump an
       await expect(room(studio).getByTestId("responsibility-node")).toHaveCount(0);
     };
     await show();
+    await room(studio).getByTestId("responsibility-group").locator(".rc-branch-item").click();
+    await expect(room(studio).getByRole("heading", { name: "团队", exact: true })).toBeVisible();
+    const avatar = room(studio).locator(".rc-receipt").filter({ hasText: leader.name }).locator(".bot-avatar");
+    await expect(avatar).toHaveCSS("width", "20px");
+    await expect(avatar).toHaveCSS("height", "20px");
+    await room(studio).getByTestId("responsibility-root").locator(".rc-branch-item").click();
     const strict = () => room(studio).getByRole("checkbox", { name: /需要我最终验收/ });
     await submitMessage(studio, lead.id, '[[mcp: decision_request {"question":"营地入口使用哪种配色？","options":["松林绿","雪山蓝"]}]]');
     const question = room(studio).getByTestId("question-card");
@@ -281,7 +287,7 @@ test("group work survives an isolated desktop restart, supports a return jump an
     expect((await studio.api<BotGroupPost[]>("GET", base + "/posts")).map(p => p.id)).toEqual(before);
     await room(studio).getByRole("button", { name: a.task.title, exact: true }).click();
     await open(studio);
-    await expect(room(studio).getByRole("button", { name: "打开群组" })).toBeVisible();
+    await expect(room(studio).getByRole("button", { name: "打开团队" })).toBeVisible();
     await room(studio).getByRole("button", { name: "进入主控系统" }).click();
     await expect(room(studio).locator(".rc-tree li[aria-current=true]")).toContainText(a.task.title);
     await expect.poll(() => room(studio).locator(".rc-detail").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -291,7 +297,7 @@ test("group work survives an isolated desktop restart, supports a return jump an
     })).toBeGreaterThanOrEqual(16);
     await screenshot(studio.app, "studio", "responsibility-origin-restored", studio.page);
     await room(studio).getByRole("button", { name: "返回责任链" }).click();
-    await room(studio).getByRole("button", { name: "打开群组" }).click();
+    await room(studio).getByRole("button", { name: "打开团队" }).click();
     await expect(studio.page.getByRole("region", { name: "Bot 团队" })).toBeVisible();
     expect((await studio.api<ResponsibilityView>("GET", "/api/responsibility/task/" + b.task.id)).chains[0]?.origin.id).toBe(group.id);
     await open(studio);

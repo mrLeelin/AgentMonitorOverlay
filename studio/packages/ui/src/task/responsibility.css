@@ -106,7 +106,7 @@
 .rc-history .task-management { display: flex; flex-direction: column; gap: 8px; }
 .rc-receipt { display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px 4px; width: 100%; font: inherit; font-size: 12px; border: 0; border-top: 1px solid var(--border); color: var(--text); background: transparent; cursor: pointer; }
 .rc-receipt time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.rc-receipt span { flex: 1; overflow-wrap: anywhere; }
+.rc-receipt > span { flex: 1; overflow-wrap: anywhere; }
 .rc-receipt b { font-weight: 500; max-width: 35%; }
 .rc-receipt:hover { color: var(--primary); background: var(--chip); }
 .rc-modal summary { cursor: pointer; font-size: 12.5px; }

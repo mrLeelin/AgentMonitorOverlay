@@ -8,6 +8,7 @@ import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
 import { verificationGuides } from "../../core/verification-guides.js";
 import { endLeadTurn, leadTurnFull } from "../../store/lead-turn.js";
+import { recordCommunication } from "../../store/communication.js";
 import { codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, relayExecutionStamp } from "../../store/execution-policy.js";
 import { executionPermissionId, type MessagePurpose } from "@amo-studio/protocol";
 import { codexLimit, limitPermission, turnExecution } from "./execution.js";
@@ -26,7 +27,7 @@ import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { codexAutoCompactConfig } from "../compact.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions, type CodexPermission } from "../choices.js";
 import { RuntimeBase, STOP_GRACE_MS, type ForkTarget, type InterruptOptions, type ReplyOnlyInput, type RuntimeEvents, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { personsMessage, unreadDelivery, withDelivery } from "../items.js";
+import { personsMessage, unreadDelivery, withDelivery, workerReport } from "../items.js";
 import { isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import type { CodexServerHandle } from "./server-manager.js";
 import { codexUsage, reviewTarget, STANDARD_TIER, toModelOption, type CodexModel, type CodexSkill, type GetAccountRateLimitsResponse } from "./account.js";
@@ -723,6 +724,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     // An explicit card answer belongs to one question and waits for its own native receipt. Ordinary
     // typed messages retain their existing meaning. A system notification cannot answer for the person.
     const previous = again ? this.store.getItem(again) : undefined;
+    const report = workerReport(previous);
     const asyncAnswer = previous?.type === "user" ? previous.asyncAnswer : options.asyncAnswer;
     if (previous?.type === "user" && asyncAnswer && !previous.delivery && previous.raw?.itemId)
       throw Object.assign(new Error("原答复已经送达，无需重新发送。"), { code: "conflict" });
@@ -808,14 +810,23 @@ export abstract class CodexRuntime extends RuntimeBase {
         const bot = await this.pendingBotContext(sessionId, row ? [row] : []);
         checkDispatch();
         this.checkBotHome(sessionId);
-        if (row) setDelivery(row, asyncAnswer ? "waiting" : undefined);
+        if (row) setDelivery(row, asyncAnswer || report ? "waiting" : undefined);
         queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
-        const outbound = bot ? [...input, { type: "text" as const, text: bot.text, text_elements: [] }] : input;
+        const outbound = [...input];
         const current = this.requireSession(sessionId);
         const queue = !asyncAnswer && prefs?.failover && purpose === "work" && this.canFailover(current) ? fallbackQueue(this.options.profiles, prefs, current.profileId) : [];
+        // Never attach progress to a steer, a retry on a different thread, or a question/notification.
+        const sent = clientId && st.sent.get(clientId);
+        if (sent && !queue.length && !asyncAnswer && purpose === "work" && options.progressForAnswer) {
+          const progress = options.progressForAnswer();
+          sent.received = progress?.received;
+          if (progress) outbound.push({ type: "text", text: progress.text, text_elements: [] });
+        }
+        if (bot) outbound.push({ type: "text", text: bot.text, text_elements: [] });
         const send = (key?: string) => this.requestTurn(handle, current, purpose, { threadId, input: outbound, ...(key ? { clientUserMessageId: key } : {}), ...this.turnOptions(current, purpose, row), ...tier });
         if (!queue.length) {
-          await send(clientId);
+          const started = await send(clientId);
+          if (sent && report) sent.report = { handle, threadId, turnId: started.turn.id };
         } else {
           // Never consult a backup's own chain. Only the original channel's explicit list is authorized for this input.
           let expected = current;
@@ -909,7 +920,7 @@ export abstract class CodexRuntime extends RuntimeBase {
     } catch (err) {
       if (row && clientId) {
         // A native echo is stronger evidence than a lost turn/start response. Do not offer a second send.
-        if (asyncAnswer && !st.sent.has(clientId)) {
+        if ((asyncAnswer || report) && !st.sent.has(clientId)) {
           const message = this.store.getItem(row);
           if (message?.type === "user" && !message.delivery && message.raw?.itemId) return { mode: "start" };
         }
@@ -1140,8 +1151,41 @@ export abstract class CodexRuntime extends RuntimeBase {
     }
   }
 
+  /** turn/start may have succeeded even though the connection lost the first input event. */
+  private async reconcileProgress(sessionId: Id, st: SessionState) {
+    for (const [clientId, sent] of st.sent) {
+      if (!sent.report) continue;
+      const { handle, threadId, turnId } = sent.report;
+      const id = st.turns.get(turnId), turn = id && this.store.getItem(id);
+      if (!turn || turn.type !== "turn" || turn.state === "running") continue;
+      const history = await handle.client.request("thread/read", { threadId, includeTurns: true }, { timeoutMs: 5000 }).catch(() => undefined);
+      // A late echo, a thread replacement or a stop can settle this row during the read.
+      if (st.sent.get(clientId) !== sent) continue;
+      st.sent.delete(clientId);
+      const row = this.store.getItem(sent.itemId);
+      if (row?.type !== "user" || row.delivery !== "waiting" || row.sessionId !== sessionId) continue;
+      const thread = history?.thread;
+      const original = thread?.id === threadId && this.store.getSession(sessionId)?.runtimeRef === threadId
+        ? thread.turns.find(t => t.id === turnId) : undefined;
+      const echo = original?.items.find(i => i.type === "userMessage" && i.clientId === clientId);
+      if (echo) {
+        recordCommunication(this.store, row, turn.id);
+        if (row.queuedRole) this.consumed?.(row);
+        this.updateItem(row.id, it => it.type === "user" ? { ...withDelivery(it, undefined), raw: { ...it.raw, runtime: "codex", method: "user/inbox", turnId, itemId: echo.id } } : it);
+        this.emit("message-delivered", sessionId, row.text);
+      } else {
+        // Never replay an ambiguous input or loop on a broken channel. The inbox rechecks pauses and ownership.
+        const retry = !row.progressDelivery && turn.state === "interrupted" && original?.status === "interrupted" &&
+          original.itemsView === "full" && !original.items.length && thread?.status.type === "idle";
+        this.updateItem(row.id, it => it.type !== "user" ? it : retry ? { ...withDelivery(it, "held"), progressDelivery: "retry" }
+          : { ...withDelivery(it, "unsent"), deliveryReason: "无法确认原回合已收到这条进展，请核对后再发送。" });
+      }
+    }
+  }
+
   private async afterGoalTurn(sessionId: Id): Promise<boolean> {
     const st = this.sessionState(sessionId);
+    if (st.sent.size) await this.reconcileProgress(sessionId, st);
     const steered = [...st.sent].filter(([, m]) => m.kind === "steer");
     if (!steered.length) return false;
     for (const [clientId] of steered) st.sent.delete(clientId);

@@ -256,7 +256,8 @@ export class TasksFeature extends Feature<TaskDependencies> {
       try {
         if (!this.followsSessions(taskId, "doing")) return;
         const current = this.store.getTask(taskId);
-        if (!current) return;
+        // A settle timer from the previous holder may outlive removal. No successor has delivered yet.
+        if (!current || current.holderRemoved) return;
         // Stopping, including Codex returning to idle after interrupt, does not announce work as ready.
         // Managed tasks enter review through submit(), never by the end-of-turn timer.
         // Plane children also submit explicitly. An idle event can precede the confirmed

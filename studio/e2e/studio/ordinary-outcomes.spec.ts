@@ -29,7 +29,8 @@ test("new bot requires explicit separate permission and resumes work after compl
     await expect(input).toHaveText("");
     await expect(page.getByText(/MOCK: 只讨论商城功能/).first()).toBeVisible();
     expect(await tasks()).toHaveLength(0);
-    const draft = "请修复登录按钮";
+    // This test turns commissioned review off. An isolated checkout must keep its adoption gate.
+    const draft = "请修复登录按钮，使用原项目目录";
     await input.fill(draft);
     await expect(page.locator(".bot-home-work-bar")).toHaveCount(0);
     await screenshot(app, "studio", "bot-home-intent", page);
@@ -54,7 +55,7 @@ test("new bot requires explicit separate permission and resumes work after compl
     expect(ordinary.commissionedReviewDisabled).toBe(true);
     expect(ordinary.finalDelivery).toBeUndefined();
     await expect(input).toHaveText("");
-    await input.fill("请修复结算图标");
+    await input.fill("请修复结算图标，使用原项目目录");
     await expect(page.locator(".bot-home-work-hint")).toContainText("发送后创建任务，由它独立执行");
     await send("请开发一套完整的商城系统");
     await expect(confirm.getByText(/由它带队分工/)).toBeVisible();
@@ -102,8 +103,14 @@ test("new bot requires explicit separate permission and resumes work after compl
   } finally { await studio.close(); }
 });
 
+// Only the worker should be slow. These cases exercise the local preview fallback
+// for channels that return plain text instead of an isolated routing decision.
+const slowWorker=(activity:string)=>({lastUserText}:{lastUserText:string})=>lastUserText.includes('"单聊意图":true')
+  ? {kind:"text" as const,text:"没有结构化判断"}
+  : {kind:"text" as const,text:activity.repeat(100),chunks:200,delayMs:230};
+
 test("home chat continues the adjacent task and asks before routing ambiguous changes", async () => {
-  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "正在核对界面。".repeat(100), chunks: 200, delayMs: 230 }) });
+  const studio = await launchStudio({mockScript:slowWorker("正在核对界面。")});
   const { app, page } = studio;
   try {
     const ws = await fixtureProject(studio, "ShopStudio");
@@ -147,7 +154,7 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
 });
 
 test("chat work card distinguishes unconfirmed delivery from a running session and fits a narrow column", async () => {
-  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "核对目录。".repeat(200), chunks: 200, delayMs: 230 }) });
+  const studio = await launchStudio({mockScript:slowWorker("核对目录。")});
   const { page, app } = studio;
   try {
     const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("AmoStudio") });
@@ -206,10 +213,10 @@ test("chat work card distinguishes unconfirmed delivery from a running session a
 });
 
 test("stopping from the bot chat retains the card and never reports an interrupted turn as ready", async () => {
-  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "检查登录按钮的点击事件。".repeat(75), chunks: 200, delayMs: 230 }) });
+  const studio = await launchStudio({mockScript:slowWorker("检查登录按钮的点击事件。")});
   const { app, page } = studio;
   try {
-    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Login") });
+    const ws = await fixtureProject(studio,"Login");
     const bot = await studio.api<StudioBot>("POST", "/api/bots", {
       name: "登录界面助手", purpose: "处理登录报错", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
     });

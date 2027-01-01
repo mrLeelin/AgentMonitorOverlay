@@ -1,10 +1,11 @@
 import { inTurn, splitHandoffContext, splitRoleUpdate, type Session, type SessionItem } from "@amo-studio/protocol";
 
 type DelegationItem = Extract<SessionItem, { type: "delegation" }>;
+type DelegationSource = Pick<DelegationItem, "id" | "childSessionId" | "title" | "profileId" | "preview" | "raw">;
 type InboxItem = Extract<SessionItem, { type: "user" }>;
 
 export interface DelegatedSession {
-  item: DelegationItem;
+  item: DelegationSource;
   session?: Session;
   status: string;
   tone?: "running" | "attention" | "error" | "success";
@@ -19,18 +20,23 @@ export interface DelegationSummary {
   rows: readonly DelegatedSession[];
 }
 
-/** Older Hosts already recorded the successful tool reply. Link it only to a real session started by this caller. */
+/** The launch can be pages away. Anchor one row at the first visible follow-up or report until the original loads. */
 export function withDelegationHistory(items: readonly SessionItem[], children: readonly Session[]): readonly SessionItem[] {
   if (!children.length) return items;
   const known = new Map(children.map((child) => [child.id, child]));
   const recorded = new Set(items.flatMap((item) => item.type === "delegation" ? [item.childSessionId] : []));
   const additions = new Map<string, DelegationItem>();
   for (const item of items) {
-    if (item.type !== "tool" || item.status !== "completed" || !/(?:^|[_.:/])session_start$/.test(item.name)) continue;
-    const child = known.get(/"sessionId"\s*:\s*"([\w-]+)"/.exec(item.detail ?? "")?.[1] ?? "");
-    if (!child || recorded.has(child.id)) continue;
+    let childId: string | undefined;
+    if (item.type === "user") childId = reportSource(item);
+    else if (item.type === "tool" && item.status === "completed" && /(?:^|[_.:/])session_(?:start|send)$/.test(item.name))
+      childId = /"sessionId"\s*:\s*"([\w-]+)"/.exec(item.detail ?? "")?.[1];
+    if (!childId || recorded.has(childId)) continue;
+    const child = known.get(childId);
+    if (!child || child.startedBy !== item.sessionId) continue;
     recorded.add(child.id);
-    additions.set(item.id, { ...item, id: `delegation:${item.id}`, type: "delegation", childSessionId: child.id, title: child.title, profileId: child.profileId });
+    const { sessionId, seq, createdAt, raw } = item;
+    additions.set(item.id, { sessionId, seq, createdAt, raw, id: `delegation:${item.id}`, type: "delegation", childSessionId: child.id, title: child.title, profileId: child.profileId });
   }
   return additions.size ? items.flatMap((item) => additions.has(item.id) ? [item, additions.get(item.id)!] : [item]) : items;
 }
@@ -58,7 +64,7 @@ export function delegationProgress(items: readonly SessionItem[], parent: Sessio
   const byId = new Map(children.map((child) => [child.id, child]));
   const reports = new Map<string, InboxItem[]>();
   const runningTurns = new Set<string>();
-  const records: DelegationItem[] = [];
+  const records: DelegationSource[] = [];
   for (const item of items) {
     if (item.type === "delegation") records.push(item);
     else if (item.type === "turn" && item.state === "running") runningTurns.add(item.turnId);
@@ -71,7 +77,13 @@ export function delegationProgress(items: readonly SessionItem[], parent: Sessio
       }
     }
   }
-  if (!records.length) return { rows, inlineReportIds };
+  // A long-running child may have no visible events at all. Keep it in the dock without inventing a transcript position.
+  const recorded = new Set(records.map(item => item.childSessionId));
+  for (const child of children) {
+    if (child.startedBy !== parent.id || child.archivedAt || recorded.has(child.id)) continue;
+    if (inTurn(child.status) || child.status === "awaiting-review")
+      records.push({ id: `delegation:${child.id}`, childSessionId: child.id, title: child.title, profileId: child.profileId });
+  }
   const activeBatches = new Set<string>();
   let running = 0, awaiting = 0, failed = 0, stopped = 0, queued = 0, expected = 0, processing = false;
   for (const item of records) {

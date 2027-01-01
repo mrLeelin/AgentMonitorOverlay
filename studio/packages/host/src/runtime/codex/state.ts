@@ -47,7 +47,8 @@ export interface SessionState {
    * ends first, so Studio sends it again as the next turn. `start` — a turn 重新发送 started for a message shown before.
    * The echo (`userMessage` with that clientId) settles the row instead of adding one.
    */
-  sent: Map<string, { itemId: Id; kind: "steer" | "start"; input: codex.v2.UserInput[] }>;
+  sent: Map<string, { itemId: Id; kind: "steer" | "start"; input: codex.v2.UserInput[]; received?: (turnItemId: Id) => void;
+    report?: { threadId: Id; turnId: Id; handle: CodexServerHandle } }>;
 }
 
 export function newSessionState(): SessionState {

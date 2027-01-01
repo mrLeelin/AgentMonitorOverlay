@@ -111,7 +111,7 @@ export function TopBarActivity({
   const [signals] = useLiveResource<ResponsibilitySignal[]>({
     initial: [], reset: true,
     load: link.url ? () => call(link, "GET /api/responsibility/attention") : null,
-    reloadDelay: 120,
+    reloadDelay: 120, reloadStrategy: "throttle",
     reloadOn: e => e.type === "data.purged" || e.type === "session.upserted" && !!e.session.archivedAt ||
       (e.type === "item.appended" || e.type === "item.updated") && (e.item.type === "question" || e.item.type === "approval" || e.item.type === "notice" && !!e.item.leadOperation),
   }, [link]);

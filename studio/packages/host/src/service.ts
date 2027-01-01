@@ -15,7 +15,7 @@ import { ClaudeAccountsFeature } from "./features/claudeaccounts/service.js";
 import { TasksFeature } from "./features/tasks/service.js";
 import { TopicsFeature } from "./features/topics/service.js";
 import { SessionsFeature } from "./features/sessions/service.js";
-import { validateFollowUp } from "./features/responsibility/follow-up.js";
+import { continueGroupWork, followUp, validateFollowUp } from "./features/responsibility/follow-up.js";
 import { PlanReviews } from "./features/sessions/plan-reviews.js";
 import { PlanningFeature } from "./features/planning/service.js";
 import { CollabFeature } from "./features/collab/service.js";
@@ -49,6 +49,7 @@ import { RelaysFeature } from "./features/relays/service.js";
 import { DutyFeature } from "./features/duty/service.js";
 import { BotsFeature } from "./features/bots/service.js";
 import { BotLeadsFeature } from "./features/botleads/service.js";
+import { GroupWork } from "./features/botleads/group-work.js";
 import { botLeadRoleCardFor } from "./features/guide/role.js";
 import { OrchestrationFeature } from "./features/orchestration/service.js";
 import { SharedContextFeature } from "./features/sharedcontext/service.js";
@@ -315,6 +316,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       session: (id) => this.sharedContext.sessionContext(id),
       goal: (id) => this.sharedContext.goalContext(id),
       startup: (id) => this.originalTaskContext(id),
+      consumed: item => this.sessions.inbox.acknowledgeRole(item),
       validate: (sessionId, itemId) => {
         const item = this.store.getItem(itemId);
         if (!item || item.sessionId !== sessionId) return false;
@@ -351,6 +353,14 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.hasPendingCollaboration = (id) => this.releasePlans.hasPendingWork(id);
     for (const module of this.hooks) module.register();
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
+    this.bots.startGroupWork = job => new GroupWork(this,job.groupId).startAutomatic(job);
+    this.bots.continueGroupWork = job => continueGroupWork(this,job);
+    this.bots.sendTaskReply = (id,work,source) => followUp(this,"bot",id,{...work,reopen:false},source);
+    this.bots.personalWorkRoute = (id,sessionId,taskId) => {
+      const chain=new ResponsibilitySnapshot(this).view("bot",id).chains.find(c=>c.rootId===taskId);
+      if (chain?.contact.kind==="bot" && chain.contact.sessionId===sessionId && chain.followUp && !chain.followUp.reopen)
+        return chain.followUp;
+    };
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);
     this.tasks.ensureStructure();
     startSparseOperations(this.store);
@@ -419,8 +429,10 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       try { this.botLeads.assertTurn(id); return this.integrations.canAutoDispatch(id); }
       catch { return false; }
     };
+    this.sessions.inbox.workerProgress = (item, decision) => this.orchestration.workerProgress(item, decision);
     this.sessions.inbox.validateProducerMessage = (item) => {
       validateFollowUp(this, item);
+      this.bots.completion.validate(item);
       this.planReviews.validate(item);
       this.integrations.validateProducer(item);
       this.bots.validatePeerMessage(item);

@@ -41,7 +41,7 @@ type OperationProgress = { id: string; rootId: string; taskId: string; sessionId
 type FollowDrafts = Map<string, { text: string; operationId: string }>;
 
 const issueText = (e: unknown) => e instanceof Error ? e.message : "未能读取责任链，请稍后重试。";
-const labels = { task: "任务", bot: "机器人", group: "群组", order: "团队工单" };
+const labels = { task: "任务", bot: "机器人", group: "团队", order: "团队工单" };
 
 function EntryName({ source }: { source: ResponsibilitySource }) {
   return <span className="rc-entry">

@@ -28,8 +28,8 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       name: "mailbox_send",
       title: "留言",
       description:
-        "Leave a message for another AMO session (toSessionId), a task (toTaskId) or a topic (toTopicId); find ids with board_list, task_get, topic_get or session_tree. It does not enter their conversation by itself: the person decides when to forward it, and the recipient can read it with mailbox_read. The exception is a managed task's message to its direct manager, which goes into the manager's conversation as a notice once the manager is free. Report routine progress in your turn's final reply instead (it reaches your manager when the turn ends), and ask for decisions with decision_request.",
-      inputSchema: { toSessionId: z.string().optional(), toTaskId: z.string().optional(), toTopicId: z.string().optional(), text: z.string().max(MAX_NOTE_CHARS) },
+        "Ordinary mail and milestone previews are saved without waking anyone. Only purpose=blocker wakes your direct lead for coordination. Ask for decisions with decision_request. Submit results with task_submit_result.",
+      inputSchema: { toSessionId: z.string().optional(), toTaskId: z.string().optional(), toTopicId: z.string().optional(), text: z.string().max(MAX_NOTE_CHARS), purpose: z.enum(["milestone", "blocker"]).optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
@@ -43,8 +43,9 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
                   ? { kind: "topic", topicId: args.toTopicId }
                   : null;
           if (!to) throw new HostError("bad_request", "give toSessionId, toTaskId or toTopicId");
-          const m = service.collab.sendMail(c.sessionId, to, args.text);
-          return { id: m.id, to: m.to, state: m.state, note: service.collab.managerSessionFor(m)
+          const purpose = args.purpose === "milestone" || args.purpose === "blocker" ? args.purpose : undefined;
+          const m = service.collab.sendMail(c.sessionId, to, args.text, purpose);
+          return { id: m.id, to: m.to, state: m.state, note: purpose === "blocker" && service.collab.managerSessionFor(m)
             ? "已登记直属主控通知，主控空闲时送入。日常进展写在本轮回复里即可，要拍板用 decision_request。"
             : "已留言，未启动。此回执只表示留言已保存。需要交付时请由主控派卡。" };
         }),

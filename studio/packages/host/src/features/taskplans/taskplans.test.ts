@@ -10,6 +10,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { type CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
+import { unityChecklist } from "./service.js";
 import { workerGuidance } from "../../guidance/work-order.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { taskOwnership } from "../../store/task-ownership.js";
@@ -19,6 +20,22 @@ import { Store } from "../../store/store.js";
 import { saveExecutionPolicy, readExecutionPolicy } from "../../store/execution-policy.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
+
+it("numbers static and shared PlayMode checks together, preferring frozen requirements", () => {
+  expect(unityChecklist({}, "静态一\r\n\n静态二\n点击\n开窗\n奖励\n重开")).toMatch(/6 项.*\n1\. 静态一[\s\S]*6\. 重开/);
+  expect(unityChecklist({ requiredChecks: [{ id: "a", criterion: "冻结项" }] }, "旧项")).toContain("1. 冻结项");
+  expect(unityChecklist({}, " ")).toBe("");
+  const only = unityChecklist({}, "[静态复核] 版本", true);
+  expect(only).toContain("不添加卡外运行项");
+  expect(only).not.toContain("playModeCheckCount");
+  const mixed = unityChecklist({}, "[静态复核] 版本\n[共享实测] 点击", true);
+  for (const part of ["2. [共享实测] 点击", "deferTo=shared", "playModeFile", "playModeMethod", "decision_request"]) expect(mixed).toContain(part);
+  expect(unityChecklist({}, "检查\n".repeat(100))).toContain("100 项");
+  expect(() => unityChecklist({}, "检查\n".repeat(101))).toThrow("超过交付上限");
+  expect(unityChecklist({}, "字".repeat(1000))).toContain("1 项");
+  expect(() => unityChecklist({}, "字".repeat(1001))).toThrow("1000 字");
+  expect(() => unityChecklist({}, "[共享实测] 点击\n[共享实测] 点击")).toThrow("不能重复");
+});
 
 // Stage 16: a 主控 proposes splitting the work into tasks; the person accepts (changed) or dismisses it.
 
@@ -674,10 +691,16 @@ describe("task plans (拆任务提案)", () => {
       VALUES ('fixture-job', 'v1', 'approve', '{}', ?, ?, ?, '{}', ?)`).run(base, alpha.id, alpha.path, at);
     registerPlaneSharedUnity(store, leadTask.id);
     const write = { model: "GPT Sol", permission: "workspace-write", requiredPaths: ["Game/Assets/Feature"] };
+    if (source === "manifest") {
+      const split = ["甲", "乙"].map(ch => "[共享实测]".padEnd(900, ch) + "确认").join("\n");
+      await expect(service.taskPlans.propose(leadSession.id, { summary: "检查实测分片", tasks: [
+        { ...write, key: "repair", title: "修复面板", ownedPaths: [dir], completionCriteria: split },
+      ] }, { deferStart: true })).rejects.toThrow("不能重复");
+    }
     const extra = source === "manifest" ? [...other, ...Array.from({ length: 97 }, (_, i) => "Game/Assets/Feature/More" + i + ".cs")] : [];
     const ownedPaths = [dir, "Game/Assets/Feature/View.cs", ...extra];
     const input = { summary: "单卡与配套文件", operationKey: "fixture-ownership", tasks: [
-      { ...write, key: "owner", title: "隔离验证", ownedPaths },
+      { ...write, key: "owner", title: "隔离验证", ownedPaths, completionCriteria: "静态检查\n点击开窗" },
       { ...write, key: "child", title: "子目录", ownedPaths: [dir + "/A"], dependsOn: ["owner"] },
       { ...write, key: "inspect", title: "只读", permission: "read-only" },
     ] };
@@ -692,6 +715,8 @@ describe("task plans (拆任务提案)", () => {
     if (source !== "manifest") {
       const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0]!;
       expect(session?.cwd).toBeTruthy();
+      expect(store.findItems(session.id, "user")[0]).toMatchObject({ text: expect.stringContaining("1. 静态检查\n2. 点击开窗") });
+      expect(store.findItems(session.id, "user")[0]).toMatchObject({ text: expect.stringContaining(JSON.stringify({ commit: base, files: ["Game/Assets/Feature/View.cs"] })) });
       await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
       const stage = amoToolsFor(service, { sessionId: session.id }).find(t => t.name === "task_git")!;
       mkdirSync(join(session.cwd!, dir), { recursive: true });

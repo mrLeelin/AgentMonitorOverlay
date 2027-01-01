@@ -21,6 +21,8 @@ import { trackSparseOperation } from "../checkout/sparse-operations.js";
 import { dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
 import { fixturePolicy } from "../unityproject/fixture-policy.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
+import { git } from "../repository/git.js";
+import { REVIEW_QUESTIONS } from "../../guidance/unity.js";
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeOwner, usesLeadTree } from "../../store/lead-tree.js";
 import { isBotDelivery } from "../checkout/bot-delivery-state.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
@@ -33,7 +35,7 @@ import { dispatchExecutionRule, executionDigest, saveExecutionGrant } from "../.
 import { ExecutionAccess, executionWaitKey } from "./execution-access.js";
 import { grantedLeadSessions } from "../../store/bot-leads.js";
 import { workspaceBotRefusal } from "../../store/workspace-bots.js";
-import { findOverlappingPaths, normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
+import { findOverlappingPaths, normalizeOwnedPaths, plannedPhase, REVIEW_GUIDANCE, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
 import type { AcceptedPrerequisiteCheck } from "../sharedcontext/service.js";
 
 const SUMMARY_MAX = 2000;
@@ -661,9 +663,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
           const releaseFix = t.key === "fix" && plan.operationId?.startsWith("key:release-");
           const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(t.title, origin, !!releaseFix);
           const runtimeChecks = plane?.sharedCheckout ? criteria.slice(2) : [];
-          if (plane?.sharedCheckout && !t.lead && t.executionPermission === "read-only" && t.completionCriteria) {
-            criteria.push(...orderCriteria(t.completionCriteria));
+          if (plane?.sharedCheckout && !t.lead && t.executionPermission === "read-only" && (t.completionCriteria || t.phase === "review")) {
+            // Validate only new cards, after replaying any existing receipt. Never guess from words like "click".
+            criteria.push(...orderCriteria(t.completionCriteria ?? ""));
+            if (!criteria.length || criteria.some(row => !/^(?:\[(?:静态复核|共享实测)\]|【(?:静态复核|共享实测)】)\s*\S/u.test(row.normalize("NFKC"))))
+              throw new HostError("bad_request", "共享 Unity 只读卡的 completionCriteria 每行须以 [静态复核] 或 [共享实测] 标明范围。实际操作、运行和截图验证用 [共享实测]，不可用源码推断替代。");
             runtimeChecks.push(...criteria.filter(sharedRunCriterion));
+            if (!runtimeChecks.length && t.testScope === "dynamic-ui")
+              throw new HostError("bad_request", "纯静态复核不需要 dynamic-ui。保留原实现卡的动态实测要求。若本卡也承担实测，请分列 [共享实测] 并确认测试入口。");
           } else if (criteria.length && t.completionCriteria && !releaseFix) {
             const lines = runtimeChecks.length ? t.completionCriteria.split(/\r?\n/) : [t.completionCriteria];
             for (const line of lines) for (let start = 0; start < line.length; start += 900) {
@@ -673,6 +680,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
               if (runtimeChecks.length && sharedRunCriterion(line)) runtimeChecks.push(condition);
             }
           }
+          if (plane?.sharedCheckout && !t.lead) unityRows(criteria, t.completionCriteria, runtimeChecks);
           freezeBrief(this.store, created, origin, criteria, runtimeChecks);
           if (manager && !plane && !t.lead) bindPractices(this.store, created, t.practiceRefs);
           if (!plan.planePlanHash) saveAssignment(this.store, created.id, t.firstMessage || this.startInstruction(created));
@@ -728,7 +736,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         for (const t of kept) {
           if (!t.profileId || t.leadBotId) continue;
           const taskId = made.find((m) => m.key === t.key)!.task.id;
-          pending[taskId] = { taskId, planId: plan.id, managerTaskId: manager?.id ?? null, rootTaskId: managementRoot(id => this.store.getTask(id), taskId)?.id ?? null, dependsOn: t.dependsOn.map(taskIdFor), profileId: t.profileId, text: this.startInstruction(this.requireTask(taskId)), ...(t.lead ? { localLead: true } : {}), ...(t.options ? { options: t.options } : {}) };
+          const task = this.requireTask(taskId);
+            const checklist = plane?.sharedCheckout && !t.lead
+              ? unityChecklist(task, t.completionCriteria, t.executionPermission === "read-only") : "";
+          pending[taskId] = { taskId, planId: plan.id, managerTaskId: manager?.id ?? null, rootTaskId: managementRoot(id => this.store.getTask(id), taskId)?.id ?? null, dependsOn: t.dependsOn.map(taskIdFor), profileId: t.profileId, text: this.startInstruction(task) + checklist, ...(t.lead ? { localLead: true } : {}), ...(t.options ? { options: t.options } : {}) };
         }
         this.store.setKv(STARTS_KEY, JSON.stringify(pending));
       }
@@ -999,7 +1010,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     let dispatchBaseline = existing;
     try {
       const treeStart = performance.now();
+      const paths = !task.lead && entry.rootTaskId ? taskOwnership(this.store, taskId)?.ownedPaths : undefined;
+      const order = paths?.length && taskExecutionPermission(this.store, taskId) === "workspace-write" ? workOrder(this.store, taskId) : undefined;
+      const sources = paths && order?.sharedCheckout && order.approved && order.hasMember(taskId) ? assignedUnitySources(order, paths) : "";
       const checkout = await this.worktrees.prepare(taskId);
+      const sourceIndex = await sources;
       // Changing holder keeps the plan id. Use the channel and options committed while Git was preparing the checkout.
       const current = this.pending()[taskId];
       if (this.stopped || !current || current.planId !== planId || current.starting || current.error || this.store.getKv(executionWaitKey(taskId))) return;
@@ -1039,11 +1054,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       });
       const index = !task.lead && entry.rootTaskId && this.host.teamTasksEnabled() ? this.workerItemIndex?.(taskId, entry.rootTaskId) ?? "" : "";
       // A channel without a native role card must also see the evidence requirement before starting.
-      const scope = taskOwnership(this.store, taskId)?.testScope;
+      const ownership = taskOwnership(this.store, taskId);
+      const scope = ownership?.testScope;
+      const review = !task.lead && ownership?.phase === "review";
       const evidence = scope && `本卡 testScope=${scope}。调用 task_submit_result 时，在对应的 acceptanceChecks 条目内填写 testEvidence.isolation（如何隔离数据）和 testEvidence.diffReview（实际核对的文件和结论），只读复核也需要。` +
         (scope === "dynamic-ui" ? "动态项另填 testEvidence.binding.entry 与 samples，每组包含 input、expected、display。非绑定项填 nonBindingReason。" : "") +
-        "未实测的部分标为 unverified，说明原因。工作树由系统登记，项目原目录不要填 worktrees。具体要求见 amo_whoami。";
-      const assignment = [entry.text, evidence, index].filter(Boolean).join("\n\n");
+        (review ? "本卡要求但未实测的项目标为 unverified，说明原因。" : "未实测的部分标为 unverified，说明原因。") +
+        "工作树由系统登记，项目原目录不要填 worktrees。具体要求见 amo_whoami。";
+      const assignment = [entry.text, sourceIndex, review && REVIEW_QUESTIONS + REVIEW_GUIDANCE, evidence, index].filter(Boolean).join("\n\n");
       const text = this.withPrerequisiteDeliveries(taskId, assignment, results);
       dispatchText = text;
       dispatchSessionId = prior?.id;
@@ -1446,6 +1464,44 @@ function plannedExecution(value: unknown): PlannedTask["execution"] {
     }
   }
   throw new HostError("bad_request", "执行目录策略须选择项目目录，或提供完整批准基准与需要接入的前置任务。");
+}
+
+// Check exact assigned paths against the immutable base in one read. A path
+// granted for a new file is not evidence that the file already exists.
+async function assignedUnitySources(order: WorkOrder, paths: string[]) {
+  const files = paths.filter(p => /\.(?:cs|prefab|asmdef)$/i.test(p)).slice(0, 12);
+  if (!files.length) return "";
+  try {
+    const tree = await git(order.projectPath, ["ls-tree", "-z", order.baseCommit, "--", ...files], 64 * 1024, 3000);
+    const found = tree.split("\0").filter(row => /^100(?:644|755) blob /.test(row)).map(row => row.slice(row.indexOf("\t") + 1)).filter(p => files.includes(p));
+    if (found.length) return "已核实的基准文件（项目相对路径，仅作资料）" + JSON.stringify({ commit: order.baseCommit, files: found });
+  } catch { /* Missing hints never block dispatch. */ }
+  return "";
+}
+
+function unityRows(required: string[], criteria = "", runtimeChecks: readonly string[] = []) {
+  const rows = required.length ? required : criteria.split(/\r\n?|\n/).map(s => s.trim()).filter(Boolean);
+  if (rows.length > 100)
+    throw new HostError("bad_request", `本卡检查共 ${rows.length} 项，超过交付上限 100 项，请合并重复条件或拆分派工。`);
+  if (rows.some(row => row.length > 1000)) throw new HostError("bad_request", "每项完成条件最多 1000 字，请分行填写。");
+  // Repair requirements can span multiple rows. Match the frozen runtime flag
+  // even when a later fragment no longer contains the original prefix.
+  const runtime = rows.filter(row => runtimeChecks.includes(row) || sharedRunCriterion(row));
+  if (new Set(runtime).size !== runtime.length) throw new HostError("bad_request", "同卡 [共享实测] 条件不能重复，请按操作或预期区分。");
+  return rows;
+}
+
+export function unityChecklist(task: Pick<Task, "requiredChecks">, criteria = "", readOnly = false) {
+  const rows = unityRows(task.requiredChecks?.map(c => c.criterion) ?? [], criteria, task.requiredChecks?.filter(c => c.runtime).map(c => c.criterion));
+  if (!rows.length) return "";
+  const list = rows.map((row, i) => (i + 1) + ". " + row).join("\n");
+  const action = readOnly
+    ? "只提交本卡 requiredId 与原文对应的证据。" + (rows.some(sharedRunCriterion)
+      ? "本卡 [共享实测] 填 unverified 和 deferTo=shared，同时填本卡树中已核实的 playModeFile、playModeMethod。缺入口用 decision_request 交主控，禁止用静态结论替代。"
+      : "只核对静态证据，不添加卡外运行项或 PlayMode 参数。")
+    : "按入口批量读相关文件，定向补缺，优先复用夹具。提交前一次核对交付范围、差异、配套 .meta、playModeFile 和 playModeMethod。PlayMode 按最终 acceptanceChecks 顺序逐项输出真实 CHECK，静态项也计入 playModeCheckCount。";
+  return `\n\n派工检查清单（${rows.length} 项）。` + action +
+    (list.length <= 3000 ? "\n" + list : "完整条目见本卡完成标准和 requiredChecks。");
 }
 
 function taskDescription(task: PlannedTask): string {

@@ -51,6 +51,8 @@ export function responsibilityRoutes(service: HostService): Route[] {
     route("GET /api/responsibility/collaboration/:id/decision", ({ params }) => service.releasePlans.decisionAtSource(params.id!)),
     route("GET /api/responsibility/:kind/:id/badge", ({ params }) => new ResponsibilitySnapshot(service).badge(params.kind, params.id)),
     route("GET /api/responsibility/:kind/:id/deliveries", ({ params }) => new ResponsibilitySnapshot(service).deliveries(params.kind, params.id)),
+    route("GET /api/responsibility/:kind/:id/deliveries/:resultId/images", ({ params }) =>
+      new ResponsibilitySnapshot(service).deliveryImages(params.kind, params.id, params.resultId)),
     route("GET /api/responsibility/:kind/:id", ({ params, query }) => {
       const view = new ResponsibilitySnapshot(service).view(params.kind, params.id);
       if (query.get("interactions") === "1") view.interactions = service.bots.responsibilityInteractions(params.kind, params.id,

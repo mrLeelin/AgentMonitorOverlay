@@ -125,12 +125,19 @@ export function personsMessage(item: SessionItem | undefined): boolean {
   return item?.type === "user" && (item.raw?.method !== "user/inbox" || item.fromPerson === true);
 }
 
+export function workerReport(item: SessionItem | undefined): boolean {
+  return item?.type === "user" && !personsMessage(item) && item.messagePurpose === "notification" &&
+    item.communication?.kind === "report" && !!item.reportSources?.length;
+}
+
 /**
  * Where a message taken in but never read goes when its turn or process is gone (2026-11-17): the person's becomes
  * 没送到 (or goes on as the next turn, Codex), an inbox one goes back to the inbox — held, sent again by its rules (not
  * while the person has stopped the session), and after a restart too.
  */
 export function unreadDelivery(item: UserItem): "unsent" | "held" {
+  // A disconnected Codex report may have reached its lead. Only an observed empty interrupted turn can retry it.
+  if (item.raw?.runtime === "codex" && workerReport(item)) return "unsent";
   return personsMessage(item) ? "unsent" : "held";
 }
 

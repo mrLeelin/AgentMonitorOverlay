@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { TaskAcceptanceCheck, TaskResult, TaskTestScope } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { normalizeOwnedPaths } from "../taskplans/ownership.js";
+import { normalizeOwnedPaths } from "../../store/task-ownership.js";
 
 const evidenceText = z.string().trim().min(1).max(1000);
 const testEvidence = z.object({

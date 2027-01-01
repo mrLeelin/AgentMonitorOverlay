@@ -16,6 +16,8 @@ export interface LiveOptions<T> {
   reloadOn?: (event: HostEvent) => boolean;
   /** Coalesces the reloads asked for by `reloadOn` (a turn updating several sessions), in ms. */
   reloadDelay?: number;
+  /** Busy feeds use a fixed window and at most one follow-up read during an outstanding request. */
+  reloadStrategy?: "debounce" | "throttle";
   /** Includes the coalescing interval. A superseded response must not re-enable actions on stale data. */
   onLoading?: (loading: boolean) => void;
   onError?: (err: unknown) => void;
@@ -37,11 +39,18 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
   let seq = 0;
   let missed: HostEvent[] | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let queued = false;
+  const settled = () => {
+    if (!live || timer || missed) return;
+    if (queued) timer = setTimeout(load, options().reloadDelay);
+    else options().onLoading?.(false);
+  };
   const load = () => {
     const fetcher = options().load;
     if (!live || !fetcher) return;
     if (timer) clearTimeout(timer);
     timer = null;
+    queued = false;
     options().onLoading?.(true);
     const mine = ++seq;
     missed = [];
@@ -52,24 +61,28 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
         missed = null;
         const apply = options().onEvent;
         update(() => (apply ? events.reduce(apply, loaded) : loaded));
-        if (!timer) options().onLoading?.(false);
+        settled();
       },
       (err: unknown) => {
         if (!live || mine !== seq) return;
         missed = null;
         options().onError?.(err);
-        if (!timer) options().onLoading?.(false);
+        settled();
       },
     );
   };
   const off = onHostEvent((e) => {
-    const { onEvent, reloadOn, reloadDelay } = options();
+    const { onEvent, reloadOn, reloadDelay, reloadStrategy } = options();
     if (onEvent) {
       missed?.push(e);
       update((cur) => onEvent(cur, e));
     }
     if (reloadOn?.(e)) {
       if (!reloadDelay) return load();
+      if (reloadStrategy === "throttle") {
+        if (timer) return;
+        if (missed) { queued = true; return; }
+      }
       options().onLoading?.(true);
       if (timer) clearTimeout(timer);
       timer = setTimeout(load, reloadDelay);
@@ -78,7 +91,11 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
   const offReconnect = onHostReconnect(load);
   load();
   return {
-    reload: load,
+    reload() {
+      // An interval shorter than the round-trip time must not invalidate every response.
+      if (options().reloadStrategy === "throttle" && missed) queued = true;
+      else load();
+    },
     stop() {
       live = false;
       if (timer) clearTimeout(timer);

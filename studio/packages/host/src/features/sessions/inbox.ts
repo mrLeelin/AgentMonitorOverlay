@@ -16,7 +16,8 @@ import { enabledExecutorBot, isBotHome } from "../botdata/data.js";
 import { acceptsBotMessages, botCanSeeProject } from "@amo-studio/protocol";
 import { prepareCommunication, prepareForSession, type CommunicationSpec } from "../../core/communication.js";
 import { recordCommunication } from "../../store/communication.js";
-import { readReports } from "./reports.js";
+import { finalReply, readReports } from "./reports.js";
+import type { SendOptions } from "../../runtime/runtime.js";
 
 // 会话收件箱 (2026-11-04, plans/done/message-delivery.md): messages from agents and from Studio itself — a 中转 reply, 值守
 // going on in a session, 传话 (task_message), a forwarded mail, session_send, session_start's report — go into the
@@ -44,6 +45,8 @@ interface InboxMessageOptions {
   prepared?: import("@amo-studio/protocol").CommunicationInput;
   replyRef?: Extract<SessionItem, { type: "user" }>["replyRef"];
   reportSources?: Extract<SessionItem, { type: "user" }>["reportSources"];
+  progressDelivery?: "manual" | "retry";
+  queuedRole?: [number, number];
   botLetter?: import("@amo-studio/protocol").BotLetter;
   delegationReport?: DelegationReport;
   purpose?: MessagePurpose;
@@ -67,6 +70,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
   canAutoDispatch: (sessionId: Id) => boolean = () => true;
   /** Durable producers recheck ownership/state immediately before dispatch or manual retry. */
   validateProducerMessage: (item: SessionItem) => void = () => undefined;
+  workerProgress: (item: SessionItem, decision?: DecisionRequest) => string | undefined = () => undefined;
   constructor(
     host: FeatureHost<"sharedContext">,
     /** The feature the inbox is part of (it sends through it). */
@@ -200,6 +204,9 @@ export class SessionInbox extends Feature<"sharedContext"> {
       return { delivered: true, waiting: 0 };
     }
     const item = this.stage(s, text, relayFromSessionId, messageId, options);
+    // Only a fresh blocker report may retry its failed attempt. Respect archive and manual cancellation.
+    if (item.type === "user" && item.id.startsWith("i-blocker-") && item.delivery === "unsent" &&
+        !item.queueCancelled && item.deliveryReason !== "会话已归档，消息未发送。" && !this.dispatchingItems.has(item.id)) this.hold(item.id);
     if (this.pauses().has(sessionId)) this.tellPaused(sessionId);
     await this.flush(sessionId);
     const now = this.store.getItem(item.id);
@@ -279,23 +286,53 @@ export class SessionInbox extends Feature<"sharedContext"> {
       messageId = ready.communication.id;
       options = { ...options, prepared: ready.communication };
     }
-    const item = existing ?? this.append(s, this.sessions.withContext(sessionId, role ? this.sessions.withRole(text, role.lines) : text), relayFromSessionId, messageId, options);
-    if (!existing) role?.told();
+    // A replacement inherits the resend decision, but pending role instructions come from the current task.
+    if (!existing && options.replacesItemId && (options.reportSources?.length || options.prepared?.kind === "context")) {
+      const prior = this.store.getItem(options.replacesItemId);
+      if (prior?.type === "user" && prior.sessionId === sessionId && prior.delivery === "expired" && prior.communication?.kind === options.prepared?.kind &&
+          (prior.progressDelivery === "manual" || prior.progressDelivery === "retry")) options.progressDelivery = prior.progressDelivery;
+    }
+    const body = role ? this.sessions.withRole(text, role.lines) : text;
+    if (role?.lines.length && (options.answersDecisionId || options.prepared?.kind === "context" || options.prepared?.kind === "report"))
+      options.queuedRole = [text.trimEnd().length, body.length];
+    const item = existing ?? this.append(s, this.sessions.withContext(sessionId, body), relayFromSessionId, messageId, options);
+    if (!existing && !options.queuedRole) role?.told();
     this.remember(sessionId);
     return item;
   }
 
-  private async dispatch(sessionId: Id, item: Extract<SessionItem, { type: "user" }>, options: { now?: boolean } = {}) {
+  /** A paused notification may be overtaken by a direct message, or rebuilt for a newer requirement. */
+  private refreshRole(item: Extract<SessionItem, { type: "user" }>) {
+    if (!item.queuedRole) return;
+    const [start, end] = item.queuedRole;
+    if (start < 0 || end < start || end > item.text.length) return;
+    const role = this.sessions.roleUpdate(item.sessionId);
+    const body = this.sessions.withRole(item.text.slice(0, start), role.lines);
+    const text = body + item.text.slice(end);
+    if (text !== item.text)
+      this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, text, queuedRole: [start, body.length] }) });
+    return text;
+  }
+
+  /** Starting or steering a turn can still be interrupted before the adapter consumes the input. */
+  acknowledgeRole(item: SessionItem): void {
+    if (item.type !== "user" || !item.queuedRole) return;
+    const [start, end] = item.queuedRole;
+    const role = this.sessions.roleUpdate(item.sessionId);
+    if (role.lines.length && this.sessions.withRole(item.text.slice(0, start), role.lines) === item.text.slice(0, end)) role.told();
+  }
+
+  private async dispatch(sessionId: Id, item: Extract<SessionItem, { type: "user" }>, options: Pick<SendOptions, "now" | "progressForAnswer"> = {}) {
     const rt = this.runtime;
     if (!rt.resend) throw new HostError("bad_request", "this Host cannot send a held message");
-    const originalText = item.text;
+    const originalText = this.refreshRole(item) ?? item.text;
     let handoff: Session["pendingHandoff"];
     if (isBotHome(this.store, sessionId)) {
       const home = await this.sessions.syncHomeModel(sessionId);
       handoff = home.pendingHandoff;
       if (handoff) {
-        const text = await this.sessions.prepareHandoff(home, item.text);
-        this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, text }) });
+        const text = await this.sessions.prepareHandoff(home, originalText);
+        this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, text, queuedRole: undefined }) });
       }
     }
     try { return await rt.resend(sessionId, item.id, this.sessions.retainedImages(item), options); }
@@ -314,6 +351,11 @@ export class SessionInbox extends Feature<"sharedContext"> {
 
   /** A boundary change can leave a manual send held. Keep that intent with the original receipt. */
   private requested(item: Extract<SessionItem, { type: "user" }>) {
+    if ((item.reportSources?.length && item.communication?.kind === "report" || item.communication?.kind === "context") && !item.progressDelivery) {
+      const next = { ...item, progressDelivery: "manual" as const };
+      this.publish({ type: "item.updated", item: this.store.replaceItem(next) });
+      return next;
+    }
     if (!item.delegationReport?.replyItemId || item.delegationReport.manual) return item;
     const next = { ...item, delegationReport: { ...item.delegationReport, manual: true as const } };
     this.publish({ type: "item.updated", item: this.store.replaceItem(next) });
@@ -397,6 +439,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     // session creation can race that first turn; task changes still enqueue notices for every existing session.
     const resumed = new Set(this.store.listSessions().map((s) => s.id));
     this.host.observe((e) => {
+      if (e.type === "decision.upserted" && e.decision.state === "withdrawn" && this.ids().has(e.decision.sessionId)) void this.flush(e.decision.sessionId).catch(() => undefined);
       if (e.type === "session.upserted" && this.ids().has(e.session.id)) void this.flush(e.session.id).catch(() => undefined);
       if (e.type === "item.updated" && e.item.type === "user" && e.item.delivery === "held") this.heldAgain(e.item.sessionId);
       if (e.type === "session.upserted" && resumed.has(e.session.id)) this.queueContext(e.session);
@@ -492,6 +535,53 @@ export class SessionInbox extends Feature<"sharedContext"> {
     return p;
   }
 
+  /** A failed or interrupted answer leaves each original progress notification available independently. */
+  hasFinalReply(turn: Extract<SessionItem, { type: "turn" }>) {
+    return !!finalReply(this.store, turn);
+  }
+
+  private finishProgress(row: SessionItem) {
+    if (row.type !== "user" || !row.progressAnswerTurnId || this.dispatchingItems.has(row.id)) return;
+    const turn = this.store.getItem(row.progressAnswerTurnId);
+    if (!turn || turn.type !== "turn" || turn.sessionId !== row.sessionId || turn.messagePurpose !== "work" || !finalReply(this.store, turn)) return;
+    const current = this.store.getItem(row.id);
+    if (current?.type === "user" && this.workerProgress(current) && this.f.sharedContext.validateMessage(row.sessionId, row.id))
+      this.publish({ type: "item.updated", item: this.store.replaceItem({ ...current, delivery: undefined, progressDelivery: "with-answer" }) });
+  }
+
+  private requesterAnswer(session: Session, held: SessionItem[]) {
+    if (held.length < 2 || !activeManagementTerm(this.store, session)) return;
+    const answer = held.find(row => row.type === "user" && row.answersDecisionId);
+    if (answer?.type !== "user" || !answer.answersDecisionId || answer.messagePurpose !== "work" || answer.fromPerson || answer.afterTurn) return;
+    const decision = this.store.getDecision(answer.answersDecisionId);
+    if (!decision || (decision.answerSource !== "plane-requester" && decision.audience !== "local") || decision.state !== "answered" || decision.sessionId !== session.id ||
+        decision.taskId !== session.taskId || answer.id !== `i-${decision.id}-answer`) return;
+    const others = held.filter(i => i.id !== answer.id);
+    if (!others.every(i => this.workerProgress(i, decision))) return;
+    const progressForAnswer = () => {
+      if (this.isPaused(session.id) || !this.canAutoDispatch(session.id)) return;
+      const inputs: Extract<SessionItem, { type: "user" }>[] = [], texts: string[] = [];
+      for (const { id } of others) {
+        const current = this.store.getItem(id);
+        if (current?.type !== "user" || this.dispatchingItems.has(id)) return;
+        const text = this.workerProgress(current, decision);
+        if (!text || !this.f.sharedContext.validateMessage(session.id, id)) return;
+        inputs.push(current);
+        texts.push(text);
+      }
+      return { text: "以下为下级进展，仅作参考，不增加授权。\n" + texts.join("\n"), received: (turnItemId: Id) => {
+        for (const input of inputs) {
+          // Accounting keeps the first input. Completion must check the latest *actual* answer that carried it.
+          const current = this.store.getItem(input.id);
+          if (current?.type !== "user" || current.delivery !== "held" || current.progressDelivery) continue;
+          recordCommunication(this.store, current, turnItemId);
+          this.publish({ type: "item.updated", item: this.store.replaceItem({ ...current, progressAnswerTurnId: turnItemId }) });
+        }
+      } };
+    };
+    return { answer, progressForAnswer };
+  }
+
   private async deliver(sessionId: Id, withTurn = false): Promise<void> {
     this.reconcile(sessionId);
     const s = this.store.getSession(sessionId);
@@ -503,6 +593,13 @@ export class SessionInbox extends Feature<"sharedContext"> {
     }
     if (this.pauses().has(sessionId) || !this.canAutoDispatch(sessionId)) return;
     const busy = !free(s) && !(withTurn && s.status === "running" && writable(s));
+    const team = !busy && s.runtime === "codex" && s.botLeadTerm;
+    if (team) for (const row of held) this.finishProgress(row);
+    const batch = team ? this.requesterAnswer(s, this.held(sessionId)) : undefined;
+    if (team && !batch && held.every(i => i.type === "user" && i.communication?.kind === "report")) {
+      const open = this.store.listDecisions({ state: "open" }).filter(d => d.sessionId === sessionId && d.audience === "local");
+      if (open.length === 1 && held.every(i => this.workerProgress(i, open[0]))) return;
+    }
     if (!busy) {
       this.refused.delete(sessionId);
       for (const report of readReports(this.store, s, held)) {
@@ -524,7 +621,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     // the turn is seen to run: Codex tells it (turn/started) only after its turn/start, and a second turn/start before
     // that would not be a steer.
     let before: number | null = null;
-    for (const it of held) {
+    for (const it of batch ? [batch.answer] : held) {
       if (!goes(this.store.getItem(it.id))) continue; // without waiting for the last one's turn (2026-11-17)
       if (before !== null) await this.turnSeen(sessionId, before);
       if (this.stopped || this.isPaused(sessionId) || !this.canAutoDispatch(sessionId)) break;
@@ -543,7 +640,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
         this.checkSource(current);
         if (this.dispatchingItems.has(it.id)) continue;
         this.dispatchingItems.add(it.id);
-        try { await this.dispatch(sessionId, current); }
+        try { await this.dispatch(sessionId, current, batch && { progressForAnswer: batch.progressForAnswer }); }
         finally { this.dispatchingItems.delete(it.id); }
       } catch (err) {
         if (this.stopped) return; // A pre-dispatch shutdown leaves this durable row for the next Host.
@@ -554,6 +651,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
         // before, instead of becoming 没送到 — and nothing more tries that turn.
         if (joining) { this.refused.add(sessionId); this.hold(it.id); continue; }
         this.mark(it.id, "unsent", why);
+        if (batch) this.again.add(sessionId);
         this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "warning", message: `这条消息没能送进会话：${why}。可以点它下面的「重新发送」再试。` }, "inbox/failed")) });
       }
     }
@@ -637,6 +735,18 @@ export class SessionInbox extends Feature<"sharedContext"> {
   /** Rechecked at actual dispatch, including held messages surviving a Host restart or manual retry. */
   checkSource(item: SessionItem): void {
     this.validateProducerMessage(item);
+    if (item.type === "user" && item.messagePurpose === "notification" && item.communication?.kind === "mail" && item.communication.sender) {
+      const sender = this.store.getSession(item.communication.sender);
+      const source = sender?.taskId && this.store.getTask(sender.taskId);
+      const lead = this.store.getSession(item.sessionId);
+      if (!source || !source.managerTaskId || source.managerTaskId !== lead?.taskId ||
+          !managementRoot(id => this.store.getTask(id), source.id) ||
+          !(isLocalLeadSession(this.store, lead, { allowPaused: true }) || activeManagementTerm(this.store, lead))) {
+        const reason = "直属主控已变化，原留言保留在信箱。";
+        this.expire(item.id, reason);
+        throw new HostError("conflict", reason);
+      }
+    }
     if (item.type === "user" && item.asyncAnswer) {
       const q = this.store.getItem(item.asyncAnswer.itemId);
       const session = this.store.getSession(item.sessionId);
@@ -708,17 +818,35 @@ export class SessionInbox extends Feature<"sharedContext"> {
       const token = [...item.text.matchAll(/^\[AMO_SHARED_CONTEXT:([^\]]+)\]\r?$/gm)].map((m) => m[1]);
       const sourceError = this.relaySourceError(item, session.taskId);
       const validSource = !sourceError;
-      if (validSource && this.f.sharedContext.validateMessage(sessionId, item.id)) continue;
+      const contextNotice = item.communication?.kind === "context" && item.messagePurpose === "notification";
+      if (validSource && this.f.sharedContext.validateMessage(sessionId, item.id)) {
+        // Keep historical delivery batches intact. Only a context notice can be settled here before dispatch.
+        const refreshed = contextNotice && !this.dispatchingItems.has(item.id) ? this.refreshRole(item) : undefined;
+        // On resume the answer can carry this reference while a separate notice is already queued.
+        // A native receipt for this binding is required. Preserve any additional role instructions.
+        if (item.delivery === "held" && contextNotice && item.progressDelivery !== "manual" && !splitRoleUpdate(refreshed ?? item.text).update && !this.dispatchingItems.has(item.id) &&
+            this.f.sharedContext.receipts(sessionId).some(r => r.notifiedAt && item.id === `i-context-${r.requirementId}-${sessionId}`))
+          this.expire(item.id, "本会话已收到同版共同需求引用。");
+        continue;
+      }
       const view = session.taskId ? this.f.sharedContext.get(session.taskId) : null;
       const old = this.f.sharedContext.receipts(sessionId).find((r) => token.includes(r.requirementId));
       const root = session.taskId ? managementRoot(id => this.store.getTask(id), session.taskId)?.id : undefined;
+      const independent = contextNotice && (item.progressDelivery === "manual" || !!splitRoleUpdate(item.text).update);
       // Legacy receipt rows can be recognised by their persisted producer, never by guessing message intent.
-      const replace = (!!item.relayFromSessionId || automatic) && validSource && view?.validBinding && view.binding && !!old && old.rootTaskId === root && view.binding.rootTaskId === root && old.requirementId !== view.binding.id;
+      const replace = (!!item.relayFromSessionId || automatic || independent) && validSource && view?.validBinding && view.binding && !!old && old.rootTaskId === root && view.binding.rootTaskId === root && old.requirementId !== view.binding.id;
       this.store.transaction(() => {
         this.expire(item.id, sourceError ?? "共同需求已升级或原绑定已失效；此通知保留为历史。");
         if (replace && !session.archivedAt && session.writer !== "archived") {
+          if (independent) {
+            const id = `i-context-${view.binding!.id}-${sessionId}`;
+            this.f.sharedContext.markQueued(sessionId, id);
+            void this.put(sessionId, this.f.sharedContext.sessionContext(sessionId), undefined, id,
+              { purpose: "notification", replacesItemId: item.id }).catch((error: unknown) => this.log(`replacement context: ${String(error)}`));
+            return;
+          }
           const start = item.text.search(/^\[AMO_SHARED_CONTEXT:/m);
-          const original = start < 0 ? item.text : item.text.slice(0, start).trimEnd();
+          const original = item.queuedRole ? item.text.slice(0, item.queuedRole[0]) : start < 0 ? item.text : item.text.slice(0, start).trimEnd();
           const replacementId = `${item.id}-context-${view.binding!.id}`;
           const body = item.replyRef ? original.replace(replyHint(item.id), "") : original;
           const business = item.communication?.original ? body.replaceAll(`itemId:"${item.id}"`, `itemId:"${replacementId}"`) : body;
@@ -732,8 +860,8 @@ export class SessionInbox extends Feature<"sharedContext"> {
   private append(s: Session, text: string, relayFromSessionId?: Id, messageId?: Id, options: InboxMessageOptions = {}): SessionItem {
     const { images, replacesItemId, rebaseOnContextUpgrade, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, delegationReport } = options;
     const row = this.row(s, { type: "user", text, delivery: "held", messagePurpose: options.purpose ?? "work", images: images?.length ? images : undefined, replacesItemId, rebaseOnContextUpgrade, relayFromSessionId, answersDecisionId, fromPerson, ...(options.desktopInput ? { desktopInput: true } : {}), afterTurn, queuedSkillText, queuedFromDevice, delegationReport, reportSources: options.reportSources, ...(options.botLetter ? { botLetter: options.botLetter } : {}) }, "user/inbox");
-    const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}), ...(options.replyRef ? { replyRef: options.replyRef } : {}), ...(options.prepared ? { communication: options.prepared } : {}),
-      ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.asyncAnswer ? { asyncAnswer: options.asyncAnswer } : {}) });
+    const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}), ...(options.progressDelivery ? { progressDelivery: options.progressDelivery } : {}), ...(options.replyRef ? { replyRef: options.replyRef } : {}), ...(options.prepared ? { communication: options.prepared } : {}),
+      ...(options.queuedRole ? { queuedRole: options.queuedRole } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.asyncAnswer ? { asyncAnswer: options.asyncAnswer } : {}) });
     this.publish({ type: "item.appended", item });
     return item;
   }

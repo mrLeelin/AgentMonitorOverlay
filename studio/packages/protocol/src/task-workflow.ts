@@ -72,6 +72,10 @@ export interface OrderUnityCandidate {
   method: string;
   file: string;
   state: "pending" | "passed" | "failed" | "blocked" | "deferred";
+  /** Persists a failed check across escalation. Environmental holds and duplicate submissions have no failure. */
+  failure?: "test" | "fixture" | "review";
+  /** Only a lead's explicit start may release an automatic retry hold on this pin. */
+  manualStart?: true;
   pin?: { branch: string; local: string; target: string; commit: string; remote: boolean };
   retryable?: true;
   retryOf?: Id;

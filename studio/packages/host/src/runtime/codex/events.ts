@@ -470,6 +470,8 @@ export class CodexEvents {
         if (sent) {
           st.sent.delete(clientId as string);
           this.core.messagePurposeConsumed(s.id, sent.itemId);
+          const turn = sent.received && st.activeTurnId === turnId && this.turnItemId(s.id, turnId);
+          if (turn) sent.received?.(turn);
           this.core.updateItem(sent.itemId, (it) => (it.type === "user" ? { ...withDelivery(it, undefined), raw: { runtime: "codex", method: it.raw?.method ?? method, turnId, itemId: item.id } } : it));
           const row = this.core.store.getItem(sent.itemId);
           if (row?.type === "user") {

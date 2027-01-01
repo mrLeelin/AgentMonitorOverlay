@@ -448,8 +448,9 @@ function cardBots(task: Task, botsById: ReadonlyMap<string, StudioBot>) {
   const primary = owner ?? members[0];
   if (!primary) return null;
   const role = owner ? "负责" : "协作";
-  const detail = [owner && `${role}：${owner.name}`, members.length > 0 && `协作：${members.map(bot => bot.name).join("、")}`].filter(Boolean).join("\n");
-  return { owner, primary, role, members, detail } as const;
+  const removed = !!owner && !!task.holderRemoved;
+  const detail = [owner && `${removed ? "原负责人" : role}：${owner.name}`, members.length > 0 && `协作：${members.map(bot => bot.name).join("、")}`].filter(Boolean).join("\n");
+  return { owner, primary, role, members, detail, removed } as const;
 }
 
 type CardTeam = NonNullable<ReturnType<typeof cardBots>>;
@@ -473,7 +474,7 @@ function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
   return <>
     <button type="button" className="card-bots" data-role={role} data-testid="card-bots" {...rosterTrigger(panelId)}
       aria-label={`查看任务机器人，${detail}`}>
-      <BotAvatar botId={primary.id} name={primary.name} avatar={primary.avatar} size={16} />
+      <BotAvatar botId={team.removed ? null : primary.id} name={primary.name} avatar={primary.avatar} size={16} />
       <span className="card-bot-name">{primary.name}</span>
       {!owner && members.length > 1 && <span className="card-bot-more">+{members.length - 1}</span>}
       <BotRoleIcon role={role} />
@@ -483,9 +484,9 @@ function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
       {open && (owner ? [owner, ...members] : members).map(bot => {
         const memberRole = bot.id === primary.id ? role : "协作";
         return <span key={bot.id} className="card-bot-row">
-          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={24} />
+          <BotAvatar botId={team.removed && bot === owner ? null : bot.id} name={bot.name} avatar={bot.avatar} size={24} />
           <span>{bot.name}</span>
-          <span><BotRoleIcon role={memberRole} />{memberRole}</span>
+          <span><BotRoleIcon role={memberRole} />{team.removed && bot === owner ? "原负责人" : memberRole}</span>
         </span>;
       })}
     </span>
@@ -646,7 +647,9 @@ function TaskCard({
       )}
       {title}
       <span className="card-status">
-        {leadSummary ? (
+        {task.holderRemoved && task.column !== "done" ? (
+          <span className="holder-mark" title="原负责人已删除，任务和历史记录已保留">{task.column === "review" ? "待验收 · 原负责人已删除" : "待接手"}</span>
+        ) : leadSummary ? (
           <>
             <span className={`dot lead-tone-${leadSummary.headline.tone}${leadSummary.headline.pulse ? " is-running" : ""}`} aria-hidden="true" />
             <span className={`lead-headline-text tone-${leadSummary.headline.tone}`}>{leadSummary.headline.text}</span>

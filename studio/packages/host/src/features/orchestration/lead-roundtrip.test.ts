@@ -70,7 +70,7 @@ it.each(["report", "preview-ended", "preview", "strict", "cached", "unrelated", 
         return append(item);
       });
     } else if (path !== "report") {
-      await call(worker.id, "mailbox_send", { toTaskId: root, text: "阶段预览，尚未交付" });
+      await call(worker.id, "mailbox_send", { toTaskId: root, purpose: "blocker", text: "需要协调，尚未交付" });
       await wait(() => leads === 2 && main(root)?.status === (path === "preview-ended" ? "idle" : "running"));
     }
     const result = await call(worker.id, "task_submit_result", delivery);

@@ -11,13 +11,15 @@ import { TaskModelPill } from "../lib/TaskModels.js";
 import { showToast } from "../lib/toast.js";
 
 /** Freeze the recipient the person actually saw. A different destination requires a new preview and another click. */
-export function DeliveryReturn({ link, taskId, resultId, version, profiles, quick, pending, setPending, disabled, onCancel, onReturned }: {
+export function DeliveryReturn({ link, taskId, resultId, version, profiles, quick, pending, setPending, disabled, onCancel, onReturned, initial }: {
   link: HostLink; taskId: string; resultId: string; version: number; profiles: readonly ModelProfile[];
   quick?: boolean; disabled?: boolean; pending: boolean; setPending(value: boolean): void; onCancel(): void; onReturned(): void;
+  initial?: {text:string;attachments?:string[]};
 }) {
   const [target, setTarget] = useState<DeliveryReturnTarget>();
   const [reload, setReload] = useState(0);
-  const [review, setReview] = useState("");
+  const [review, setReview] = useState(initial?.text??"");
+  const [editing,edit]=useState(!initial);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
   const [imageError, setImageError] = useState("");
@@ -26,6 +28,11 @@ export function DeliveryReturn({ link, taskId, resultId, version, profiles, quic
   const input = useRef<HTMLInputElement>(null);
   const fieldId = useId();
   const attach = useAttachments(link);
+  useEffect(()=>{
+    if (initial?.attachments?.length) attach.restore({files:[],refs:[],images:initial.attachments.map((id,i)=>({
+      id,key:id,name:"图片 "+(i+1),preview:"",state:"ready",
+    }))});
+  },[]);
   useEffect(() => {
     let active = true;
     setTarget(undefined);
@@ -91,21 +98,24 @@ export function DeliveryReturn({ link, taskId, resultId, version, profiles, quic
             {target.bot && <span className="root-review-identity"><BotAvatar botId={target.bot.id} name={target.bot.name} avatar={target.bot.avatar} size={18}/>{target.bot.name}</span>}
             <TaskModelPill model={modelBadge(target.model, profiles)}/>
           </div>
-          <span>{target.title}{!target.lead && target.sessionTitle && target.sessionTitle !== target.title && " · " + target.sessionTitle}</span>
-          <span className="dim">{target.project} · {target.cwd}</span>
+          {initial ? <details><summary>{target.project} · 查看任务和工作目录</summary><div>{target.title}</div><div>{target.cwd}</div></details> : <>
+            <span>{target.title}{!target.lead && target.sessionTitle && target.sessionTitle !== target.title && " · " + target.sessionTitle}</span>
+            <span className="dim">{target.project} · {target.cwd}</span>
+          </>}
           {target.paused && <span>会话已暂停，恢复后处理修改要求。</span>}
         </>}
     </div>
     <AttachTray attach={attach} disabled={pending}/>
     {imageError && <span className="root-delivery-field-error" role="alert">{imageError}</span>}
     <div className={quick ? "root-delivery-quick-row" : "root-review-action-row"}>
-      <label htmlFor={fieldId} className="sr-only">第 {version} 版退回原因</label>
-      {quick ? <input id={fieldId} ref={input} autoFocus type="text" className="field root-delivery-quick-input" value={review}
+      {editing && <label htmlFor={fieldId} className="sr-only">第 {version} 版退回原因</label>}
+      {!editing ? <button className="link-btn" type="button" disabled={pending} onClick={()=>edit(true)}>编辑修改意见</button> :
+        quick && !initial ? <input id={fieldId} ref={input} autoFocus type="text" className="field root-delivery-quick-input" value={review}
         maxLength={6000} disabled={pending} placeholder="写明需要修改的地方" aria-invalid={!!error}
         onChange={e => { setReview(e.target.value); setError(""); }} data-testid="root-delivery-quick-reason"/>
-        : <textarea id={fieldId} className="field" rows={2} maxLength={20_000} autoFocus value={review} disabled={pending}
+        : <textarea id={fieldId} className="field" rows={2} maxLength={20_000} autoFocus={!initial} value={review} disabled={pending}
           onChange={e => { setReview(e.target.value); setError(""); }} placeholder="写明需要修改的地方" data-testid="root-delivery-modal-reason"/>}
-      {target && !target.team && <>
+      {target && !target.team && editing && <>
         <input hidden type="file" multiple ref={picker} data-testid="delivery-return-images" accept={ATTACHMENT_MIMES.join(",")}
           onChange={event => { add([...event.target.files ?? []]); event.target.value = ""; }}/>
         <button type="button" className="btn-ghost small" disabled={pending || attach.images.length >= 10} onClick={() => picker.current?.click()}><ImagePlus size={14}/>添加图片</button>
@@ -118,5 +128,20 @@ export function DeliveryReturn({ link, taskId, resultId, version, profiles, quic
       </button>
     </div>
     {error && <p className="root-delivery-field-error" role="alert">{error}</p>}
+  </div>;
+}
+
+/** Keep the human review on its actual delivery version. The chat message only supplies a draft. */
+export function ConversationReturn({link,taskId,resultId,version,profiles,text,attachments,onChanged}:{
+  link:HostLink;taskId:string;resultId:string;version:number;profiles:readonly ModelProfile[];
+  text:string;attachments?:string[];onChanged():void;
+}) {
+  const [pending,setPending]=useState(false);
+  const [editing,edit]=useState(true);
+  if (!editing) return <button className="link-btn" type="button" onClick={()=>edit(true)}>用这条意见修改第 {version} 版</button>;
+  return <div className="chat-return" data-testid="chat-return">
+    <DeliveryReturn key={resultId} quick link={link} taskId={taskId} resultId={resultId} version={version} profiles={profiles}
+      initial={{text,attachments}} pending={pending} setPending={setPending} onCancel={()=>edit(false)}
+      onReturned={()=>{ edit(false); onChanged(); }}/>
   </div>;
 }

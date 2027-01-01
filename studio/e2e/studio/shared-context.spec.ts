@@ -83,11 +83,16 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await settled(workerSession.id);
   await adopt(worker.id, workerSession.id, basis1);
 
-  // Publishing did not upgrade either task; the lead now selects only the active implementation.
+  // Upgrading only the dependent now fails atomically, before either delivery can be invalidated.
   const basis2 = { contextId: v1.id, version: 2 };
-  await studio.api("POST", "/api/shared-context/apply", { sessionId: root.session.id, ...basis2, taskIds: [worker.id] });
+  await expect(studio.api("POST", "/api/shared-context/apply", { sessionId: root.session.id, ...basis2, taskIds: [worker.id] })).rejects.toThrow(/409.*前置任务/);
+  expect((await context(worker.id)).binding?.version).toBe(1);
   expect((await context(assets.id)).binding?.version).toBe(1);
   expect((await studio.api<TaskWorkflow>("GET", `/api/tasks/${assets.id}/workflow`)).results.at(-1)?.state).toBe("accepted");
+  await studio.api("PATCH", `/api/tasks/${assets.id}`, { column: "doing" });
+  await studio.api("POST", "/api/shared-context/apply", { sessionId: root.session.id, ...basis2, taskIds: [assets.id, worker.id] });
+  expect((await context(assets.id)).binding?.version).toBe(2);
+  expect((await context(worker.id)).binding?.version).toBe(2);
   await studio.api("PUT", `/api/tasks/${root.task.id}/canvas`, { onCanvas: true });
   const canvas = await studio.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
   const positions: Record<string, { x: number; y: number }> = { [root.task.id]: { x: 310, y: 30 }, [assets.id]: { x: 70, y: 300 }, [worker.id]: { x: 560, y: 300 } };
@@ -110,11 +115,9 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await screenshot(app, "studio", "shared-context-update-pending-dark", page);
   await page.evaluate(() => { localStorage.setItem("amo.theme", "light"); window.dispatchEvent(new StorageEvent("storage", { key: "amo.theme" })); });
   await page.getByTestId("task-context").getByRole("button", { name: /关闭/ }).click();
-  // A v1 prerequisite must block v2 continuation even though it is still done/accepted.
+  // The previous acceptance cannot satisfy the new requirement.
   await expect(studio.api("POST", `/api/sessions/${workerSession.id}/messages`, { text: command("context_get") })).rejects.toThrow(/前置任务/);
-  // Explicitly reopen and update the prerequisite, then begin a new worker session with the new result snapshot.
-  await studio.api("PATCH", `/api/tasks/${assets.id}`, { column: "doing" });
-  await studio.api("POST", "/api/shared-context/apply", { sessionId: root.session.id, ...basis2, taskIds: [assets.id] });
+  // Re-accept the prerequisite before starting the next worker session.
   await adopt(assets.id, assetSession.id, basis2);
   const updatedAssetResult = await studio.api<TaskResult>("POST", `/api/tasks/${assets.id}/workflow/submit`, { sessionId: assetSession.id, summary: "5枚与重置资源依据通过", verification: "新增重置按钮，覆盖五枚余额及成功提示清除。", acceptanceChecks: [{ criterion: "五枚余额、重置及成功提示清除", status: "verified", detail: "新增重置按钮，覆盖五枚余额及成功提示清除。" }] });
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: updatedAssetResult.id, accept: true, review: "明确验收新版资源，重新开始依赖工作。" });
@@ -129,7 +132,9 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await expect(studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: old.id, accept: true, review: "尝试直接接受" })).rejects.toThrow(/409|400/);
   expect((await studio.api<TaskWorkflow>("GET", `/api/tasks/${worker.id}/workflow`)).results.at(-1)?.state).toBe("submitted");
   await openTask(root.task);
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByTestId("responsibility-open").click();
+  await page.getByRole("button", { name: "进入主控系统" }).click();
+  await page.getByTestId("responsibility-workflow").click();
   const mismatch = page.getByTestId("workflow-result").filter({ hasText: old.summary });
   await mismatch.locator("summary").first().click();
   await expect(mismatch.getByTestId("workflow-context-basis")).toContainText("1");
@@ -159,6 +164,7 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await accepted.locator("summary").first().click();
   await accepted.scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "shared-context-accepted", page);
+  await page.getByRole("button", { name: "关闭责任链" }).click();
   await page.getByTestId("task-context-toggle").click();
   await page.getByTestId("context-adoption").locator("summary").click();
   await expect(page.getByTestId("context-adoption")).toContainText("投币按钮执行");

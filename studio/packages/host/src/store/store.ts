@@ -32,6 +32,7 @@ const TASK_SELECT = `SELECT t.*, (SELECT value FROM kv WHERE key='task.brief:' |
   CASE WHEN t.lead = 1 AND json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.profileId', '$.options.model', '$.options.effort', '$.options.fast')
     WHEN t.lead = 0 AND json_valid(executor.value) THEN json_extract(executor.value, '$.profileId', '$.options.model', '$.options.effort', '$.options.fast') END AS holder_options,
   lead_term.bot_id AS lead_term_bot_id, lead_term.generation AS lead_term_generation,
+  json_extract(holder.data, '$.deletedAt') AS holder_deleted_at,
   CASE WHEN json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.name') END AS lead_term_name,
   CASE WHEN json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.avatar') END AS lead_term_avatar,
   CASE WHEN json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.profileId') END AS lead_term_profile_id,
@@ -48,6 +49,8 @@ const TASK_SELECT = `SELECT t.*, (SELECT value FROM kv WHERE key='task.brief:' |
   LEFT JOIN kv capabilities ON capabilities.key = '${TASK_CAPABILITIES_PREFIX}' || t.id
   LEFT JOIN kv executor ON executor.key = '${TASK_EXECUTOR_PREFIX}' || t.id
   LEFT JOIN studio_bot_lead_terms lead_term ON lead_term.task_id = t.id AND lead_term.ended_at IS NULL
+  LEFT JOIN studio_bots holder ON holder.id = CASE WHEN t.lead = 1 THEN lead_term.bot_id
+    WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.bot.id') END
   LEFT JOIN kv holder_switch ON holder_switch.key = '${HOLDER_SWITCH_PREFIX}' || t.id
   LEFT JOIN kv route_decline ON route_decline.key = '${ROUTE_DECLINE_KEY}' || t.id
   LEFT JOIN kv completion_archive ON completion_archive.key = '${TASK_COMPLETION_ARCHIVE_PREFIX}' || t.id`;
@@ -756,7 +759,7 @@ export class Store extends DocumentStore {
   /** Queue order (seq) differs from delivery order when the person sends a later item first.
    * Record the choice only on delivery, in the same transaction as the input, for all runtimes. */
   private recordInputRouting(item: Extract<SessionItem, { type: "user" }>): void {
-    if (item.queueCancelled || item.delegationReport?.readInTurn) return;
+    if (item.queueCancelled || item.delegationReport?.readInTurn || item.progressDelivery === "with-answer") return;
     // A held message can have an older seq than the preceding turn. Use delivery order for automatic delegation.
     if (item.fromPerson && !item.delegationReport && !item.communication && !item.asyncAnswer && (!item.messagePurpose || item.messagePurpose === "work")) {
       this.setKv(PERSONAL_INPUT_PREFIX + item.sessionId, JSON.stringify({ id: item.id, seq: this.lastItemSeq(item.sessionId) }));

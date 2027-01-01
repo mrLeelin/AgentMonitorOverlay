@@ -7,7 +7,7 @@ import type { TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 import { FileLinks, viewFile } from "../files/FileLinks.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
-import { Markdown } from "../lib/markdown.js";
+import { InlineImage, Markdown } from "../lib/markdown.js";
 import { Modal } from "../lib/Modal.js";
 import { dismissToast, showError, showToast } from "../lib/toast.js";
 import { scrollToBox } from "../review/highlights.js";
@@ -15,6 +15,7 @@ import { flash } from "./ReplyNav.js";
 import { RootDeliveryArtifacts } from "./RootDeliveryArtifacts.js";
 import { showDeliveryReviews } from "./responsibilityNavigation.js";
 import { RootDeliveryNotice, RootDeliveryReviewDialog, useRootDelivery } from "./RootDeliveryReview.js";
+import { ConversationReturn } from "./DeliveryReturn.js";
 import { seenIds, seenKey } from "./deliverySeen.js";
 import "./delivery-inbox.css";
 
@@ -67,12 +68,37 @@ function CardAttachments({ row, link }: { row: Entry; link: HostLink }) {
   return visible ? <RootDeliveryArtifacts result={row} link={link}/> : <div ref={anchor}/>;
 }
 
-function DeliveryCard({ row, link, kind, open, reload, hidden, profiles, locateRef }: {
+function DeliveryImages({row,link,kind,contactId}:{row:Entry;link:HostLink;kind:Props["kind"];contactId:string}) {
+  const anchor=useRef<HTMLDivElement>(null);
+  const [images,setImages]=useState<{alt:string;src:string}[]>([]);
+  useEffect(()=>{
+    let active=true;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting)) return;
+      observer.disconnect();
+      void call(link,"GET /api/responsibility/:kind/:id/deliveries/:resultId/images",{kind,id:contactId,resultId:row.id})
+        .then(found=>{if(active) setImages(found);},()=>{if(active) setImages([]);});
+    },{rootMargin:"240px"});
+    observer.observe(anchor.current!);
+    return ()=>{active=false;observer.disconnect();};
+  },[link,kind,contactId,row.id]);
+  const ws=row.workspaceId??null;
+  return <div ref={anchor} className="dc-images">
+    {!!images.length && <FileLinks link={link} workspaceId={ws} sessionId={row.sessionId} cwd={row.botDelivery?.archiveDirectory??row.cwd}
+      onPreview={target=>viewFile(target,ws,row.sessionId)} onError={showError}>
+      {images.map(({alt,src},index)=><InlineImage key={index} src={src} alt={alt}/>)}
+    </FileLinks>}
+  </div>;
+}
+
+function DeliveryCard({ row, link, kind, contactId, open, reload, hidden, profiles, locateRef }: {
+  contactId:string;
   locateRef?: RefCallback<HTMLElement>;
   profiles: readonly ModelProfile[];
   row: Entry; link: HostLink; kind: Props["kind"]; open(row: Entry, compare?: boolean): void; reload(): void; hidden: boolean;
 }) {
   const view = () => open(row);
+  const images=row.hasImages && <DeliveryImages key={row.id} row={row} link={link} kind={kind} contactId={contactId}/>;
   const compare = row.latest && row.version > 1 && <button type="button" className="dc-compare" onClick={() => open(row,true)}><GitCompareArrows size={15} aria-hidden="true"/>版本对照</button>;
   if (history(row)) return <button ref={locateRef} className="dc-history" type="button" data-testid="delivery-chat-history" data-result-id={row.id} onClick={view}>
     <History size={14}/><span>{row.title}</span>第 {row.version} 版 · {status(row)}<b>查看历史</b></button>;
@@ -85,6 +111,7 @@ function DeliveryCard({ row, link, kind, open, reload, hidden, profiles, locateR
         {row.summary && row.summary !== row.title && <span className="dc-excerpt">{row.summary.replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/\*\*|`/g,"")}</span>}
       </span>
     </button>
+    {images}
     <div className="dc-facts"><Author row={row}/><time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString("zh-CN")}>{new Date(row.createdAt).toLocaleTimeString("zh-CN", { hour:"2-digit", minute:"2-digit", hour12:false })}</time>
       <span className="dc-check" data-complete={!!row.total && row.verified === row.total}>
         {!!row.total && row.verified === row.total && <CheckCircle2 size={14}/>}{row.total ? `已验证 ${row.verified} / ${row.total} 项` : "未列出检查项"}
@@ -101,6 +128,7 @@ function DeliveryCard({ row, link, kind, open, reload, hidden, profiles, locateR
         onPreview={target => viewFile(target, ws, row.sessionId)} onError={text => showToast({ text })}>
         <Markdown source={row.summary}/>
       </FileLinks>
+      {images}
       <CardAttachments row={row} link={link}/>
     </div>
     <footer><span className="dc-check" data-complete={!!row.total && row.verified === row.total}>
@@ -173,7 +201,11 @@ export function useDeliveryTimeline(props: Props) {
     if (!here) return [];
     const reveal = row.id === revealId;
     return [{ id: row.id, at: row.createdAt, turnItemId, reveal,
-      content: <DeliveryCard key={row.id} row={row} profiles={props.profiles} link={link} kind={kind} open={open} reload={reload}
+      ...(row.latest && row.pendingReview && !active && !props.reviewing && kind!=="task" ? {
+        returnDraft:(text:string,attachments?:string[])=><ConversationReturn key={row.id} link={link} taskId={row.taskId} resultId={row.id}
+          version={row.version} profiles={props.profiles} text={text} attachments={attachments} onChanged={reload}/>,
+      } : {}),
+      content: <DeliveryCard key={row.id} row={row} profiles={props.profiles} link={link} kind={kind} contactId={id} open={open} reload={reload}
         locateRef={reveal ? locateRef : undefined} hidden={!!active || !!props.reviewing}/> }];
   }), [rows, kind, id, sessionId, home, link, open, reload, active, props.reviewing, props.profiles, revealId, locateRef]);
   useEffect(() => {

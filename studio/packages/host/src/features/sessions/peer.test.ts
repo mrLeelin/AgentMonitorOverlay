@@ -500,6 +500,62 @@ describe("session_wait", () => {
 });
 
 describe("session_start (开会话)", () => {
+  it("files one independent task in the requested project and leaves the original task alone", async () => {
+    mkdirSync(join(root, "beta"));
+    const beta = store.addWorkspace({ path: join(root, "beta"), name: "beta" });
+    const input = { newTask: true, workspace: beta.name, title: "验收复测", permission: "write", text: "只运行已有测试" };
+    for (const dir of ["Packages", "ProjectSettings", "Assets"]) mkdirSync(join(beta.path, dir));
+    writeFileSync(join(beta.path, "Packages/manifest.json"), '{"dependencies":{}}');
+    writeFileSync(join(beta.path, "ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.0.30f1");
+    store.updateSession(caller.id, { options: { ...caller.options, permission: "full-auto", executionMode: "full" } });
+    const start = (extra = {}) => service.sessions.startPeer(caller.id, { ...input, ...extra });
+    await expect(start()).rejects.toThrow(/本人发起/);
+    await service.sessions.sendMessage(caller.id, "在 beta 新建任务实测 [[slow]]", [], [], { fromPerson: true });
+    await until(() => store.getSession(caller.id)?.status === "running");
+    for (const extra of [{ automatic: true }, { forPerson: true }, { report: true }, { permission: "full" }])
+      await expect(start(extra)).rejects.toThrow(/独立任务/);
+    const tool = amoToolsFor(service, { sessionId: caller.id }).find(t => t.name === "session_start")!;
+    const reply = await tool.run(input);
+    expect(reply.isError, reply.content[0]!.text).not.toBe(true);
+    const { taskId, sessionId } = JSON.parse(reply.content[0]!.text);
+    expect(taskId).not.toBe(task.id);
+    expect(store.getTask(taskId)).toMatchObject({ workspaceId: beta.id, title: input.title });
+    expect(store.getSession(sessionId)).toMatchObject({ taskId, workspaceId: beta.id, kind: "main", options: { permission: "workspace-write" } });
+    expect(store.getSession(sessionId)?.startedBy).toBeFalsy();
+    expect(amoToolsFor(service, { sessionId }).some(t => t.name === "team_unity_verification")).toBe(true);
+    expect(amoToolsFor(service, { sessionId: caller.id }).some(t => t.name === "team_unity_verification")).toBe(false);
+    expect(store.getTask(task.id)?.workspaceId).toBe(alpha.id);
+    await expect(start()).rejects.toThrow(taskId);
+    expect(store.listTasks()).toHaveLength(2);
+    await service.sessions.interrupt(caller.id);
+  });
+
+  it("cannot detach a managed worker or grant write access to a restricted parent", async () => {
+    const input = { newTask: true, workspace: alpha.id, title: "验收", permission: "write", text: "实测" };
+    await service.sessions.sendMessage(caller.id, "新建验收任务 [[slow]]", [], [], { fromPerson: true });
+    await until(() => store.getSession(caller.id)?.status === "running");
+    store.updateSession(caller.id, { options: { ...caller.options, permission: "read-only", executionMode: "read-only" } });
+    await expect(service.sessions.startPeer(caller.id, input)).rejects.toThrow();
+    const manager = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
+    store.updateTask(task.id, { managerTaskId: manager.id });
+    await expect(service.sessions.startPeer(caller.id, { ...input, permission: "read-only" })).rejects.toThrow();
+    expect(store.listTasks()).toHaveLength(2);
+    await service.sessions.interrupt(caller.id);
+  });
+
+  it("keeps independent launches scoped to the person's request and does not grant full access", async () => {
+    const input = { newTask: true, workspace: alpha.id, title: "单独核查", permission: "read-only", text: "核查" };
+    await service.sessions.sendMessage(caller.id, "单独开一个核查任务 [[slow]]", [], [], { fromPerson: true });
+    await until(() => store.getSession(caller.id)?.status === "running");
+    const results = await Promise.allSettled([1, 2].map(() => service.sessions.startPeer(caller.id, input)));
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    const created = results.find(r => r.status === "fulfilled")!.value;
+    expect(created.options.permission).toBe("read-only");
+    expect(store.listTasks()).toHaveLength(2);
+    await expect(service.sessions.startPeer(created.id, input)).rejects.toThrow();
+    await service.sessions.interrupt(caller.id);
+  });
+
   it.each([true, false])("binds the original caller and the report choice before child input (report=%s)", async report => {
     const first = new Map<string, { startedBy?: string | null; reportTo?: string | null }>();
     service.on("event", event => {

@@ -45,7 +45,7 @@ const GUIDE = {
     '主控通用操作见 amo_guide({section:"lead"})，交付见 amo_guide({section:"order-delivery"})。仅共享工程验收按需查 unity-plan（派工）、unity-test（夹具）、unity-visual（画面）、unity-submit（候选）、unity-rework（返工）。',
   ].join("\n"),
   "order-delivery": [
-    '纯只读核对用 permission="read-only" 派发所有执行卡，completionCriteria 每项一行。执行卡按 requiredChecks 逐项提交 requiredId 和原文，旧卡无编号时照原完成标准逐项核对。总交付逐项保留 criterion，不复制下级 requiredId。所有工作树均在批准基准且零改动、各项全部通过时，summary 写明可对外发送的结论，无需 Unity 入口或 reportOnly。[共享实测] 项必须按共享验收流程验证。',
+    '纯只读核对用 permission="read-only" 派发所有执行卡，completionCriteria 每项一行。共享 Unity 只读卡每行以 [静态复核] 或 [共享实测] 开头，phase="review" 必填完成标准。执行卡按 requiredChecks 逐项提交 requiredId 和原文，旧卡无编号时照原完成标准逐项核对。总交付逐项保留 criterion，不复制下级 requiredId。所有工作树均在批准基准且零改动、各项全部通过时，summary 写明可对外发送的结论，无需 Unity 入口或 reportOnly。[共享实测] 项必须按共享验收流程验证。',
     "逐项核对下级证据，失败或漏测优先退回原执行卡。汇总以实际改动为准，向发起人写业务结果和验收步骤，内部路径与日志仅写进验证记录。向本机用户说明本轮改动、可验收目录和步骤。退回后沿原单修改。",
     "验证记录写明环境、实际运行的提交与未提交文件、操作、预期、实测值和未测原因，附已有截图、GIF 或测试记录。直属交付验收完成后用 task_submit_result 的对象参数逐项复用结构化 acceptanceChecks，注明证据或人工验证操作。语法或校验错误在本轮修正并重试，以返回的交付编号为准，用户最终验收。",
     "普通独立工作树如未指定自动复验，在验证记录中补充。" + SELF_TEST_DECLARATION,
@@ -104,11 +104,11 @@ ${TEST_DATA_GUIDANCE}
 
 主控可以读取、分配任务、管理任务和画布、维护 Studio 内的专题文档；不能用 session_start 在主控任务里另开执行会话，具体实现和本地文件修改应分配到执行任务。
 
-- mailbox_send 给直属主控的留言会在主控空闲时自动送入会话，其他留言由人转送或由收件人用 mailbox_read 读取。${MANAGED_REPORTING.managed}
+- 普通留言用 mailbox_read 查看。${MANAGED_REPORTING.managed}
 - decision_request：执行卡不用 task_message 上报。常规技术问题自行解决，合并需要拍板的关联问题，继续未受影响的工作。业务问题先自动交直属主控（给几个选项），只有总主控直接请人拍板。主控用 task_decision_answer 回答，答案自动回原会话。
 - task_workflow：看交付历史和直属待决问题。执行任务做完用 task_submit_result 提交摘要与验证证据，直属主控用 task_review_result 验收或退回；结果和退回意见自动进入对应会话。handoff_submit、普通回复、会话停止都不代替验收。主控须先验收全部直属工作，再提交汇总；总主控核对原始目标再交付。Studio 按本人的验收设置核对本地交付，团队工单保留原业务验收，AI 不能自行通过。
 - session_routes：普通任务会话和 AMO 子会话都能查询本条消息的派工组、行为、渠道、型号、思考强度和 Fast。人用 @派工组 指定本条消息使用的组，未指定时用设置中的默认组。派工组不授予任务管理权限。
-- session_start：在自己的任务里再开一个 AMO 会话，text 写够让它独立开工。${NAMED_DELEGATION}${NO_MODEL_PROCESS}model 可填渠道名、渠道 ID 或渠道/型号。可用 task_plan_models 查询组外渠道和型号，指定的模型不可用时说明原因，不擅自改派。用户未点名时先用 session_routes 查组，有组就按顺序选行为填 route，未命中用 "fallback"，不要另填 model、effort、fast。仅当当前角色明确允许主动协作时，用户直接发起的工作可用 automatic: true 按设置的上限安排只读助手，省略 model、effort、fast，结果自动回报。用户明确要求的委派省略 automatic，无组时可自行选模型。直接选模型时可带 effort、fast。Claude Fast 额外计费，仅在人明确要求时开启。交给 Bot 的行为只供主控派发执行卡。Bot 持卡时沿用持卡模型和权限。workspace 可指定项目，permission 可选 read-only、write、full，不能比你自己的权限更宽。需要每轮回复时带 report: true，后续用 session_send 续发，完成后可用 session_archive 归档自己开的会话。给人自己推进的独立会话用 forPerson: true，不带 report。主控不能在本任务里开执行会话。${MANAGED_COLLAB_GUIDANCE}
+- session_start：默认在本任务开会话。本人明确要求另建独立任务时，普通本地主会话可用 newTask:true，填 workspace、title、permission（read-only 或 write），不带 automatic、report、forPerson，每条本人请求限一张。按回执 taskId 用 session_tree 查看。text 写够让它独立开工。${NAMED_DELEGATION}${NO_MODEL_PROCESS}model 可填渠道名、渠道 ID 或渠道/型号。可用 task_plan_models 查询组外渠道和型号，指定的模型不可用时说明原因，不擅自改派。用户未点名时先用 session_routes 查组，有组就按顺序选行为填 route，未命中用 "fallback"，不要另填 model、effort、fast。仅当当前角色明确允许主动协作时，用户直接发起的工作可用 automatic: true 按设置的上限安排只读助手，省略 model、effort、fast，结果自动回报。用户明确要求的委派省略 automatic，无组时可自行选模型。直接选模型时可带 effort、fast。Claude Fast 额外计费，仅在人明确要求时开启。交给 Bot 的行为只供主控派发执行卡。Bot 持卡时沿用持卡模型和权限。workspace 可指定项目，permission 可选 read-only、write、full，不能比你自己的权限更宽。需要每轮回复时带 report: true，后续用 session_send 续发，完成后可用 session_archive 归档自己开的会话。给人自己推进的独立会话用 forPerson: true，不带 report。主控不能在本任务里开执行会话。${MANAGED_COLLAB_GUIDANCE}
 - 不要直接改别的任务的文件或会话；需要别的任务配合时留言给它（或它的主控）。`,
   lead: `# 主控
 

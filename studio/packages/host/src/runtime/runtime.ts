@@ -91,6 +91,8 @@ export interface SendOptions {
   purpose?: MessagePurpose;
   /** Host-only frozen-input guard, not accepted from HTTP. */
   beforeDispatch?: () => void;
+  /** Recheck held references at dispatch. Only an actual native input echo can bind their receipts. */
+  progressForAnswer?: () => { text: string; received(turnItemId: Id): void } | undefined;
   /** Exact unfinished prerequisites approved by the user in the task's REST start operation. */
   confirmedEarly?: readonly Id[];
   /** Host-only routing fields for a persisted message waiting at a purpose boundary. */
@@ -136,7 +138,7 @@ export interface SessionRuntimeApi {
   setGoal?(sessionId: Id, input: SessionGoalUpdate, beforeDispatch?: () => void): Promise<SessionGoalState>;
   clearGoal?(sessionId: Id): Promise<SessionGoalState>;
   /** Host-owned dispatch guard, rechecked after native asynchronous recovery and immediately before transport. */
-  setDispatchValidation?(validate: (sessionId: Id, itemId: Id) => boolean): void;
+  setDispatchValidation?(validate: (sessionId: Id, itemId: Id) => boolean, consumed?: (item: SessionItem) => void): void;
   setBotContextResolver?(resolve: BotContextResolver): void;
   /** Current execution eligibility can change without expiring a saved message. */
   setLeadTurnCheck?(check: (session: Session, itemId?: Id) => boolean): void;
@@ -269,7 +271,7 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
   checkLeadBoundary: (sessionId: Id) => void = () => undefined;
   checkLeadRestore: (sessionId: Id) => void = (sessionId) => this.checkLeadBoundary(sessionId);
   checkLeadOptions: (sessionId: Id, options: SessionOptions) => void = (sessionId) => this.checkLeadBoundary(sessionId);
-  private context: { task: (taskId: Id) => string; session: (sessionId: Id) => string; goal?: (sessionId: Id) => string; startup?: (taskId: Id) => string; validate: (sessionId: Id, itemId: Id) => boolean; checkStart?: (taskId: Id, freeze: boolean, sessionId?: Id) => void; defer?: (sessionId: Id, text: string, images: readonly Attachment[], options: SendOptions) => Promise<{ mode: SendMode }> } | null = null;
+  private context: { task: (taskId: Id) => string; session: (sessionId: Id) => string; goal?: (sessionId: Id) => string; startup?: (taskId: Id) => string; validate: (sessionId: Id, itemId: Id) => boolean; consumed?: (item: SessionItem) => void; checkStart?: (taskId: Id, freeze: boolean, sessionId?: Id) => void; defer?: (sessionId: Id, text: string, images: readonly Attachment[], options: SendOptions) => Promise<{ mode: SendMode }> } | null = null;
   private readonly purposeBoundaries = new Map<Id, Id>();
   private readonly dispatching = new Map<Id, { purpose: MessagePurpose; done: Promise<void>; exclusive?: boolean }>();
   private readonly goalStopVersions = new Map<Id, number>();
@@ -318,7 +320,7 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
   }
 
   private wireRuntimeChecks(runtime: SessionRuntimeApi): void {
-    if (this.context) runtime.setDispatchValidation?.(this.context.validate);
+    if (this.context) runtime.setDispatchValidation?.(this.context.validate, this.context.consumed);
     if (this.botContextResolver) runtime.setBotContextResolver?.(this.botContextResolver);
     runtime.setLeadTurnCheck?.((session, itemId) => this.reserveLeadWrite(session, itemId));
     runtime.setExecutionValidation?.((sessionId, purpose, confirmedEarly) => this.checkSessionStart(sessionId, purpose, confirmedEarly));
@@ -1055,7 +1057,11 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   private dispatchValidation: ((sessionId: Id, itemId: Id) => boolean) | null = null;
   private executionValidation: ((sessionId: Id, purpose: MessagePurpose, confirmedEarly?: readonly Id[]) => void) | null = null;
   private botContextResolver?: BotContextResolver;
-  setDispatchValidation(validate: (sessionId: Id, itemId: Id) => boolean): void { this.dispatchValidation = validate; }
+  protected consumed?: (item: SessionItem) => void;
+  setDispatchValidation(validate: (sessionId: Id, itemId: Id) => boolean, consumed?: (item: SessionItem) => void): void {
+    this.dispatchValidation = validate;
+    this.consumed = consumed;
+  }
   setExecutionValidation(validate: NonNullable<RuntimeBase["executionValidation"]>): void { this.executionValidation = validate; }
   setBotContextResolver(resolve: BotContextResolver): void { this.botContextResolver = resolve; }
 
@@ -1296,6 +1302,7 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     if (row?.type !== "user" || row.delivery === "expired" || row.sessionId !== sessionId) return;
     const [turn] = this.store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 });
     if (row.communication) recordCommunication(this.store, row, turn?.id);
+    if (row.queuedRole) this.consumed?.(row);
     const purpose = consumeMessagePurpose(this.store, sessionId, row.messagePurpose ?? "work", running, !!turn && !isBotConversationInput(row));
     if (turn?.type === "turn" && turn.messagePurpose !== purpose) this.publish({ type: "item.updated", item: this.store.replaceItem({ ...turn, messagePurpose: purpose }) });
     const session = this.store.getSession(sessionId);

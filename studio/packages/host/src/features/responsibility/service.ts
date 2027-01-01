@@ -4,11 +4,12 @@ import { HostError, sessionMoving } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { contacts, transferContact, type ContactRecord } from "../../store/responsibility.js";
 import { isolatedOrderOwner, isOrderOwnedTask, orderContacts } from "../../store/work-order-identity.js";
-import { deliveryRows } from "../../store/task-results.js";
+import { deliveryPictures, deliveryRows } from "../../store/task-results.js";
 import { leadScopeIssue } from "../../core/bot-lead-access.js";
 import { botsEnabled } from "../botdata/data.js";
 import { leadDependents } from "../orchestration/filing.js";
-import { bindAction, changed, pendingRequests, respond, revision, type ResponseHost } from "./requests.js";
+import { bindAction, changed, respond, revision, type ResponseHost } from "./requests.js";
+import { pendingRequests } from "../../store/pending-requests.js";
 
 export type ResponsibilityHost = FeatureHost<"botLeads" | "bots" | "config" | "orchestration" | "sessions" | "tasks">;
 
@@ -135,7 +136,7 @@ export class ResponsibilitySnapshot {
     return { tasks, broken, sessions, pending, priorWorkspaceSession, projects, record, origin, fallback, local, contact };
   }
 
-  private chain(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id, badge?: Pick<ResponsibilityBadge, "requestKind">): ResponsibilityChain | undefined {
+  private chain(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id, badge?: Pick<ResponsibilityBadge, "requestKind">, originalPost?: Id): ResponsibilityChain | undefined {
     const { store } = this.host;
     const route = this.resolve(root, order, scope, id);
     if (!route) return;
@@ -224,7 +225,9 @@ export class ResponsibilitySnapshot {
           ...(policy && task.column === "done" && latest.state === "delivered" && leadDependents(store, task).length ? { supplement: true } : {}) };
       }
       // Active group coordinators and groups with a policy use GroupWork's preview, one-off confirmation and knowledge checks.
-      const direct = scope !== "group" || this.host.config.featureOn("botGroupWork") && !this.groups.get(id)?.hasPolicy && (!task.lead || task.column !== "doing");
+      const direct = scope !== "group" || this.host.config.featureOn("botGroupWork") && (
+        originalPost ? contact.kind==="group" && contact.postId===originalPost && !record?.transfers?.length && task.column==="doing" :
+        !this.groups.get(id)?.hasPolicy && (!task.lead || task.column !== "doing"));
       if (!badge && !i && !order && !broken && !blocked && direct && task.column !== "todo" && latest?.state !== "submitted" &&
           (!holder || this.canSee(holder.id, [this.projects.get(task.workspaceId)]))) {
         const mains = all.filter(s => !s.archivedAt && !s.parentId && !s.startedBy && s.kind === "main" && s.writer === "workbench" && s.workspaceId === task.workspaceId);
@@ -296,6 +299,13 @@ export class ResponsibilitySnapshot {
     return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  // Image bytes stay out of frequently refreshed lists and group posts. Check
+  // the same contact, workspace and version as the visible card on every load.
+  deliveryImages(kind: string, id: Id, resultId: Id) {
+    const row = this.deliveries(kind, id).find(r => r.id === resultId && r.latest && !r.withdrawn && !r.reopened && r.hasImages);
+    return row ? deliveryPictures(this.host.store, row.taskId, row.id, row.sessionId) : [];
+  }
+
   badge(kind: string, id: Id): ResponsibilityBadge {
     const info: Pick<ResponsibilityBadge, "requestKind"> = {};
     const { chains } = this.read(kind, id, info);
@@ -307,6 +317,19 @@ export class ResponsibilitySnapshot {
 
   view(kind: string, id: Id, badge = false): ResponsibilityView {
     return this.read(kind, id, badge ? {} : undefined);
+  }
+
+  // An automatic supplement is bound to the public input of one original commission.
+  // Never expose this capability through the generic group follow-up route.
+  groupContinuation(groupId: Id, originalPost: Id) {
+    const roots = [...this.candidates("group",groupId)].filter(({task})=>{
+      const origin=this.records.get(task.id)?.origin;
+      return origin?.kind==="group" && origin.id===groupId && origin.postId===originalPost;
+    });
+    if (roots.length!==1) return;
+    const {task,order}=roots[0]!;
+    if (order || !task.holderBot || task.holderSwitch || task.managerTaskId || task.remote) return;
+    return this.chain(task,order,"group",groupId,undefined,originalPost);
   }
 
   private read(kind: string, id: Id, badge?: Pick<ResponsibilityBadge, "requestKind">): ResponsibilityView {

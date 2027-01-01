@@ -96,7 +96,7 @@ test("returns the reviewed independent version with one image to its original se
     await expect(page.getByTestId("delivery-inbox-trigger")).not.toContainText("待验收");
     await expect(page.getByTestId("delivery-inbox-trigger")).toHaveAttribute("data-tone", "seen");
     await expect(page.getByTestId("delivery-inbox-trigger")).toHaveText("交付记录（1）");
-    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveCSS("color", await card.locator(".dc-symbol").evaluate(el => getComputedStyle(el).color));
+    await expect(page.getByTestId("delivery-inbox-trigger")).toHaveCSS("color", await card.locator(".dc-byline > svg").evaluate(el => getComputedStyle(el).color));
     await expect(page.getByTestId("delivery-inbox-trigger")).toHaveAttribute("title", /1 项任务，共 2 版，0 项未读/);
     await expect(page.locator(".bot-nav-work")).toContainText("验收通过");
     await expect(page.locator(".bot-workspace-identity-status")).not.toContainText("待验收");

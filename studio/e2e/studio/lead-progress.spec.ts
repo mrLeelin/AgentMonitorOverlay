@@ -18,6 +18,10 @@ test("lead follows an authentic report back to the submitting session", async ()
     const lead = await create("界面验收主控", "请汇总界面检查结果。");
     await expect.poll(async () => (await items(lead.session)).some(i => i.type === "turn" && i.state === "completed")).toBe(true);
     const worker = await create("补交并推送教程两行，核验四文件发布候选", "检查设置页文字是否完整。", lead.task.id);
+    await expect.poll(async () => (await items(worker.session)).some(i => i.type === "turn" && i.state === "completed")).toBe(true);
+    expect((await items(lead.session)).filter(i => i.type === "turn")).toHaveLength(1);
+    await studio.api("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "设置页文字检查完成", verification: "已核对文字",
+      acceptanceChecks: [{ criterion: "文字完整", status: "verified", detail: "已逐项核对设置页" }] });
     await expect.poll(async () => (await items(lead.session)).some(i => i.type === "user" && i.reportSources?.some(s => s.sessionId === worker.session.id))).toBe(true);
     await page.getByTestId("task-card").filter({ hasText: lead.task.title }).click();
     const source = page.getByTitle(`打开来源会话 · ${worker.task.title}`, { exact: true }).first();
@@ -42,11 +46,10 @@ test("a local lead shows an ongoing preview and keeps the review after the queue
   let studio = await launchStudio({ taskSidebar: false, transcriptView: "standard", mockScript: req => {
     if (req.lastUserText.startsWith("准备预览")) {
       if (req.afterToolOutput) return { kind: "text", text: "预览的离线验证已结束。", waitMs: 8000 };
-      const call = defaultScript({ ...req, lastUserText: `[[mcp: mailbox_send ${JSON.stringify({ toTaskId: managerId, text: milestone })}]]` });
+      const call = defaultScript({ ...req, lastUserText: `[[mcp: mailbox_send ${JSON.stringify({ toTaskId: managerId, purpose: "milestone", text: milestone })}]]` });
       if (call.kind === "function_call") return { ...call, commentary: preview };
     }
     if (req.lastUserText.startsWith(busy)) return { kind: "text", text: "已经安排后续工作。", waitMs: 8000 };
-    if (req.lastUserText.includes(milestone)) return { kind: "text", text: "收到预览，整合测试仍在进行。" };
     return { kind: "text", text: "继续核对这一版的验证记录。" };
   } });
   const { page, app } = studio;
@@ -78,13 +81,14 @@ test("a local lead shows an ongoing preview and keeps the review after the queue
     await expect(popover).toContainText("下级已验收 0/1");
     // Scheme B keeps the chat stream clean: no progress box inside .thread-inner.
     await expect(page.locator(".thread-inner [data-testid='lead-progress']")).toHaveCount(0);
-    await expect.poll(async () => (await items(studio, root.session.id)).filter(i => i.type === "user" && i.messagePurpose === "notification" && i.text.includes(milestone))).toHaveLength(1);
+    expect((await items(studio, root.session.id)).filter(i => i.type === "user" && i.text.includes(milestone))).toHaveLength(0);
     expect(await state(worker.session.id)).toBe("running");
     const workflow = `/api/tasks/${root.task.id}/workflow`;
     expect((await studio.api<TaskWorkflow>("GET", workflow)).results).toHaveLength(0);
     await screenshot(app, "studio", "lead-progress-preview", page);
     await settled(worker.session.id);
     await expect(popover).not.toContainText(preview);
+    expect((await items(studio, root.session.id)).filter(i => i.type === "turn")).toHaveLength(1);
     await settled(root.session.id);
 
     await submitMessage(studio, root.session.id, busy);

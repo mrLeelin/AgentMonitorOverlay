@@ -43,6 +43,7 @@ const isEmpty = (item: SessionItem) => (item.type === "reasoning" && !item.strea
 
 /** Items that are not rows: a turn's metadata, background commands (listed above the composer), suggestions. */
 const isRowless = (item: SessionItem) => item.type === "turn" || item.type === "background" || item.type === "suggestion";
+const isBotEntry = (item?:SessionItem) => item?.type==="notice" && (item.id.startsWith("bot-assignment:") || !!item.botConversation);
 
 /** What always shows at the end of a turn, folded or not: errors, notices, a compaction, a handoff, a command's output. */
 const isTail = (item: SessionItem) => item.type === "error" || item.type === "notice" || item.type === "compaction" || item.type === "handoff" || item.type === "command";
@@ -103,7 +104,7 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     const orphan = !tid && isWork(item) && (ended || (!!prev?.orphan && prev.items.at(-1)?.type === "agent" && (item.type === "reasoning" || item.type === "agent")));
     // A dispatch notice has its own timestamp, even when it follows a completed model turn.
     const fresh =
-      !cur || item.id.startsWith("bot-assignment:") || !!prev?.items.at(-1)?.id.startsWith("bot-assignment:") ||
+      !cur || isBotEntry(item) || isBotEntry(prev?.items.at(-1)) ||
       orphan ||
       (item.type === "user" && cur.items.some((i) => i.type !== "user") && (!tid || tid !== cur.turnId)) ||
       (!!tid && !!cur.turnId && tid !== cur.turnId) ||

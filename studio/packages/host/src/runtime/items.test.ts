@@ -71,5 +71,8 @@ describe("whose message", () => {
     expect(personsMessage(undefined)).toBe(false);
     expect(unreadDelivery(user({ raw: { runtime: "codex", method: "user/steer" } }))).toBe("unsent");
     expect(unreadDelivery(user({ raw: { runtime: "codex", method: "user/inbox" } }))).toBe("held");
+    const report = { messagePurpose: "notification", communication: { kind: "report" }, reportSources: [{ taskId: "child" }] };
+    expect(unreadDelivery(user({ ...report, raw: { runtime: "codex", method: "user/inbox" } }))).toBe("unsent");
+    expect(unreadDelivery(user({ ...report, raw: { runtime: "claude", method: "user/inbox" } }))).toBe("held");
   });
 });

@@ -1,6 +1,6 @@
 import { cardPermission } from "../botdata/data.js";
 import { isBotDelivery } from "../checkout/bot-delivery-state.js";
-import { collectInFlightWrites, taskExecutionView, codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, requireModelExecution } from "../../store/execution-policy.js";
+import { collectInFlightWrites, taskExecutionView, codexTaskWorkPermission, effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, pendingExecutionCommand, personalExecutionLimit, projectExecutionRule, requireModelExecution } from "../../store/execution-policy.js";
 import { executionModeRank, executionPermissionId, modelExecution, narrowerExecutionMode, sessionExecutionMode, storedAnswers } from "@amo-studio/protocol";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
@@ -18,14 +18,16 @@ import { buildHandoffDigest } from "./handoff.js";
 import { SessionInbox } from "./inbox.js";
 import { ToolLoopWatch } from "./tool-loop.js";
 import { PeerWaits } from "./peer-wait.js";
-import { prepareForSession, type CommunicationSpec } from "../../core/communication.js";
+import { assignmentContext, prepareForSession, type CommunicationSpec } from "../../core/communication.js";
+import { canAutoDelegate } from "../../core/subagent-policy.js";
+import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 import { childSelection, eligibleChildren } from "./archive-children.js";
 import { resolveRouteAssignment, sessionRoutes, sessionRoutingGroup } from "../config/routing-resolve.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "../checkout/fork-worktree.js";
 import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, rollbackDirectCheckout, worktreeId } from "../checkout/registry.js";
-import { AUTO_ASSISTANT_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
+import { AUTO_ASSISTANT_PREFIX, PERSONAL_INPUT_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import { AutoAssistants, type AutoAssignment } from "./auto-assistants.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
@@ -43,7 +45,7 @@ export const SLOW_SEND_MS = 5000;
 /** A session in the middle of a turn: archiving it (closing its process) would cut the turn off (session_archive). */
 const busy = (s: Session) => inTurn(s.status);
 
-type PeerInput = { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; route?: unknown; fast?: unknown; automatic?: unknown };
+type PeerInput = { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; route?: unknown; fast?: unknown; automatic?: unknown; newTask?: unknown };
 type AutoStart = { assignment: AutoAssignment; check: () => void; registered: (id: string) => void };
 
 type WorktreeSwitch = Pick<Session, "workspaceId" | "profileId" | "runtimeRef" | "cwd"> & {
@@ -1124,6 +1126,10 @@ export class SessionsFeature extends Feature<SessionDependencies> {
    * write / full) picks its runtime's matching permission instead of the model's default.
    */
   async startPeer(fromSessionId: Id, input: PeerInput): Promise<Session> {
+    if (input.newTask !== undefined && typeof input.newTask !== "boolean") throw new HostError("bad_request", "newTask 必须为布尔值。");
+    if (input.newTask && (input.automatic || input.forPerson || input.report || !input.workspace || !input.title ||
+        (input.permission !== "read-only" && input.permission !== "write")))
+      throw new HostError("bad_request", "独立任务须指定 workspace、title、permission（read-only 或 write），不能自动派发或绑定子会话回报。");
     if (input.automatic === undefined || input.automatic === false) return this.launchPeer(fromSessionId, input);
     if (input.automatic !== true || input.forPerson || input.report === false || input.model || input.fast !== undefined ||
       input.effort || input.workspace || (input.permission && input.permission !== "read-only")) {
@@ -1141,6 +1147,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
     if (!from.taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
     const task = this.requireTask(from.taskId);
+    const personalInput = input.newTask ? this.store.getKv(PERSONAL_INPUT_PREFIX + from.id)?.value : undefined;
     if (task.lead) throw new HostError("read_only", "主控的本地文件只读：请用 task_plan_propose 分配独立的执行任务，不能在主控任务里开执行会话。");
     if (isManagedPeer(this.store, from)) throw new HostError("read_only", "受管协作子会话不能再开会话，请交给本卡负责会话。");
     const managedPeer = task.managerTaskId && input.forPerson !== true ? { startedBy: from.id, reportTo: from.id } : undefined;
@@ -1207,7 +1214,7 @@ export class SessionsFeature extends Feature<SessionDependencies> {
       }
       options.executionMode = "read-only";
     }
-    if (!managedPeer && !taskReadOnly && from.options.executionMode) {
+    if (!input.newTask && !managedPeer && !taskReadOnly && from.options.executionMode) {
       const mode = level === "read-only" ? "read-only" : from.options.executionMode;
       const native = executionPermissionId(mode, this.requireProfile(profileId).runtime);
       if (workspace.id !== from.workspaceId || !native || permission !== native) {
@@ -1228,6 +1235,49 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     }
     if (holder && !managedPeer && options.permission && holder.options.permission && options.permission !== holder.options.permission) {
       throw new HostError("bad_request", "子会话须沿用持卡机器人的权限，不能覆盖 permission。");
+    }
+    if (input.newTask) {
+      const mode = level === "read-only" ? "read-only" : "standard";
+      const native = executionPermissionId(mode, this.requireProfile(profileId).runtime);
+      if (!native || native !== permission || !title || isCommon(workspace))
+        throw new HostError("read_only", "独立任务需要已登记项目和支持指定执行权限的渠道。");
+      if (!personalInput) throw new HostError("read_only", "仅本人发起的工作回合可以新建独立任务。");
+      const request = JSON.parse(personalInput) as { id: string; seq: number };
+      const check = () => {
+        const parent = this.requireSession(from.id);
+        const [turn, previous] = this.store.findItems(from.id, "turn", {}, { newest: true, limit: 2 });
+        if (!canAutoDelegate(this.store, parent) || parent.archivedAt || parent.parentId || parent.writer !== "workbench" ||
+            this.store.getKv(PERSONAL_INPUT_PREFIX + from.id)?.value !== personalInput || turn?.type !== "turn" || turn.state !== "running" ||
+            turn.id !== origin?.id || previous && request.seq < previous.seq || currentMessagePurpose(this.store, from.id) !== "work" ||
+            this.inbox.isPaused(from.id) || this.requireLiveWorkspace(workspace.id).path !== workspace.path)
+          throw new HostError("read_only", "仅普通本地主会话可在本人发起的工作回合新建独立任务。");
+        const ceiling = narrowerExecutionMode(personalExecutionLimit(this.store, parent), sessionExecutionMode(parent.options));
+        const target = projectExecutionRule(this.store, workspace.id)?.mode;
+        if (parent.taskId !== task.id || parent.workspaceId !== from.workspaceId || parent.options.permission !== from.options.permission ||
+            parent.options.executionMode !== from.options.executionMode || isTaskEffectivelyReadOnly(this.store, task.id) ||
+            ceiling && executionModeRank(ceiling) < executionModeRank(mode) || target && executionModeRank(target) < executionModeRank(mode))
+          throw new HostError("read_only", "独立任务不能放宽原会话或目标项目的执行限制。");
+      };
+      check();
+      // Bind the receipt when the card is filed, even if launching its first session later fails.
+      const receipt = "session.independent:" + from.id + ":" + request.id;
+      const existing = this.store.getKv(receipt)?.value;
+      if (existing) throw new HostError("conflict", `本次请求已创建独立任务 ${existing}，请用 session_tree 查看，勿重复派工。`);
+      let created: string | undefined;
+      try {
+        const result = await this.f.tasks.createTask({ workspaceId: workspace.id, title, executionSetting: { mode },
+          firstSession: { profileId, text, options }, [assignmentContext]: { kind: "assignment", sender: from.id, agentText: text } },
+          card => {
+            check();
+            if (this.store.getKv(receipt)) throw new HostError("conflict", "本次请求已有独立任务。");
+            this.store.setKv(receipt, card.id);
+            created = card.id;
+          }, check);
+        return result.session!;
+      } catch (error) {
+        if (created && this.store.getTask(created)) throw new HostError("conflict", `独立任务 ${created} 已建，请用 session_tree 核对启动结果。${error instanceof Error ? error.message : ""}`);
+        throw error;
+      }
     }
     const elsewhere = workspace.id !== task.workspaceId;
     const originTitle = from.title?.split(/\r?\n/, 1)[0] || "未命名会话";

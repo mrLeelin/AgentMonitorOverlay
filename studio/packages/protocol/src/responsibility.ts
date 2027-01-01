@@ -78,6 +78,7 @@ export interface ResponsibilityBadge {
 }
 /** Local display projection only. Opening any version still loads the original task workflow. */
 export interface DeliveryTimelineEntry {
+  hasImages?: true;
   botDelivery?: TaskResult["botDelivery"];
   id: Id;
   taskId: Id;
@@ -133,6 +134,7 @@ export interface ResponsibilityRoutes {
   "GET /api/responsibility/collaboration/:id/decision": { req: void; res: CollaborationDecisionTarget | null };
   "GET /api/responsibility/:kind/:id/badge": { req: void; res: ResponsibilityBadge };
   "GET /api/responsibility/:kind/:id/deliveries": { req: void; res: DeliveryTimelineEntry[] };
+  "GET /api/responsibility/:kind/:id/deliveries/:resultId/images": { req: void; res: { alt:string; src:string }[] };
   "GET /api/responsibility/:kind/:id": { req: void; res: ResponsibilityView };
   "GET /api/responsibility/:kind/:id/history/:rootId": { req: void; res: ResponsibilityReceipt[] };
   "POST /api/responsibility/:kind/:id/respond": { req: { taskId: Id; revision: string; response: ResponsibilityReply; collaborationNoticeId?: Id }; res: { ok: true } };

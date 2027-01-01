@@ -229,8 +229,8 @@ it("projects only the root's dated deliveries to the live chat and counts its re
     worktrees: [{ taskId: worker.id, sessionId: session.id, cwd: "其他工作树" }, { taskId: root.id, sessionId: lead.id, cwd: folder }] };
   store.setKv(RESULTS_KEY + root.id, JSON.stringify([
     { ...report, id: "child", managerTaskId: worker.id, state: "accepted" },
-    { ...report, id: "past", state: "returned", createdAt: "2026-12-29T10:00:00Z" },
-    { ...report, id: "current", state: "submitted", createdAt: "2026-12-30T10:00:00Z" },
+    { ...report, id: "past", deliveryBody: "![旧版](old.png)", state: "returned", createdAt: "2026-12-29T10:00:00Z" },
+    { ...report, id: "current", deliveryBody: "[预览](<E:/output folder/card (1).png>)", state: "submitted", createdAt: "2026-12-30T10:00:00Z" },
   ]));
   store.updateTask(root.id, { column: "review" });
   pending();
@@ -242,6 +242,8 @@ it("projects only the root's dated deliveries to the live chat and counts its re
       contactSessionId: chat.id, title: root.title, project: ws.name, summary: "本轮交付", verified: 1, total: 2, bot: { id: bot.id, name: bot.name } },
   ]);
   expect(rows[0]?.pendingReview).toBeUndefined();
+  expect(snapshot().deliveryImages("bot", bot.id, "past")).toEqual([]);
+  expect(snapshot().deliveryImages("bot", bot.id, "current")).toEqual([{ alt: "预览", src: "E:/output folder/card (1).png" }]);
   expect(JSON.stringify(rows)).not.toMatch(/仅详情可见|其他工作树|不应返回/);
   expect(snapshot().badge("bot", bot.id)).toMatchObject({ pending: 2, requestKind: "approval", reviewCount: 1 });
   expect(snapshot().deliveries("task", worker.id)).toEqual([]);
@@ -249,6 +251,8 @@ it("projects only the root's dated deliveries to the live chat and counts its re
   const transfer = view("task", root.id)[0]!.transfer!;
   snapshot().transfer(root.id, transfer.revision, { kind: "task", id: root.id }, "本人处理");
   expect(snapshot().deliveries("bot", bot.id)).toEqual([]);
+  expect(snapshot().deliveryImages("bot", bot.id, "current")).toEqual([]);
+  expect(snapshot().deliveryImages("task", root.id, "current")).toHaveLength(1);
   expect(snapshot().deliveries("task", root.id)).toHaveLength(2);
   store.updateTask(root.id, { archivedAt: now() });
   expect(snapshot().deliveries("task", root.id)).toEqual([]);
@@ -259,17 +263,31 @@ it("refreshes private group delivery rows on a same-version change and drops the
     lead: true, leadMode: "local", leadWorktree: false, firstSession: { profileId: "local" } }, undefined, undefined, true);
   rememberContact(store, t.id, { kind: "group", id: groupId });
   const review = vi.spyOn(host.tasks, "hasPendingCollaboration").mockImplementation(id => id === t.id);
-  const result = host.orchestration.submit(lead!.id, "群内交付", "已验证", { acceptanceChecks: checks });
+  const image="data:image/webp;base64,UklGRg==";
+  const deliveryBody=["正文说明仅详情可见","![首页]("+image+")","![重复]("+image+")","![末页](<preview folder/end.png>)",
+    "`![代码](inline.png)`","~~~md","![示例](example.png)","~~~","![外部](https://example.org/test.png)"].join("\n");
+  const linkImage = "data:image/png;base64," + "AQAB".repeat(150);
+  const summary = "群内交付 [打开图片](<" + linkImage + ">)\r\n![重复](" + image + ")[说明](https://example.org/read)";
+  const result = host.orchestration.submit(lead!.id, summary, "已验证", { acceptanceChecks: checks,deliveryBody });
   const rows = () => new ResponsibilitySnapshot(host).deliveries("group", groupId);
+  const pictures=()=>new ResponsibilitySnapshot(host).deliveryImages("group",groupId,result.id);
+  expect(rows()[0]?.hasImages).toBe(true);
+  expect(JSON.stringify(rows())).not.toMatch(/base64|正文说明/);
+  expect(rows()[0]?.summary).toBe("群内交付 打开图片\r\n[说明](https://example.org/read)");
+  expect(pictures()).toEqual([{alt:"首页",src:image},{alt:"末页",src:"preview folder/end.png"},{alt:"打开图片",src:linkImage}]);
+  expect(new ResponsibilitySnapshot(host).deliveryImages("group",groupId,"other")).toEqual([]);
+  expect(new ResponsibilitySnapshot(host).deliveryImages("bot",bot.id,result.id)).toEqual([]);
   expect(rows()).toMatchObject([{ id: result.id, checking: true, state: "submitted" }]);
   expect(rows()[0]?.pendingReview).toBeUndefined();
   review.mockRestore();
   host.tasks.onPendingWorkSettled(t.id);
   await vi.waitFor(() => expect(rows()).toMatchObject([{ id: result.id, version: 1, state: "delivered" }]));
   expect(rows()[0]?.checking).toBeUndefined();
+  expect(pictures()).toHaveLength(3);
   expect(new ResponsibilitySnapshot(host).deliveries("bot", bot.id)).toEqual([]);
   setWorkspaceAllowedBots(store, ws.id, ["another"]);
   expect(rows()).toEqual([]);
+  expect(pictures()).toEqual([]);
   expect(new ResponsibilitySnapshot(host).deliveries("task", t.id)).toHaveLength(1);
   expect(store.db.prepare("SELECT id FROM studio_bot_group_posts").all()).toEqual([]);
 });

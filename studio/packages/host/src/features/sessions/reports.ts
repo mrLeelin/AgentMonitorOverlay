@@ -74,14 +74,21 @@ export function readReports(store: Store, caller: Session, held: SessionItem[]):
   return [...groups].flatMap(([turnId, batch]) => readInTurn(store, caller, turnId, batch));
 }
 
+export function finalReply(store: Store, turn: Extract<SessionItem, { type: "turn" }>): Extract<SessionItem, { type: "agent" }> | undefined {
+  if (turn.state !== "completed") return;
+  const [last] = store.findItems(turn.sessionId, "agent", { "raw.turnId": turn.turnId }, { afterSeq: turn.seq, newest: true, limit: 1 });
+  if (last?.type !== "agent" || last.streaming || last.phase === "commentary" || !last.markdown.trim()) return;
+  // Without an explicit final-answer marker, a message followed by more work may only be progress.
+  if (!last.phase && store.pendingOrLaterTool(turn.sessionId, turn.turnId, turn.seq, last.seq)) return;
+  return last;
+}
+
 function readInTurn(store: Store, caller: Session, turnId: Id, reports: InboxRow[]): InboxRow[] {
   const [turn] = store.findItems(caller.id, "turn", { turnId }, { newest: true, limit: 1 });
-  if (turn?.type !== "turn" || turn.state !== "completed") return [];
+  if (turn?.type !== "turn") return [];
+  const last = finalReply(store, turn);
+  if (!last) return [];
   const scope = { "raw.turnId": turn.turnId };
-  const [last] = store.findItems(caller.id, "agent", scope, { afterSeq: turn.seq, newest: true, limit: 1 });
-  if (last?.type !== "agent" || last.streaming || last.phase === "commentary" || !last.markdown.trim()) return [];
-  // Without an explicit final-answer marker, a message followed by more work may only be progress.
-  if (!last.phase && store.pendingOrLaterTool(caller.id, turnId, turn.seq, last.seq)) return [];
   const pages = new Map<Id, ReadPage[]>(), previews = new Map<Id, { sessionId: Id; turnId: Id; preview: string }>();
   for (const tool of store.findItems(caller.id, "tool", { ...scope, kind: "mcp" }, { afterSeq: turn.seq })) {
     if (tool.type !== "tool") continue;

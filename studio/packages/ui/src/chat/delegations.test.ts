@@ -79,4 +79,43 @@ describe("delegated session progress", () => {
     expect(withDelegationHistory([tool, record("code")], children)).toHaveLength(2);
     expect(withDelegationHistory([tool], [])).toHaveLength(1);
   });
+
+  it("keeps a batch of follow-ups together across the page boundary without duplicating later sends", () => {
+    const children = [child("code", "idle"), child("config", "running"), child("review", "running")];
+    const follow = (id: string, seq: number): SessionItem => ({
+      ...base, id: `send-${seq}`, seq, type: "tool", name: "amo.session_send", detail: JSON.stringify({ sessionId: id, delivered: true }), summary: "续发", status: "completed",
+    });
+    const page = [follow("code", 501), follow("config", 502), follow("review", 503), follow("review", 504), { ...report, seq: 505, delivery: "held" as const }];
+    const running = { ...parent, status: "running" as const };
+    for (const items of [page, [...children.map(c => record(c.id)), ...page]]) {
+      const progress = delegationProgress(withDelegationHistory(items, children), running, children);
+      expect(progress.summary?.label).toBe("1 个结果等待主会话接收 · 2 个运行中");
+      expect(progress.summary?.rows.map(r => [r.item.childSessionId, r.status, r.reports.length])).toEqual([
+        ["code", "已完成 · 等待主会话接收", 1], ["config", "运行中", 0], ["review", "运行中", 0],
+      ]);
+      expect([...progress.inlineReportIds]).toEqual(["report"]);
+    }
+  });
+
+  it("recovers a row from reports alone without folding personal messages, unknown senders or cancelled reports", () => {
+    const children = [child("code", "idle")];
+    const legacy = { ...report, id: "legacy", delegationReport: undefined, text: "【你开的会话「开发」（code）这一轮做完了】\n初查通过" };
+    const ignored = [{ ...legacy, id: "mine", fromPerson: true }, { ...report, id: "cancelled", queueCancelled: true },
+      { ...report, id: "unknown", delegationReport: { ...report.delegationReport!, childSessionId: "unknown" } }];
+    const items = withDelegationHistory([...ignored, legacy, report], children);
+    const progress = delegationProgress(items, parent, children);
+    expect(progress.rows.size).toBe(1);
+    expect(progress.rows.get("delegation:legacy")).toMatchObject({ status: "已回传", reports: [legacy, report] });
+    expect([...progress.inlineReportIds]).toEqual(["legacy", "report"]);
+    expect(progress.summary).toBeUndefined();
+  });
+
+  it("uses only active children of this parent in the dock when even the follow-up has paged out", () => {
+    const children = [child("code", "running"), child("qa", "awaiting-answer"), child("finished", "idle"),
+      { ...child("other", "running"), startedBy: "elsewhere" }, { ...child("archived", "running"), archivedAt: time }];
+    const progress = delegationProgress([], parent, children);
+    expect(progress.summary?.label).toBe("1 个需要你 · 1 个运行中 · 等待回传");
+    expect(progress.summary?.rows.map(r => [r.item.childSessionId, r.status])).toEqual([["code", "运行中"], ["qa", "待你回答"]]);
+    expect(delegationProgress([], parent, [child("code", "idle")]).summary).toBeUndefined();
+  });
 });

@@ -23,12 +23,14 @@ const send = async (sessionId: string, text: string) => {
 };
 const openTask = async (task: Task) => {
   const page = studio!.page, back = page.getByRole("button", { name: "返回看板", exact: true });
+  if (await page.getByTestId("responsibility-dialog").isVisible()) await page.getByRole("button", { name: "关闭责任链" }).click();
   if (await back.count()) await back.click();
   await page.getByRole("button", { name: "看板", exact: true }).click();
   await openTaskByTitle(page, task.title);
   if (task.lead) {
-    const toggle = page.getByTestId("task-management-toggle");
-    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await page.getByTestId("responsibility-open").click();
+    await page.getByRole("button", { name: "进入主控系统" }).click();
+    await page.getByTestId("responsibility-workflow").click();
   }
 };
 
@@ -98,7 +100,7 @@ test("notification states remain distinct and inspectable after an isolated Host
     return pixel[0]! < 100 && pixel[1]! < 100 && pixel[2]! < 100;
   })).toBe(true);
   await screenshot(app, "studio", "shared-context-notifications-history-dark", page);
-  await page.getByTestId("task-management-toggle").click();
+  await page.getByRole("button", { name: "关闭责任链" }).click();
   const expired = page.locator('[data-testid="msg-delivery"][data-delivery="expired"]').first();
   await expect(expired).toContainText("已过期");
   await expect(expired.getByTestId("resend")).toHaveCount(0);

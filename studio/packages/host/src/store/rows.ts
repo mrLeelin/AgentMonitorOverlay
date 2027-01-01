@@ -63,6 +63,7 @@ export function toTask(r: Row): Task {
     ...(typeof r.task_brief === "string" ? JSON.parse(r.task_brief) as Pick<Task, "originBrief" | "requiredChecks"> : {}),
     ...(typeof profile === "string" && profile ? { plannedModel: plannedModel(profile, { model, effort, fast }) } : {}),
     ...holderSwitch(r),
+    ...(held.holderBot && r.holder_deleted_at ? { holderRemoved: true as const } : {}),
     title: str(r.title),
     // NULL only for tasks of the old cross-workspace area until the Host resolves them at start-up.
     workspaceId: strOrNull(r.workspace_id) ?? "",

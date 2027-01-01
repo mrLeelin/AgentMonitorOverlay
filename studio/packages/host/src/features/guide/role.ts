@@ -112,7 +112,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     else if (!root && (independentBotWork(f.task) || f.task.personalReview)) lines.push("- 这是独立交付任务。按最初要求逐项核对，用 task_submit_result 提交结果、验证证据和逐项检查，后续由 Studio 按本人设置处理。不要自己通过或改成已完成。");
     const plane = root ? workOrder(service.store, root.id) : undefined;
     if (!chatOnly && !plane && (root || independentBotWork(f.task) || f.task.personalReview))
-      lines.push("- 交付报告、分析或文档等文字成果时，task_submit_result 的 deliveryBody 填完整 Markdown 正文，保留章节、表格和文件链接，summary 只写摘要。不要仅在聊天中给出正文。");
+      lines.push("- 交付报告、分析或文档等文字成果时，task_submit_result 的 deliveryBody 填完整 Markdown 正文，保留章节、表格和文件链接，summary 只写摘要。不要仅在聊天中给出正文。本人要看图片时，将每张实际取得的图片用 Markdown 图片语法放进 deliveryBody，确保能直接在聊天中看到。不要只写图片名称或声称已展示。");
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
       const report = reportingRole(f);
@@ -132,7 +132,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       }
       if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" :
         "- 最终交付前按原始要求逐项核对，先补齐能自行验证的条件。用 task_submit_result 提交并结束本轮。需要本人验收或外部工单时按原规则等待处理，其他本地工作由 Studio 复核后完成交付。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
-      if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
+      if (f.task.lead) lines.push("- 派工后没有独立工作就结束本轮，不要 sleep 或轮询。下级交付和业务问题会自动唤醒你。普通进展和留言只记录，按需用 task_workflow({view:\"summary\"}) 和 mailbox_read 查看。用 decision_request 提出业务问题、task_submit_result 提交正式交付。收到截断提示时用 task_read_reply 分页读取完整回复。");
       if (f.task.lead) lines.push(plane
         ? '- 工单派工和提问按需查 amo_guide({section:"order"})，验收与汇总查 order-delivery，通用主控流程查 lead。核对完成条件、复用入口和附件编号，测试数据填 testScope=isolated，动态 UI 填 dynamic-ui。用 task_read_result 补齐缺项，失败退回原卡，未测不得报通过。'
         : WORKFLOW_READING_GUIDE);

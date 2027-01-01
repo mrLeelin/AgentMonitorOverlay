@@ -132,7 +132,7 @@ describe("durable management notification lifecycle", () => {
     const root = task("总主控", true), child = task("试玩版", false, root.id), manager = session(root), worker = session(child);
     store.updateTask(child.id, { column: "doing" });
     const progress = () => service.orchestration.workflow(root.id, "current").runningProgress?.[child.id];
-    const at = new Date().toISOString();
+    const at = new Date(Date.now() + 1).toISOString();
     const base = { sessionId: worker.id, createdAt: at };
     store.appendItem({ ...base, id: "last-round", type: "agent", markdown: "旧版", streaming: false });
     store.appendItem({ ...base, id: "work", type: "turn", state: "running", startedAt: at, turnId: "active" });
@@ -151,17 +151,49 @@ describe("durable management notification lifecycle", () => {
     store.updateTask(child.id, { managerTaskId: null });
     expect(progress()).toBeUndefined();
     expect(() => service.orchestration.readReply(manager.id, "ready")).toThrow(/直属任务/);
+    const next = task("接任主控", true), successor = session(next);
+    store.updateTask(child.id, { managerTaskId: next.id });
+    const old = store.getItem("ready")!;
+    store.replaceItem({ ...old, createdAt: store.getTask(child.id)!.updatedAt });
+    expect(service.orchestration.workflowSummary(next.id, {}, successor.id).tasks.find(t => t.taskId === child.id)?.runningProgress).toBeUndefined();
   });
 
-  it("routes a milestone to the appointed lead even after another main session was opened on the same task", async () => {
+  it("keeps finished progress on the worker, shows the latest once on contact and still wakes for delivery", async () => {
+    const root = task("主控", true), child = task("实现", false, root.id), manager = session(root), worker = session(child);
+    store.updateTask(child.id, { column: "doing" });
+    const summary = () => service.orchestration.workflowSummary(root.id, {}, manager.id).tasks.find(t => t.taskId === child.id);
+    for (const i of [1, 2]) {
+      const createdAt = new Date(Date.now() + i).toISOString(), turnId = "quiet-" + i;
+      const raw = { runtime: "codex" as const, method: "item/completed", turnId };
+      store.appendItem({ sessionId: worker.id, id: turnId, createdAt, type: "turn", turnId, state: "completed", messagePurpose: "work", startedAt: createdAt, endedAt: createdAt });
+      store.appendItem({ sessionId: worker.id, id: "reply-" + i, raw, createdAt, type: "agent", streaming: false, markdown: "已完成步骤" + i });
+      const idle = store.updateSession(worker.id, { status: "idle" });
+      for (let n = 0; n < 2; n++) service.publish({ type: "session.upserted", session: idle });
+      await Promise.resolve();
+      expect(summary()?.runningProgress).toMatchObject({ itemId: "reply-" + i, text: "已完成步骤" + i });
+      const digest = service.orchestration.leadDigest(manager);
+      expect(digest?.lines.join("")).toContain("已完成步骤" + i);
+      digest!.told();
+      expect(service.orchestration.leadDigest(manager)).toBeUndefined();
+      expect(service.orchestration.workflow(root.id, "pending").deliveryNotices).toEqual([]);
+      expect(store.listItems(manager.id)).toEqual([]);
+    }
+    const result = service.orchestration.submit(worker.id, "完成", "已验证", { acceptanceChecks: [{ criterion: "要求", status: "verified", detail: "通过" }] });
+    await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toMatchObject([{ id: "i-" + result.id + "-submit" }]));
+    expect(summary()?.runningProgress).toBeUndefined();
+    service.orchestration.review(manager.id, result.id, false, "补充验证");
+    expect(summary()?.runningProgress).toBeUndefined();
+  });
+
+  it("routes a blocker to the appointed lead even after another main session was opened on the same task", async () => {
     const root = task("主控", true), child = task("预览", false, root.id), manager = session(root), worker = session(child);
     const other = session(root);
     expect(other.id).not.toBe(manager.id);
     store.db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run("2099-01-01", other.id);
-    const mail = service.collab.sendMail(worker.id, { kind: "task", taskId: root.id }, "预览已就绪");
+    const mail = service.collab.sendMail(worker.id, { kind: "task", taskId: root.id }, "需要协调", "blocker");
     await vi.waitFor(() => expect(store.getMail(mail.id)?.state).toBe("forwarded"));
     expect(store.getMail(mail.id)?.receivedBy).toBe(manager.id);
-    const addressed = service.collab.sendMail(worker.id, { kind: "session", sessionId: other.id }, "指定旧会话的留言");
+    const addressed = service.collab.sendMail(worker.id, { kind: "session", sessionId: other.id }, "指定旧会话的留言", "blocker");
     expect(service.collab.managerSessionFor(addressed)).toBeUndefined();
     expect(store.getMail(addressed.id)?.state).toBe("unread");
     expect(store.findItems(other.id, "user")).toEqual([]);
@@ -171,7 +203,7 @@ describe("durable management notification lifecycle", () => {
     const root = task("主控", true), middle = task("分组主控", true, root.id), child = task("执行", false, middle.id);
     const manager = session(root), direct = session(middle), worker = session(child);
     store.updateTask(child.id, { column: "doing" });
-    const at = new Date().toISOString(), base = { sessionId: worker.id, createdAt: at };
+    const at = new Date(Date.now() + 1).toISOString(), base = { sessionId: worker.id, createdAt: at };
     const view = () => service.orchestration.workflowSummary(middle.id, {}, direct.id).tasks.find(row => row.taskId === child.id)?.runningProgress;
     for (const purpose of ["inquiry", "notification", "work"] as const) {
       store.appendItem({ ...base, type: "turn", id: "t-" + purpose, turnId: purpose, startedAt: at, state: "running", messagePurpose: purpose });

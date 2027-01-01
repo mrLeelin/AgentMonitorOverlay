@@ -19,7 +19,7 @@ import { deliveryTimeline, type TranscriptDeliveryCard } from "./deliveryTimelin
 import { DelegationRow } from "./DelegatedSessions.js";
 import { LeadOperationCard } from "./LeadOperationCard.js";
 import { LeadPatchCard } from "./LeadPatchCard.js";
-import { AttachedRequests, TurnWork, WorkThread } from "../bots/WorkThread.js";
+import { AttachedRequests, BotConversationReply, TurnWork, WorkThread } from "../bots/WorkThread.js";
 import { createTranscriptBuilder, foldable, formatDuration, formatTokens, outputSpeed, previousPlan, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { ReadingRelay } from "../devices/ReadingRelay.js";
@@ -504,7 +504,11 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
     case "notice":
       if (item.leadOperation) return <LeadOperationCard item={item} operation={item.leadOperation} />;
       if (item.leadPatch) return <LeadPatchCard item={item} patch={item.leadPatch} />;
-      if (item.id.startsWith("bot-assignment:")) return <TurnWork inputs={[item]} />;
+      if (item.id.startsWith("bot-assignment:")) return <>
+        {item.message!=="已创建机器人任务" && <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>}
+        <TurnWork inputs={[item]} />
+      </>;
+      if (item.botConversation) return <BotConversationReply item={item}/>;
       if (item.collaborationDecisionId && leadDirectory && collaborations) {
         const decision=leadDirectory.decisions?.find(d=>d.id===item.collaborationDecisionId && d.state==="open" && !d.routedToTaskId && d.audience!=="plane-requester");
         if (decision) return <CollaborationDecisionCard link={leadDirectory.link} decision={decision} notice={item} history={<NoticeRow item={item} />} />;

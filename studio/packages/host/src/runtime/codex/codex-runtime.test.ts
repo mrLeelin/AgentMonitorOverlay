@@ -9,6 +9,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { describeReview } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 import { writeModelPrefs } from "../../core/model-prefs.js";
+import { prepareCommunication } from "../../core/communication.js";
 import { EXECUTION_PLAN_MODE_KEY } from "../../core/plan-guidance.js";
 import { fallbackQueue, modelFailure } from "./failover.js";
 import { CodexRpcClient, RpcError, type ParamsOf } from "./rpc-client.js";
@@ -1088,6 +1089,53 @@ describe("CodexRuntime", () => {
     expect(userRows(s.id, "keep one")).toHaveLength(1);
     expect(userRows(s.id, "keep two")).toHaveLength(1);
     expect(items(s.id).filter((i) => i.type === "user" && i.delivery)).toEqual([]);
+  });
+
+  it.each(["consumed", "empty", "unavailable", "different", "incomplete", "twice", "disconnected"] as const)("reconciles a missing first progress echo with the original Codex turn (%s)", async outcome => {
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "seed" });
+    await until(idle(s.id));
+    const { client } = await servers.ensure(s.profileId);
+    const text = "进度核对完成。", id = "first-report";
+    const row = store.appendItem({ type: "user", id, sessionId: s.id, delivery: "held", messagePurpose: "notification",
+      ...prepareCommunication(text, { kind: "report" }, id), reportSources: [{ taskId: "child", title: "下级", sessionId: "worker" }],
+      createdAt: new Date().toISOString(), raw: { runtime: "codex", method: "user/inbox" } });
+    let lost = true;
+    client.prependListener("notification", n => {
+      if (!lost) return;
+      if (n.method === "item/completed" && n.params.item.type === "userMessage") Object.assign(n, { method: "test/skipped" });
+      if (n.method === "turn/completed") Object.assign(n.params.turn, { status: "interrupted", items: [], itemsView: "notLoaded" });
+    });
+    const rpc = client.request.bind(client);
+    vi.spyOn(client, "request").mockImplementation((async (method: string, params: never) => {
+      if (method !== "thread/read" || !lost) return rpc(method as "turn/start", params);
+      if (outcome === "unavailable") throw new Error("history unavailable");
+      if (outcome === "disconnected") { client.close(); throw new Error("disconnected"); }
+      const response = await rpc("thread/read", params);
+      const turn = response.thread.turns.at(-1)!;
+      turn.status = "interrupted";
+      if (outcome === "empty" || outcome === "twice" || outcome === "incomplete") turn.items = [];
+      if (outcome === "incomplete") turn.itemsView = "notLoaded";
+      if (outcome === "different") for (const item of turn.items) if (item.type === "userMessage") item.clientId = "another-client";
+      return response;
+    }) as typeof client.request);
+    const read = () => store.getItem(row.id) as Extract<SessionItem, { type: "user" }>;
+    await runtime.resend(s.id, row.id);
+    await until(() => idle(s.id)() && read().delivery !== "waiting");
+    if (outcome === "consumed") expect(read().raw?.itemId).toBeTruthy();
+    else expect(read().delivery).toBe(outcome === "empty" || outcome === "twice" ? "held" : "unsent");
+    expect(servers.fakes.get(s.profileId)!.calls.filter(c => c.method === "turn/start")).toHaveLength(2);
+    if (outcome === "twice") {
+      await runtime.resend(s.id, row.id);
+      await until(() => idle(s.id)() && read().delivery !== "waiting");
+      expect(read().delivery).toBe("unsent");
+    }
+    if (outcome === "empty") {
+      lost = false;
+      await runtime.resend(s.id, row.id);
+      await until(() => idle(s.id)() && !!read().raw?.itemId);
+      expect(userRows(s.id, text)).toHaveLength(1);
+      expect(read().delivery).toBeUndefined();
+    }
   });
 
   it("重新发送 sends a message Codex never read as the same row", async () => {

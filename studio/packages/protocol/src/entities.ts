@@ -100,6 +100,8 @@ export interface Task {
   executorBot?: TaskHolderBot;
   /** The Bot holding this card: a lead card's current term, otherwise its executor record. Absent: no Bot holds it. */
   holderBot?: TaskHolderBot;
+  /** The current holder was removed. Keep the snapshot until a replacement takes over. */
+  holderRemoved?: true;
   /** Local launch snapshot for a holder or queued dispatch. A live session's own settings take precedence. */
   plannedModel?: { profileId: Id; options: Pick<SessionOptions, "model" | "effort" | "fast"> };
   /** How the holder got the card; absent with holderBot absent. Older executor records read as "person". */
@@ -629,8 +631,15 @@ export type SessionItem =
    * for a display-only botLetter.recordOnly that does not start a turn.
    */
   | (ItemBase & { type: "user"; text: string; communication?: import("./communication.js").CommunicationInput; replyRef?: { fromSessionId: Id; itemId: Id }; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueOrder?: number; /** Last session seq before dispatch. The original seq remains the history cursor. */ dispatchAfterSeq?: number; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; reportSources?: { taskId: Id; sessionId: Id; title: string }[]; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; desktopInput?: true; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string };
+    /** A manual resend or one recovery of a confirmed empty turn stays independent of an automatic delivery. */
+    progressDelivery?: "manual" | "with-answer" | "retry";
+    /** Only this Host-generated block may be refreshed before delivery. The body and context remain frozen. */
+    queuedRole?: [start: number, end: number];
+    /** Most recent confirmed input, even when the first answer was interrupted and a second followed. */
+    progressAnswerTurnId?: Id;
     /** Recheck the original task and commissioning route even after a restart or manual resend. */
     responsibilityFollowUp?: { kind: string; id: Id; rootId: Id; operationId: Id; revision: string; reopen: boolean;
+      groupPost?: { postId: Id; originalId: Id; stamp: string; changesAllowed: boolean };
       chatReply?: { sessionId: Id; requestId: Id; stamp: string } };
     /** The masked answer belongs only to this pending question in the original Codex session. */
     asyncAnswer?: { itemId: Id; threadId: Id; clientId?: string; answers: import("./questions.js").QuestionAnswer[] } })
@@ -649,7 +658,9 @@ export type SessionItem =
   | (ItemBase & { type: "delegation"; childSessionId: Id; title: string; profileId: Id; preview?: string })
   | (ItemBase & { type: "error"; message: string })
   /** `key`: notices with the same key (and runtime-repeated ones) update one row; `count` says how often it came. */
-  | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; leadOperation?: LeadOperation; collaborationDecisionId?: Id; latestAddition?: string })
+  | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; leadOperation?: LeadOperation; collaborationDecisionId?: Id; latestAddition?: string;
+    botConversation?: { botId: Id; workspaceId: Id; binding: string } & ({ kind: "progress" | "append"; taskId: Id } | { kind: "clarify"; question: string; attachments?:Id[] } |
+      { kind:"revision";taskId:Id;resultId:Id;attachments?:Id[];requirement?:string }) })
   /**
    * The conversation's context was summarised to free room (stage 12, S12-E): Claude's compact_boundary, Codex's
    * contextCompaction. `beforeTokens`: the context before it, when known.
@@ -1119,6 +1130,8 @@ export interface DecisionRequest {
   routedToTaskId?: Id | null;
   /** Absent on older requests, which are kept in Studio. External posting requires explicit opt-in. */
   audience?: "local" | "plane-requester";
+  /** A local answer to an externally posted question does not have this source. */
+  answerSource?: "plane-requester";
   /**
    * reviewerId/reviewerName: the Gorilla member the question @-es, recorded before posting; only their reply answers it, and a
    * repost @-es them again even if the card's requester changed. confirmed means a receipt or a read proved the comment was

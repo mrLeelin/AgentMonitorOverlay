@@ -714,15 +714,22 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const dispatchCount = !consult && !botReply.current && botTargets.recipients.length && !chain && !reply && canPreviewAssignment() &&
     (assignment.active || ((!canGoal || goalCommand(draft) === null) && (!canOpenTicket || !ticketDraftText(draft))))
     ? botTargets.recipients.length : 0;
+  const personalMessage=(()=>{
+    if (localTicketBot && !attachHold && attach.images.length) {
+      try { return resourceMessage(mentions.preview(draft),attach.images); }
+      catch { return; } // A stale inline token is handled by the normal send validation.
+    }
+  })();
   const homeWork = useHomeWorkComposer({
-    link, bot: localTicketBot, sessionId, text: mentions.preview(draft), visibleText: draft,
+    link, bot: localTicketBot, sessionId, text: personalMessage?.text??mentions.preview(draft), visibleText: personalMessage?.text??draft, attachments:personalMessage?.ids,
     eligible: !botReply.current && !chain && !reply && !goalMode && !isRevising && !assignment.active && !preview.prepared && !referring &&
-      attach.empty && !botTargets.input.botMentions.length && !mentions.routing(draft).length && !draft.trimStart().startsWith("/"),
+      (attach.empty || !!personalMessage?.ids.length) && !botTargets.input.botMentions.length && !mentions.routing(draft).length && !draft.trimStart().startsWith("/"),
     disabled: !canOpenTicket || !!remote || session?.writer !== "workbench",
     profiles, onError, onOriginal: leadDirectory?.onTask,
     onSent: () => {
       if (currentComposer.current?.id !== sessionId || currentComposer.current.text !== draft) return;
       if (sessionId) rememberInput(sessionId, draft, picks, { at: Date.now(), sent: draft.trim() });
+      if (personalMessage) attach.reset();
       mentions.clearPicks();
       setDraft("");
       jumpToEnd();
@@ -731,7 +738,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
 
   async function send(action: "send" | "opposite" | "now" = "send") {
     const text = draft.trim();
-    if (!canSend) return;
+    if (!canSend || homeWork.busy) return;
     if (botReply.current) {
       if (botReply.sending || sendingBot) return;
       if (isRevising || preview.prepared || assignment.active || goalMode || referring || mentions.routing(text).length || botTargets.input.botMentions.length)
@@ -1267,7 +1274,7 @@ ${d}` : restored));
                 dropBot={goalMode || isRevising || sendingBot ? undefined : mentions.dropBot}
                 skills={slash.skills}
                 onOpenSkill={slash.openSkill}
-                disabled={readOnly && !draftOnly || assignment.busy || (goalMode && goal.draft.busy)}
+                disabled={readOnly && !draftOnly || assignment.busy || homeWork.busy || (goalMode && goal.draft.busy)}
                 rows={2}
                 placeholder={assignment.active ? "输入任务要求，发送后创建任务" : goalMode && !isRevising ? goal.goal ? "输入新目标，发送后将替换当前目标并继续执行。" : "描述要完成的目标，发送后会持续执行。" : activeSuggestion ? "" : placeholder}
                 onKeyDown={(e) => {
@@ -1363,7 +1370,7 @@ ${d}` : restored));
                 {chain && (!direct || direct.jobs) && <small className="bot-relay-label" role="status" title="前一步验收后再启动下一步">顺序接力{direct?.jobs ? " · 只读" : ""}</small>}
                 <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}
                   onPreview={previewAssignment} onSend={() => void send()}
-                  disabled={!canSend || preview.changed || (dispatchCount > 0 && (sendingBot || !botTargets.requestText(draft)))}
+                  disabled={!canSend || homeWork.busy || preview.changed || (dispatchCount > 0 && (sendingBot || !botTargets.requestText(draft)))}
                   label={assignment.active ? "发送并创建任务" : isRevising ? "发送修改意见" : sendLabel}
                   title={assignment.blocked ? "请先选择专题或项目" : assignment.active ? "发送并创建任务" : isRevising ? "把修改意见发给 Claude" : goalMode ? sendLabel : generating ? `${followupHint}${oppositeHint}${immediateHint}` : sendKeys} />
               </div>

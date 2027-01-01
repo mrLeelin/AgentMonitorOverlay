@@ -239,8 +239,75 @@ test("a report queued during the caller's turn can be sent directly from its del
   await screenshot(app, "studio", "delegation-report-delivered", page);
 });
 
-test("the delegation keeps previous results and retries only the failed message", async () => {
-  studio = await launchStudio();
+test("a reused child stays visible when its launch is outside the loaded history", async () => {
+  let childId = "";
+  studio = await launchStudio({ transcriptView: "compact", taskSidebar: false, mockScript: req => {
+    if (!req.tools.length) return defaultScript(req);
+    if (req.lastUserText.includes("【你开的会话")) return { kind: "text", text: "已汇总检查结果。" };
+    if (req.afterToolOutput) return { kind: "text", text: "主会话检查完成。", waitMs: req.lastTool?.name.endsWith("session_send") ? 30_000 : 0 };
+    if (req.lastUserText.includes("请再核对一次"))
+      return defaultScript({ ...req, lastUserText: `[[mcp: session_send ${JSON.stringify({ sessionId: childId, text: "复核修改后的数量" })}]]` });
+    if (req.lastUserText.includes("复核修改后的数量")) return { kind: "text", text: "复核完成，共 7 项配置。", waitMs: 9000 };
+    if (req.lastUserText.includes("请安排初查"))
+      return defaultScript({ ...req, lastUserText: '[[mcp: session_start {"text":"初次检查字段","title":"配置复核","model":"codex-mock","permission":"read-only","report":true}]]' });
+    return defaultScript(req);
+  } });
+  const { app, page } = studio;
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const { session } = await studio.api<{ session: Session }>("POST", "/api/tasks", {
+    title: "配置检查", workspaceId: workspace.id, firstSession: { profileId: "codex-mock", text: "请安排初查" },
+  });
+  const path = `/api/sessions/${session.id}`;
+  const history = () => studio!.api<SessionItem[]>("GET", path + "/items");
+  await expect.poll(async () => {
+    const items = await history();
+    return items.some(i => i.type === "user" && i.delegationReport && !i.delivery) && !items.some(i => i.type === "turn" && i.state === "running");
+  }, { timeout: 35_000 }).toBe(true);
+  const first = await history();
+  childId = first.find(i => i.type === "delegation")!.childSessionId;
+  // Limit the initial page to the follow-up, just as when the first turns have scrolled out of the tail.
+  await page.route(url => url.pathname === path + "/items", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: (await response.json() as SessionItem[]).filter(i => i.seq > first.at(-1)!.seq) });
+  });
+  await studio.api("POST", path + "/messages", { text: "请再核对一次" });
+  await expect.poll(async () => (await history()).some(i => i.type === "tool" && i.name.endsWith("session_send") && i.status === "completed"), { timeout: 20_000 }).toBe(true);
+  await page.getByTestId("task-card").first().click();
+  await expect(page.getByTestId("thread")).toContainText("请再核对一次");
+  const dock = page.getByTestId("delegation-summary");
+  const row = page.getByTestId("delegation-row");
+  const state = row.locator(".delegation-state");
+  await expect(dock).toHaveText("1 个运行中");
+  await expect(state).toHaveText("运行中");
+  await expect(row.locator(".delegation-model-mark .mark")).toHaveText("M");
+  await expect(row.locator(".delegation-name")).toHaveText("Mock Model · 思考强度 高 · 配置复核");
+  await screenshot(app, "studio", "delegation-paged-running", page);
+  await dock.click();
+  const list = page.getByTestId("delegation-summary-list");
+  await expect(list).toContainText("已回传 0 / 1");
+  await expect(list.locator(".delegation-entry")).toContainText("配置复核运行中");
+  await screenshot(app, "studio", "delegation-paged-list", page);
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(state).toHaveText("已完成 · 等待主会话接收", { timeout: 25_000 });
+  await expect(dock).toHaveText("1 个结果等待主会话接收");
+  await expect(page.getByTestId("msg-user").filter({ hasText: "复核完成，共 7 项配置。" })).toHaveCount(0);
+  await expect(row.locator(".delegation-report")).toBeHidden();
+  await screenshot(app, "studio", "delegation-paged-queued", page);
+  await state.click();
+  await expect(row.locator(".delegation-report")).toContainText("复核完成，共 7 项配置。");
+  await screenshot(app, "studio", "delegation-paged-open", page);
+  await row.getByTestId("send-now").click();
+  await expect(state).toHaveText("已回传", { timeout: 20_000 });
+  await expect(dock).toHaveCount(0, { timeout: 20_000 });
+  await expect(row.getByTestId("msg-delivery")).toHaveCount(0);
+  await expect(page.getByTestId("msg-agent").last()).toContainText("已汇总检查结果。");
+  await screenshot(app, "studio", "delegation-paged-delivered", page);
+});
+
+for (const reportsOnly of [false, true]) test(`the delegation keeps previous results and retries only the failed message${reportsOnly ? " with reports alone" : ""}`, async () => {
+  studio = await launchStudio({ claudeMockScript: req => req.lastUserText.includes("核对配置")
+    ? { kind: "text", text: "初查完成，共 3 项配置。" } : defaultClaudeScript(req) });
   const { page } = studio;
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const text = `[[mcp: session_start ${JSON.stringify({ text: "核对配置", title: "配置检查", model: "claude-mock", permission: "read-only", report: true })}]]`;
@@ -253,18 +320,27 @@ test("the delegation keeps previous results and retries only the failed message"
   if (original?.type !== "user") throw new Error("Missing delegation report");
   // Simulate a later transport failure without breaking the shared test runtime.
   const failed = { ...original, id: "retry-report", seq: history.at(-1)!.seq + 1, text: "再次核对完成", delivery: "unsent", deliveryReason: "连接断开" };
-  await page.route(`**${path}**`, route => route.fulfill({ json: [...history, failed] }));
+  await page.route(url => url.pathname === path, route => route.fulfill({ json: reportsOnly ? [original, failed] : [...history, failed] }));
   const retry = `**${path}/${failed.id}/resend`;
   await page.route(retry, route => route.fulfill({ json: { mode: "sent" } }));
   await page.getByTestId("task-card").first().click();
   const row = page.getByTestId("delegation-row");
   await expect(row.locator(".delegation-state")).toHaveText("回传失败");
+  if (reportsOnly) {
+    await expect(page.getByTestId("delegation-summary")).toHaveText("1 个出错");
+    await expect(row.locator(".delegation-name")).toHaveText("mock-claude · 默认思考强度 · 配置检查");
+    await expect(row.locator(".delegation-model-mark .mark")).toHaveText("M");
+    await expect(page.getByTestId("msg-user")).toHaveCount(0);
+    await expect(row.locator(".delegation-report").first()).toBeHidden();
+  }
   await row.locator(".delegation-chevron").click();
   const reports = row.locator(".delegation-report");
   await expect(reports).toHaveCount(2);
+  await expect(reports.first()).toContainText("初查完成，共 3 项配置。");
   await expect(reports.first().getByTestId("resend")).toHaveCount(0);
   await expect(reports.last()).toContainText("再次核对完成");
   await expect(reports.last()).toContainText("连接断开");
+  if (reportsOnly) await screenshot(studio.app, "studio", "delegation-paged-retry", page);
   const request = page.waitForRequest(retry);
   await reports.last().getByTestId("resend").click();
   expect((await request).method()).toBe("POST");

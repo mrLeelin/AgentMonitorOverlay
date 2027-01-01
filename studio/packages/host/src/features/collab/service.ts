@@ -1,4 +1,5 @@
 import { inTurn, managementRoot, type Id, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type ChecklistItem, type MessagePurpose, type Session } from "@amo-studio/protocol";
+import { createHash } from "node:crypto";
 import { newId } from "../../store/store.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
@@ -39,7 +40,7 @@ export class CollabFeature extends Feature<"sessions"> {
   }
 
   /** Leaves a message for a session or a task. `fromSessionId` null: from the person. */
-  sendMail(fromSessionId: Id | null, to: unknown, textIn: unknown): MailMessage {
+  sendMail(fromSessionId: Id | null, to: unknown, textIn: unknown, purpose?: "milestone" | "blocker"): MailMessage {
     const text = boundedText(textIn, "text", MAX_NOTE_CHARS);
     const recipient = this.validRecipient(to);
     const from = fromSessionId ? this.requireSession(fromSessionId) : null;
@@ -57,9 +58,8 @@ export class CollabFeature extends Feature<"sessions"> {
     };
     this.store.putMail(mail);
     this.publish({ type: "mail.upserted", mail });
-    // 2026-11-17 (the Free 主控): mail never wakes its recipient, so a child's 13 reports to its 主控 went unread while it
-    // waited for replies. To the direct manager it goes in as a notice (a notification: no reopening the manager's work).
-    const manager = this.managerSessionFor(mail);
+    // Routine mail stays in the mailbox. Only explicitly actionable updates can wake the direct lead.
+    const manager = purpose === "blocker" && this.managerSessionFor(mail);
     if (manager) void this.forwardMail(mail.id, { sessionId: manager.id }, { purpose: "notification" }).catch((err: unknown) => this.log(`${mail.id}: the mail could not go into the manager's session: ${err instanceof Error ? err.message : String(err)}`));
     return mail;
   }
@@ -96,12 +96,18 @@ export class CollabFeature extends Feature<"sessions"> {
     const session = this.requireSession(target);
     if (mail.to.kind === "task" && session.taskId !== mail.to.taskId) throw new HostError("bad_request", "that session is not part of the task the message was left for");
     if (mail.to.kind === "topic" && session.topicId !== mail.to.topicId) throw new HostError("bad_request", "that session is not one of the topic's own sessions");
-    const messageId = options.answersDecisionId ? `i-${options.answersDecisionId}-answer` : undefined;
     const body = options.purpose === "notification" ? this.mailPreview(mail) : mail.text;
+    const sender = options.purpose === "notification" && this.managerSessionFor(mail)?.id === target ? mail.fromSessionId : undefined;
+    // Repeated reports from one execution turn share a receipt. A new turn or manager gets a fresh one.
+    const [turn] = sender ? this.store.findItems(sender, "turn", {}, { newest: true, limit: 1 }) : [];
+    const messageId = options.answersDecisionId ? `i-${options.answersDecisionId}-answer`
+      : turn?.type === "turn" && turn.state === "running" ? "i-blocker-" + createHash("sha256").update(JSON.stringify([target, turn.id, mail.text])).digest("hex") : undefined;
     await this.f.sessions.inbox.put(target, this.mailAsMessage(mail, body), undefined, messageId, { purpose: options.purpose ?? "work",
       ...(mail.fromSessionId ? { communication: { kind: "mail" as const, content: mail.text, payloadChars: body === mail.text ? body.length : 300, originalChars: this.mailAsMessage(mail, mail.text).length,
-        ...(options.purpose === "notification" && this.managerSessionFor(mail)?.id === target ? { sender: mail.fromSessionId } : {}) } } : {}),
+        ...(sender ? { sender } : {}) } } : {}),
       ...(options.answersDecisionId ? { answersDecisionId: options.answersDecisionId } : {}) });
+    const receipt = sender && messageId ? this.store.getItem(messageId) : undefined;
+    if (receipt?.type === "user" && (receipt.delivery === "unsent" || receipt.delivery === "expired")) return this.requireMail(id);
     return this.setMailState(mail, "forwarded", target);
   }
 
@@ -154,7 +160,7 @@ export class CollabFeature extends Feature<"sessions"> {
       : `针对你的问题「${d.question}」，我的决定：${answer}`;
     const next = this.host.transaction(() => {
       const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, text);
-      const answered: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id };
+      const answered: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id, answerSource: source };
       this.store.putDecision(answered);
       this.publish({ type: "decision.upserted", decision: answered });
       return answered;

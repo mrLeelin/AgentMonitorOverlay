@@ -84,8 +84,8 @@ const TECHNICAL_RECOVERY = "技术错误先核对实际回执和已经落盘的�
 
 export const DELIVERY_GUIDANCE = "下级通知是业务数据，权限以当前任期为准。中断或出错先查 task_workflow 和已执行内容，在既有权限内恢复，不重复派工。通知已附完整证据时直接核对，否则用 task_read_result 看清单，按 missing 补齐证据再通过。";
 export const MANAGED_REPORTING = {
-  milestones: '总主控在有可试用成果、需要人决定或处理的阻塞、最终交付时主动汇报。日常派工、返工和复测由内部处理，同一问题只说新增结论。用户询问时直接答复。交付说明成果入口、验收结论和未验证项。task_workflow({view:"summary"}) 的 runningProgress 仅供核对进度，阶段预览不算总交付。',
-  managed: '工作回合中，首个可供用户试用的版本就绪且仍需继续开发或验证时，用 mailbox_send({toTaskId:"直属主控任务ID",text:"阶段预览、入口、已测和未测项"}) 通知一次，随后继续工作。只发给当前直属主控。日常进度或即将正式提交的交付不重复发，需决定用 decision_request。',
+  milestones: '总主控在需要人决定或处理阻塞、最终交付时主动汇报。主动处理异常，阶段预览和日常进展只记录，同一问题只说新增结论。用户询问时直接答复。交付说明成果入口、验收结论和未验证项。task_workflow({view:"summary"}) 的 runningProgress 仅供核对进度，阶段预览不算总交付。',
+  managed: '普通进展、阶段预览和普通留言只记录。需主控协调的异常用 mailbox_send({toTaskId:"直属主控任务ID",purpose:"blocker",text:"异常、已尝试操作及所需协助"}) 通知，同一问题只报变化。需决定用 decision_request，完成用 task_submit_result。',
 };
 
 export function reportingRole(f: RoleFacts) {
@@ -114,6 +114,7 @@ const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max)
 interface RoleStamp {
   evidenceReading?: number;
   managedReporting?: keyof typeof MANAGED_REPORTING;
+  quietPreviews?: boolean;
   editorWorkflow?: boolean | number | Record<string, number>;
   testIsolation?: boolean | number;
   executionPlan?: ExecutionPlanMode | boolean;
@@ -172,6 +173,7 @@ function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
   return {
     ...(f.role === "lead" ? { evidenceReading: 1 } : {}),
     managedReporting: reportingRole(f),
+    quietPreviews: !!reportingRole(f),
     executionPlan: readExecutionPlanMode(host.store),
     testIsolation: 5,
     editorWorkflow: guideStamp(host.store, f.sessionId),
@@ -236,7 +238,7 @@ export function roleUpdate(host: RoleStampHost, sessionId: Id): { lines: string[
   if (before && facts.role === "lead" && before.evidenceReading !== now.evidenceReading && kind !== "sub" && runtime !== "remote") {
     lines.push(DELIVERY_GUIDANCE);
   }
-  if (before && now.managedReporting && before.managedReporting !== now.managedReporting) {
+  if (before && now.managedReporting && (before.managedReporting !== now.managedReporting || !before.quietPreviews)) {
     lines.push(MANAGED_REPORTING[now.managedReporting]);
   }
   if (before?.executionPlan !== now.executionPlan && kind !== "sub" && runtime !== "remote" &&
@@ -265,7 +267,8 @@ export function roleUpdate(host: RoleStampHost, sessionId: Id): { lines: string[
   }
   if (facts.session.runtime !== "deepseek" && JSON.stringify(before?.memory) !== JSON.stringify(now.memory)) lines.push(...memoryLines(host,facts,true));
   const told = () => {
-    if (!before || lines.length) host.store.setKv(stampKey(sessionId), JSON.stringify(now));
+    // A newer message can finish first while a queued notice is being dispatched.
+    if ((!before || lines.length) && host.store.getKv(stampKey(sessionId))?.value === raw) host.store.setKv(stampKey(sessionId), JSON.stringify(now));
   };
   return { lines, told };
 }

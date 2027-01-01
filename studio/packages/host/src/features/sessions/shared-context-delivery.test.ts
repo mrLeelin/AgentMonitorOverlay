@@ -11,8 +11,8 @@ import { type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtim
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 
-const cleanups: Array<() => void> = [];
-afterEach(() => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 function fixture(name: Exclude<SessionRuntime, "remote"> = "codex") {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-context-delivery-"));
@@ -29,6 +29,7 @@ function fixture(name: Exclude<SessionRuntime, "remote"> = "codex") {
     return { mode: "start" };
   };
   const native = Object.assign(new EventEmitter<RuntimeEvents>(), {
+    setDispatchValidation: vi.fn<NonNullable<SessionRuntimeApi["setDispatchValidation"]>>(),
     startSession: vi.fn(async (input: Parameters<SessionRuntimeApi["startSession"]>[0]) => create(store.getTask(input.taskId!)!)),
     sendMessage: vi.fn(async (sessionId: string) => started(sessionId)),
     resend: vi.fn(async (sessionId: string) => started(sessionId)),
@@ -169,6 +170,111 @@ describe("shared context transport", () => {
     f.runtime.setMessageContext({ task: () => body, session: () => body, validate: () => false });
     expect(() => f.runtime.resend(s.id, queued.id)).toThrow(/通知已失效/);
     expect(f.native.resend).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["regular", "manual", "role", "manual upgrade", "role upgrade", "changed upgrade", "deleted upgrade", "upgrade changed", "upgrade deleted", "role topic upgrade"] as const)("preserves independent instructions on a queued context notice (%s)", async mode => {
+    const f = fixture();
+    const lead = f.store.createTask({ title: "lead", workspaceId: f.workspace.id, lead: true });
+    const child = f.store.createTask({ title: "child", workspaceId: f.workspace.id, managerTaskId: lead.id });
+    const manager = f.create(lead), worker = f.create(child);
+    const service = new HostService(f.store, f.runtime, f.profiles, { commonDir: join(f.root, "common") });
+    bindLeadFixture(service, manager);
+    const inbox = service.sessions.inbox, context = service.sharedContext;
+    cleanups.push(() => service.stopWorkflows());
+    inbox.pause(worker.id);
+    const topic = mode === "role topic upgrade" ? service.topics.createTopic({ title: "复验" }) : undefined;
+    if (topic) for (const task of [lead, child]) f.store.updateTask(task.id, { topicId: topic.id });
+    const update = "仅核对，不允许修改。";
+    const superseded = mode.includes("changed") || mode.includes("deleted");
+    if (superseded) {
+      // Start with a description the model has actually seen, so clearing it requires a deletion notice.
+      f.store.updateTask(child.id, { description: "首次核对说明" });
+      service.sessions.roleUpdate(worker.id).told();
+      f.store.updateTask(child.id, { description: "已经过期的任务范围" });
+    }
+    if (mode.startsWith("role")) {
+      service.sessions.roleUpdate(worker.id).told();
+      f.store.updateTask(child.id, { description: update });
+    }
+    const upgrade = (version: number) => {
+      const draft = context.save(manager.id, { rootTaskId: lead.id, baseRevision: context.get(lead.id).context?.revision ?? 0,
+        title: "共同需求", body: "规则 " + version, changeNote: "第 " + version + " 版", sources: [{ kind: "user_requirement", source: "原单" }] });
+      const published = context.publishVersion(manager.id, draft.id, draft.revision);
+      context.apply(manager.id, { contextId: published.id, version, taskIds: [child.id] });
+    };
+    upgrade(1);
+    const held = () => inbox.held(worker.id);
+    await vi.waitFor(() => expect(held()).toHaveLength(1));
+    const first = held()[0]!;
+    if (mode.startsWith("manual") && first.type === "user") {
+      f.store.replaceItem({ ...first, delivery: "unsent" });
+      const retry = vi.spyOn(service.runtime, "resend").mockImplementationOnce(async () => {
+        const requested = f.store.getItem(first.id);
+        if (requested?.type === "user") f.store.replaceItem({ ...requested, delivery: "held" });
+        return { mode: "queue" };
+      });
+      await inbox.resend(worker.id, first.id);
+      retry.mockRestore();
+    }
+    if (mode.includes("upgrade")) {
+      const revise = async () => {
+        expect(first).toMatchObject({ text: expect.stringContaining("已经过期的任务范围") });
+        f.store.updateTask(child.id, { description: mode.includes("changed") ? "只核对当前版本" : "" });
+        await service.sessions.sendMessage(worker.id, "已调整任务要求。", [], [], { purpose: "inquiry" });
+        expect(f.native.sendMessage).toHaveBeenLastCalledWith(worker.id, expect.stringContaining(mode.includes("changed") ? "只核对当前版本" : "任务说明删掉了"), [], expect.anything());
+        expect(service.sessions.roleUpdate(worker.id).lines).toEqual([]);
+      };
+      if (superseded && mode.endsWith("upgrade")) await revise();
+      if (topic) f.store.updateTopic(topic.id, { title: "复验第二版" });
+      upgrade(2);
+      await vi.waitFor(() => expect(held()).toMatchObject([{ text: expect.stringContaining("任务要求 v2") }]));
+      if (mode.startsWith("upgrade ")) {
+        await revise();
+        inbox.reconcile(worker.id);
+      }
+      expect(f.store.getItem(first.id)).toMatchObject({ delivery: "expired" });
+      expect(held()[0]).not.toMatchObject({ text: expect.stringContaining("任务要求 v1") });
+      if (superseded) expect(held()[0]).not.toMatchObject({ text: expect.stringContaining("已经过期的任务范围") });
+    }
+    expect(held()).toHaveLength(1);
+    f.native.emit("message-delivered", worker.id, "已在本轮提供\n" + context.sessionContext(worker.id));
+    inbox.reconcile(worker.id);
+    if (mode === "regular" || superseded) expect(held()).toHaveLength(0);
+    else if (mode.startsWith("manual")) expect(held()).toMatchObject([{ progressDelivery: "manual" }]);
+    else expect(held()).toMatchObject([{ text: expect.stringContaining(update) }]);
+    expect(f.native.resend).not.toHaveBeenCalled();
+  });
+
+  it.each(["start", "steer"] as const)("keeps an unacknowledged role change through an interrupted %s and resends it once", async mode => {
+    const f = fixture(), task = f.store.createTask({ title: "原卡", workspaceId: f.workspace.id });
+    const worker = f.create(task), service = new HostService(f.store, f.runtime, f.profiles, { commonDir: join(f.root, "common") });
+    cleanups.push(() => service.stopWorkflows());
+    const inbox = service.sessions.inbox;
+    inbox.pause(worker.id);
+    service.sessions.roleUpdate(worker.id).told();
+    const change = "保留原有待办，只核实进度。";
+    f.store.updateTask(task.id, { description: change });
+    await inbox.put(worker.id, "进展", undefined, "first-progress", { purpose: "notification", communication: { kind: "report" } });
+    const attempts: string[] = [];
+    const send = vi.spyOn(service.runtime, "resend").mockImplementation(async (_, id) => {
+      const row = f.store.getItem(id);
+      if (row?.type !== "user") throw new Error("missing row");
+      attempts.push(row.text);
+      f.store.replaceItem({ ...row, delivery: "waiting" });
+      return { mode };
+    });
+    await inbox.sendNow(worker.id, "first-progress");
+    const held = f.store.getItem("first-progress");
+    if (held?.type !== "user") throw new Error("missing receipt");
+    f.store.replaceItem({ ...held, delivery: "unsent" });
+    expect(service.sessions.roleUpdate(worker.id).lines.join(" ")).toContain(change);
+    await inbox.resend(worker.id, held.id);
+    expect(attempts).toEqual([expect.stringContaining(change), expect.stringContaining(change)]);
+    const confirmed = f.store.getItem(held.id);
+    if (confirmed?.type !== "user") throw new Error("missing input");
+    f.native.setDispatchValidation.mock.calls.at(-1)![1]!(confirmed);
+    expect(service.sessions.roleUpdate(worker.id).lines).toEqual([]);
+    send.mockRestore();
   });
 
   it("keeps context notifications durable, deduplicated and paused across a new Host service", async () => {

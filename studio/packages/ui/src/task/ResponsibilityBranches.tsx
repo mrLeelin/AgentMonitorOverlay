@@ -11,7 +11,7 @@ function Identity({ bot }: { bot: ResponsibilityBot }) {
   return <span className="rc-entry"><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={20}/>{bot.name}</span>;
 }
 const kind = (row: Branch) => row.work ? row.work.nodes[0]?.lead ? "主控任务" : "独立执行卡"
-  : row.request ? row.request.workId ? "@ 交办" : "@ 咨询" : row.type === "group" ? "群组" : "机器人";
+  : row.request ? row.request.workId ? "@ 交办" : "@ 咨询" : row.type === "group" ? "团队" : "机器人";
 
 export type BranchSelection = { tree: Tree; selected: string; select(id: string): void };
 export function ResponsibilityBranches({ tree, selected, select, mode }: BranchSelection & { mode: "tree" | "strip" | "map" }) {

@@ -115,6 +115,64 @@ describe("watchLive", () => {
     expect(reads).toBe(2);
   });
 
+  it("keeps queued ticket approvals visible during a continuous stream of updates, including slow reads", async () => {
+    vi.useFakeTimers();
+    const f = answers<Item[]>(), loading = vi.fn();
+    const { w, get } = watch({ load: f.load, reloadOn: () => true, reloadDelay: 80, reloadStrategy: "throttle", onLoading: loading });
+    stops.push(w.stop);
+    f.pending[0]!.resolve([]);
+    await Promise.resolve();
+    const stream = () => {
+      for (let n = 0; n < 10; n++) {
+        emitHostEvent(upserted({ id: "third", v: n }));
+        vi.advanceTimersByTime(50);
+      }
+    };
+    stream();
+    expect(f.pending).toHaveLength(2);
+    f.pending[1]!.resolve([{ id: "first", v: 1 }, { id: "second", v: 2 }]);
+    await Promise.resolve();
+    expect(get().map(i => i.id)).toEqual(["first", "second"]);
+    expect(loading).toHaveBeenLastCalledWith(true);
+    stream();
+    expect(f.pending).toHaveLength(3);
+    f.pending[2]!.reject(new Error("offline"));
+    await Promise.resolve();
+    vi.advanceTimersByTime(80);
+    expect(f.pending).toHaveLength(4);
+    f.pending[3]!.resolve([{ id: "first", v: 1 }]);
+    await Promise.resolve();
+    expect(get().map(i => i.id)).toEqual(["first"]);
+    expect(loading).toHaveBeenLastCalledWith(false);
+    emitHostEvent(upserted({ id: "third", v: 11 }));
+    w.stop();
+    vi.advanceTimersByTime(1000);
+    expect(f.pending).toHaveLength(4);
+  });
+
+  it("a poll slower than its interval still paints a result, and reconnect invalidates the old read", async () => {
+    vi.useFakeTimers();
+    const f = answers<Item[]>(), { w, get } = watch({ load: f.load, reloadDelay: 80, reloadStrategy: "throttle" });
+    stops.push(w.stop);
+    vi.advanceTimersByTime(30_000);
+    w.reload();
+    vi.advanceTimersByTime(1000);
+    f.pending[0]!.resolve([{ id: "approvals", v: 2 }]);
+    await Promise.resolve();
+    expect(get()).toEqual([{ id: "approvals", v: 2 }]);
+    vi.advanceTimersByTime(80);
+    expect(f.pending).toHaveLength(2);
+    w.reload();
+    emitHostReconnect();
+    expect(f.pending).toHaveLength(3);
+    f.pending[2]!.resolve([]);
+    f.pending[1]!.resolve([{ id: "late", v: 1 }]);
+    await Promise.resolve();
+    vi.advanceTimersByTime(1000);
+    expect(f.pending).toHaveLength(3);
+    expect(get()).toEqual([]);
+  });
+
   it("a failed load goes to onError; nothing comes after stop", async () => {
     const f = answers<Item[]>();
     const onError = vi.fn();
