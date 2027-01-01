@@ -1,9 +1,11 @@
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { embeddedRaster, MARKDOWN_LINK } from "@amo-studio/protocol";
 import { copyText } from "../host/client.js";
 import { languageForFence } from "./highlight.js";
 import { IconGlobe } from "../chat/icons.js";
 import { CodeTokens } from "./CodeTokens.js";
 import { useWorkerHighlight } from "./useWorkerHighlight.js";
+import { Modal } from "./Modal.js";
 
 // Safe markdown for agent replies: fenced code, headings, nested lists, tables, quotes, paragraphs, and inline
 // code / bold / italic / links. Everything is rendered as React text, never as HTML. Every block carries its
@@ -195,8 +197,11 @@ export function parseBlocks(source: string, documentMode = false): Block[] {
   return blocks;
 }
 
-// Angle brackets delimit destinations that contain spaces or parentheses, including Windows paths.
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(!?)\[(?<linkLabel>[^\]]*)\]\((?:<(?<angleTarget>[^<>\r\n]+)>|(?<linkTarget>[^)<>\s]+))\)|(https?:\/\/[^\s<>()（）【】，。；！？、]+[^\s<>()（）【】，。；！？、.,;:!?'"])/g;
+const INLINE = new RegExp([
+  /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)/.source,
+  MARKDOWN_LINK.source,
+  /(https?:\/\/[^\s<>()（）【】，。；！？、]+[^\s<>()（）【】，。；！？、.,;:!?'"])/.source,
+].join("|"), "g");
 
 /**
  * Where an image of the Markdown loads from (2026-10-29: the viewer gives one, for pictures beside the file — a remote
@@ -232,11 +237,31 @@ function DocumentTable({ text }: { text: string }) {
   );
 }
 
-function InlineImage({ alt, src }: { alt: string; src: string }) {
+function EmbeddedImage({src,alt,linkOnly=false}:{src:string;alt:string;linkOnly?:boolean}) {
+  const [open,setOpen]=useState(false);
+  const [broken,setBroken]=useState(false);
+  const label=alt || "图片";
+  if (!embeddedRaster(src) || broken) return <span className="side-note">{label}（图片无法显示）</span>;
+  return <>
+    <button className={linkOnly?"link-btn":"md-embedded-image"} type="button" aria-label={"查看大图 · "+label} aria-haspopup="dialog"
+      onClick={e=>{e.stopPropagation();setOpen(true);}}>
+      {linkOnly ? label : <img src={src} alt={label} loading="lazy" data-testid="md-image" onError={()=>setBroken(true)}/>}
+    </button>
+    {open && <Modal portal movable={false} label={"查看图片 · "+label} testId="md-image-preview" className="md-image-preview"
+      backdropClassName="md-image-layer" onClose={()=>setOpen(false)}>
+      <button type="button" aria-label="关闭图片" onClick={e=>{e.stopPropagation();setOpen(false);}}>
+        <img src={src} alt={label} onError={()=>{setOpen(false);setBroken(true);}}/>
+      </button>
+    </Modal>}
+  </>;
+}
+
+export function InlineImage({ alt, src }: { alt: string; src: string }) {
   const resolve = useContext(MarkdownImages);
   const FileLink = useContext(MarkdownFileLinks);
-  const url = resolve?.(src) ?? null;
   const [broken, setBroken] = useState(false);
+  if (/^data:/i.test(src)) return <EmbeddedImage key={src} src={src} alt={alt}/>;
+  const url = resolve?.(src) ?? null;
   if (!resolve && FileLink) return <FileLink kind="image" target={src} fallback={<ExternalLink href={src}>{alt || src}</ExternalLink>}>{alt}</FileLink>;
   if (!url || broken)
     return (
@@ -307,6 +332,7 @@ function InlineCode({ text }: { text: string }) {
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
   const safe = /^https?:\/\//i.test(href);
   const FileLink = useContext(MarkdownFileLinks);
+  if (/^data:/i.test(href)) return <EmbeddedImage key={href} src={href} alt={typeof children==="string" ? children : ""} linkOnly/>;
   const link = (
     <a
       href={safe ? href : undefined}

@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseBlocks, renderInline, type Block } from "./markdown.js";
 
+it("renders embedded raster images and links without exposing a data URI as a navigation target",()=>{
+  const src="data:image/webp;base64,UklGRg==";
+  const render=(text:string)=>renderToStaticMarkup(renderInline(text));
+  expect(render("![首页]("+src+")")).toContain('alt="首页"');
+  expect(render("![首页]("+src+")")).toContain('src="'+src+'"');
+  expect(render("[放大](<"+src+">)")).toContain("查看大图 · 放大");
+  expect(render("[放大]("+src+")")).not.toContain("href=");
+  for(const target of ["data:text/html;base64,Zm9v","data:image/svg+xml;base64,Zm9v","data:image/webp;base64,%%%"]){
+    expect(render("![坏图]("+target+")")).not.toMatch(/<img|<a |data:/);
+  }
+});
+
 it("keeps authorization links clickable inside emphasis and preserves query parameters", () => {
   for (const marker of ["", "*", "**"]) {
     const html = renderToStaticMarkup(renderInline(`${marker}点击[只读授权](https://example.org/verify?flow_id=test&user_code=DEMO)，授权后告诉我。${marker}`));

@@ -11,6 +11,7 @@ export interface TranscriptDeliveryCard {
   /** A still actionable request remains reachable when its original turn is outside the loaded history. */
   pending?: boolean;
   requestFor?: string;
+  returnDraft?(text:string,attachments?:string[]):ReactNode;
   content: ReactNode;
 }
 

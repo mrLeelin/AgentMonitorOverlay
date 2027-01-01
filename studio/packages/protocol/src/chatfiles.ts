@@ -8,6 +8,16 @@ export const MAX_EXISTS_PATHS = 200;
 
 export const MAX_EXISTS_COMMITS = 20;
 
+// The delivery card and the Markdown reader must agree on labels and destinations,
+// including angle brackets around Windows paths containing spaces or parentheses.
+export const MARKDOWN_LINK = /(!?)\[(?<linkLabel>[^\]]*)\]\((?:<(?<angleTarget>[^<>\r\n]+)>|(?<linkTarget>[^)<>\s]+))\)/;
+export const CHAT_IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+
+/** For img elements only. Never navigate to a data URI or pass it to the file resolver. */
+export function embeddedRaster(src: string) {
+  return src.length <= 8 * 1024 * 1024 && /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,[a-z0-9+/]+={0,2}$/i.test(src);
+}
+
 export interface FsExistsRequest {
   commits?: string[];
   /** As written: absolute, `file://…`, or relative to `cwd` (else to the project `workspaceId`). */

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { isCommitRef, remoteFileKind, type FileDiff } from "@amo-studio/protocol";
+import { CHAT_IMAGE_FILE, isCommitRef, remoteFileKind, type FileDiff } from "@amo-studio/protocol";
 import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { ActionMenu } from "../lib/ActionMenu.js";
 import { MarkdownFileLinks, type MarkdownFileLinkProps } from "../lib/markdown.js";
@@ -394,7 +394,7 @@ function MentionLink({ kind, target, children, fallback }: MarkdownFileLinkProps
   const ctx = useFileLinks();
   if (kind === "image") {
     const path = parseLinkTarget(target)?.path;
-    if (!ctx || ctx.remote || !path || !/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(path)) return <>{fallback}</>;
+    if (!ctx || ctx.remote || !path || !CHAT_IMAGE_FILE.test(path)) return <>{fallback}</>;
     return <ChatImage key={path} ctx={ctx} path={path} alt={String(children ?? "")} fallback={fallback} />;
   }
   if (ctx?.remote && kind === "path") return <>{fallback}</>;
