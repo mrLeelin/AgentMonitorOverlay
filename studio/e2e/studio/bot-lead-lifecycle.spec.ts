@@ -136,7 +136,7 @@ test("starts ordinary tasks from the canvas and QuickStart even with a legacy le
   await restoreOldDraft("快速新建普通任务");
   await page.keyboard.press("Control+N");
   const quick = page.getByRole("dialog", { name: "快速新任务" });
-  await expect(quick.getByLabel("快速新任务")).toHaveText("快速新建普通任务");
+  await expect(quick.getByRole("textbox", { name: "快速新任务", exact: true })).toHaveText("快速新建普通任务");
   await expect(quick.getByTestId("quick-lead")).not.toBeChecked();
   await expect(quick.getByRole("button", { name: "机器人带队", exact: true })).toHaveCount(0);
   await capture(studio, info, "quick-new-task-without-bot-lead");

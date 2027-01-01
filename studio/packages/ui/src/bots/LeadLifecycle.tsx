@@ -7,12 +7,12 @@ import { BotAvatar } from "./BotAvatar.js";
 import { leadBotProfiles } from "./roster.js";
 import type { LeadDirectory } from "./LeadAppointment.js";
 
-function candidates(directory: LeadDirectory) {
+function candidates(directory: Pick<LeadDirectory, "profiles" | "bots">) {
   const profiles = leadBotProfiles(directory.profiles);
   return directory.bots.filter((bot) => bot.enabled && profiles.some((profile) => profile.id === bot.profileId));
 }
 
-export function ReplaceLeadDialog({ directory, task, term, canReopen, onClose }: { directory: LeadDirectory; task: Task; term: BotLeadTermSummary; canReopen?: boolean; onClose(): void }) {
+export function ReplaceLeadDialog({ directory, task, term, canReopen, onClose }: { directory: Pick<LeadDirectory, "link" | "tasks" | "profiles" | "bots">; task: Task; term: BotLeadTermSummary; canReopen?: boolean; onClose(): void }) {
   const heading = useId();
   const [botId, setBotId] = useState("");
   const [summary, setSummary] = useState("");
@@ -38,7 +38,7 @@ export function ReplaceLeadDialog({ directory, task, term, canReopen, onClose }:
   const selectedBot = bots.find((bot) => bot.id === botId);
   return <Modal portal placementKey="lead-replace" className="lead-appointment" labelledBy={heading} onClose={onClose}>
     <h2 className="modal-title" id={heading}>更换负责机器人</h2>
-    <p className="side-note lead-current-bot">{task.title} · 当前由 <BotAvatar botId={term.botId} name={term.name} avatar={directory.bots.find((b) => b.id === term.botId)?.avatar} size={16} /> {term.name} 负责。原任务、画布位置和交付记录会保留。</p>
+    <p className="side-note lead-current-bot">{task.title} · {task.holderRemoved ? "此前由" : "当前由"} <BotAvatar botId={task.holderRemoved ? null : term.botId} name={term.name} avatar={directory.bots.find((b) => b.id === term.botId)?.avatar ?? term.avatar} size={16} /> {term.name} 负责。原任务、画布位置和交付记录会保留。</p>
     <label className="lead-field">接任机器人
       <select className="field lead-bot-select" value={botId} onChange={(e) => setBotId(e.target.value)}>
         <button type="button">

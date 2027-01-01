@@ -24,6 +24,11 @@ import "./holder.css";
 
 const errorText = (err: unknown) => err instanceof HostApiError || err instanceof Error ? err.message : String(err);
 
+function RemovedHolder({ task }: { task: Task }) {
+  if (!task.holderRemoved || task.column === "done") return null;
+  return <span className="holder-mark" title="原负责人已删除，原卡和交付记录已保留">{task.column === "review" ? "待验收" : "待接手"}</span>;
+}
+
 export function RouteDeclineMark({ task }: { task: Task }) {
   if (!task.holderReason || task.holderBot || task.lead) return null;
   return <span className="holder-mark" data-testid="route-decline" title={`派工时改用兜底模型的理由：${task.holderReason}`}>改派理由</span>;
@@ -47,8 +52,9 @@ export function HolderBadge({ task, model, profiles, size = 16 }: { task: Task; 
   const strength = (effort?: string | null) => effort === undefined ? "" : ` · 思考强度 ${effort ? effortLabel(effort) : "默认"}`;
   const by = holderSourceLabel(task);
   return <span className="holder-badge" data-testid="holder-badge" data-state={pending?.state === "failed" ? "failed" : undefined}>
-    <BotAvatar botId={holder.id} name={holder.name} avatar={holder.avatar} size={size} />
+    <BotAvatar botId={task.holderRemoved ? null : holder.id} name={holder.name} avatar={holder.avatar} size={size} />
     <span className="holder-name" title={holder.name}>{holder.name}</span>
+    <RemovedHolder task={task} />
     <TaskModelPill model={model} />
     {override && <span className="holder-mark" data-testid="holder-override" title={`人工调整了这张卡的型号或思考强度\n原来 · ${override.from.model ?? shortModel(profile(override.from.profileId))}${strength(override.from.effort)}\n调整后 · ${override.to.model ?? shortModel(profile(override.to.profileId))}${strength(override.to.effort)}`}>人工改</span>}
     {by && <span className="holder-mark" data-testid="holder-source" title={holderSourceTitle(by, task.holderReason)}>{by}</span>}
@@ -105,8 +111,9 @@ export function LeadHolderTag({ directory, task, model }: { directory: LeadDirec
   return <>
     <button type="button" className="holder-tag" data-testid="holder-tag" aria-label="负责机器人" disabled={!can} title={can ? "更换负责这张主控卡的机器人" : undefined} onClick={() => setOpen(true)}>
       <span className="holder-badge" data-testid="holder-badge">
-        <BotAvatar botId={term.botId} name={term.name} avatar={term.avatar} size={18} />
+        <BotAvatar botId={task.holderRemoved ? null : term.botId} name={term.name} avatar={term.avatar} size={18} />
         <span className="holder-name" title={term.name}>{term.name}</span>
+        <RemovedHolder task={task} />
         <TaskModelPill model={model} />
         {term.reason && <span className="holder-mark" title={`换人理由：${term.reason}`}>理由</span>}
       </span>
@@ -155,7 +162,7 @@ export function HolderSwitchDialog({ link, task, tasks, bots, profiles, takeOff 
   };
   return <Modal labelledBy={titleId} className="lead-appointment holder-dialog" testId="holder-dialog" busy={busy} onClose={onClose} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
     <h2 id={titleId}>{takeOff ? "改由模型执行" : holder ? "更换负责机器人" : "交给机器人"}</h2>
-    <p className="drawer-note">{task.title || "这张卡"}{holder ? <> · <BotAvatar botId={holder.id} name={holder.name} avatar={bots.find(bot => bot.id === holder.id)?.avatar} size={18}/> {holder.name} 负责</> : " · 当前由模型执行"}</p>
+    <p className="drawer-note">{task.title || "这张卡"}{holder ? <> · {task.holderRemoved && "原负责人 "}<BotAvatar botId={task.holderRemoved ? null : holder.id} name={holder.name} avatar={bots.find(bot => bot.id === holder.id)?.avatar ?? holder.avatar} size={18}/> {holder.name}{!task.holderRemoved && " 负责"}</> : " · 当前由模型执行"}</p>
     {!takeOff && pick !== null && <p className="drawer-note">沿用原任务和历史，交接后使用所选机器人的模型。{task.column === "doing" ? "原会话归档，接手的机器人用新会话继续。" : "未开始的任务保留原来的启动安排。"}</p>}
     {blocked && <p className="holder-warn" role="alert">{blocked}</p>}
     {!blocked && running && <p className="holder-warn" role="status">这张卡有回合在跑，这一轮结束后再换。等待期间可以取消。</p>}

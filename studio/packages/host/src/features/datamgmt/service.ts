@@ -72,8 +72,22 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     if (taskRetentionDays === null) return [];
     const deleted: Id[] = [];
     const retainedTopics = new Map<Id, ReadonlySet<Id>>();
-    for (const task of this.store.listTasks()) {
+    // Topic archives contain independent trees. Only retain the tree that still needs a successor,
+    // including previously accepted workers whose evidence the new lead will need.
+    const tasks = this.store.listTasks();
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    const root = (task: Task) => {
+      const seen = new Set<Id>();
+      while (task.managerTaskId && byId.has(task.managerTaskId) && !seen.has(task.id)) {
+        seen.add(task.id);
+        task = byId.get(task.managerTaskId)!;
+      }
+      return task.id;
+    };
+    const pending = new Set(tasks.filter(t => t.holderRemoved && t.column !== "done").map(root));
+    for (const task of tasks) {
       if (!task.archivedAt || Date.parse(task.archivedAt) > now - taskRetentionDays * DAY_MS || !Number.isFinite(Date.parse(task.archivedAt))) continue;
+      if (pending.size && pending.has(root(task))) continue;
       if (task.topicId && this.retainedWorktreeTasks) {
         const retained = retainedTopics.get(task.topicId) ?? this.retainedWorktreeTasks(task.topicId);
         retainedTopics.set(task.topicId, retained);

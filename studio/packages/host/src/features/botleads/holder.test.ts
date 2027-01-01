@@ -38,6 +38,26 @@ async function start() {
   return { host, store, workspace, first, second, task, session: session!, live };
 }
 
+it("preserves removed holders' work, refuses stale confirmations and resumes only after handover", async () => {
+  const { host, store, first, second, task, session } = await start();
+  const preview = host.bots.removalPreview(first.id);
+  expect(preview.cards).toMatchObject([{ id: task.id, lead: false, busy: false }]);
+  await expect(host.bots.remove(first.id)).rejects.toThrow(/还负责/);
+  store.updateTask(task.id, { title: "更新后的审核", column: "doing" });
+  await expect(host.bots.remove(first.id, preview.revision)).rejects.toThrow(/重新核对/);
+  const current = host.bots.removalPreview(first.id);
+  store.updateSession(session.id, { status: "running" });
+  await expect(host.bots.remove(first.id, current.revision)).rejects.toThrow(/运行/);
+  store.updateSession(session.id, { status: "idle" });
+  await host.bots.remove(first.id, current.revision);
+  expect(store.getTask(task.id)).toMatchObject({ holderRemoved: true, holderBot: { id: first.id }, archivedAt: null, column: "doing" });
+  await expect(host.sessions.sendMessage(session.id, "继续")).rejects.toThrow(/原负责人/);
+  await host.botLeads.holders.request(task.id, { operationId: "removed-handoff", botId: second.id });
+  await vi.waitFor(() => expect(store.getTask(task.id)?.holderBot?.id).toBe(second.id));
+  expect(store.getTask(task.id)?.holderRemoved).toBeUndefined();
+  expect(store.getSession(session.id)?.archivedAt).toBeTruthy();
+});
+
 it("retains switch instructions and resolves the uncommitted path list only for the new holder", async () => {
   const { host, store, second, task, session, workspace, live } = await start();
   execFileSync("git", ["init", "-q"], { cwd: workspace.path, windowsHide: true });

@@ -1,0 +1,15 @@
+.bot-removal-cards {
+  max-height: min(32vh, 280px);
+  overflow-y: auto;
+  border-block: 1px solid var(--border);
+}
+.bot-removal-cards > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.bot-removal-cards > div + div { border-top: 1px solid var(--border); }
+.bot-removal-cards button { flex: none; }
