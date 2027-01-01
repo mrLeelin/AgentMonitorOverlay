@@ -6,6 +6,9 @@ import type { ClaudeCore } from "./core.js";
 import { waitingStatus, type Live, type PendingQuestion } from "./live.js";
 import { askedQuestions } from "./tool-use.js";
 import { leadToolAllowed, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
+import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { currentMessagePurpose } from "../message-purpose.js";
+import { taskOwnership } from "../../store/task-ownership.js";
 
 // What waits for the person in canUseTool (stage 16 split out of claude-runtime.ts): approval cards, and AskUserQuestion
 // and ExitPlanMode as question items; their answers; and the session's status while they wait.
@@ -72,6 +75,20 @@ export class ClaudeAsks {
       }
       // The CLI puts the plan (read from its plan file) into the input.
       return this.askQuestion(sessionId, live, { kind: "plan", input, questions: [] }, { source: "plan-review", plan: typeof input.plan === "string" ? input.plan : "" }, ctx);
+    }
+    // Only reads the SDK would otherwise put before the person reach this point.
+    // Never grant access or open a long-lived approval for optional review material.
+    if (toolName === "Read" || toolName === "Glob" || toolName === "Grep") {
+      const { store } = this.core;
+      const session = this.core.requireSession(sessionId);
+      const task = session.taskId && store.getTask(session.taskId);
+      if (task && task.managerTaskId && !task.lead && taskOwnership(store, task.id)?.phase === "review" &&
+          taskExecutionPermission(store, task.id) === "read-only") {
+        const route = currentMessagePurpose(store, sessionId) === "inquiry" || isManagedPeer(store, session) || session.kind === "sub"
+          ? "按本轮要求回复发起者，说明证据缺口。冻结版本增量复核无法确认时按原格式回复 AMO_REVIEW_BLOCK 和提交号。"
+          : "缺少必需证据时，合并缺口和所需入口，用 decision_request 交直属主控协调。";
+        return Promise.resolve({ behavior: "deny", message: "只读复核未获本次读取授权，未发起人工审批。不要绕过或重复申请。用已有证据继续，可选材料注明未核实。" + route });
+      }
     }
     const approvalId = ctx.toolUseID ?? randomUUID();
     const kind: ApprovalKind = toolName === "Bash" || toolName === "PowerShell" ? "command" : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(toolName) ? "fileChange" : "permissions";
