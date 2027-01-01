@@ -11,7 +11,7 @@ import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { pausedLead, ResumeLeadButton } from "../task/ResumeLead.js";
 import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
-import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotExecutionLocation, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotStatus, planeReviewTabMeta } from "./PlaneBot.js";
+import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotExecutionLocation, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotRetryLabel, planeBotStatus, planeReviewTabMeta } from "./PlaneBot.js";
 import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
 import { PlaneJobActivity } from "./PlaneJobActivity.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
@@ -230,7 +230,7 @@ function ConversationJob({ link, job, botName, botAvatar, tasks, onUpdate, onArc
           打开工单聊天
         </button>}
         {canArchiveTopic && <button type="button" className="btn-primary small" disabled={busy} onClick={() => setArchiving({ kind: "topic", taskCount: topicTaskCount, status })}>归档工单专题</button>}
-        {job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={retry}>{job.failureStage === "writeback" ? job.rootTaskId ? "核对并重试回写" : "重试回写" : job.taskId ? "重试执行" : "重试接单"}</button>}
+        {job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={retry}>{planeBotRetryLabel(job)}</button>}
       </>}>
       {(reviewTarget, openTab, view, orderResource) => <>
         {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="btn-ghost small" onClick={onReload}>重试</button></p>}

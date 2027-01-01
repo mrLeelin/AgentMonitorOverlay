@@ -87,6 +87,14 @@ const taskListSchema = z.object({
 });
 
 export type GorillaCardDetail = z.infer<typeof cardResponseSchema>;
+/** A saved claim can outlive the assignee or the board column. Only a fresh claim may move a card. */
+export function assertActiveGorillaCard(card: GorillaCardDetail["card"], robotId: string, queued = false) {
+  const prefix = queued ? "排队期间" : "";
+  if (card.archived) throw new HostError("conflict", prefix + "猩球原单已归档，请检查原单。");
+  if (card.assignee?.kind !== "robot" || card.assignee.id !== robotId)
+    throw new HostError("conflict", prefix + "猩球原单的负责人已变化，请检查原单。");
+  if (card.role !== "doing") throw new HostError("conflict", prefix + "猩球原单不在「进行中」，请检查原单状态。");
+}
 export type BoardTarget = { projectId: string; itemId: string; robotId: string };
 export type BoardPost = { text: string; mentions?: string[] } | { media: () => Promise<{ name: string; body: Blob }> };
 
@@ -261,7 +269,7 @@ export class GorillaTeamBoard extends PlatformFeature {
     return {
       id: card.id, number: card.key, title: card.title, stateId: card.role,
       priority: "none", assigneeIds: card.assignee ? [card.assignee.id] : [], labelIds: [],
-      startDate: null, dueDate: null, revision: 1, archived: false,
+      startDate: null, dueDate: null, revision: 1, archived: !!card.archived,
       description: display.description, creator: display.creator, url: gorillaCardUrl(project.id, card.id),
       canDelete: false, files: data.files ?? [],
       comments: display.comments.map((entry, index) => ({ ...entry, files: comments[index]!.files ?? [], canEdit: false, canDelete: false })),
@@ -503,6 +511,7 @@ export class GorillaTeamBoard extends PlatformFeature {
       const key = this.key();
       if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
       const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+      if (detail.card.archived) throw new HostError("conflict", "猩球原单已归档，请检查原单。");
       const assigned = detail.card.assignee?.kind === "robot" && detail.card.assignee.id === robotId;
       if (!assigned) throw new HostError("conflict", "猩球原单的负责人还没有设为当前机器人。");
       const checkKey = () => {
@@ -519,12 +528,7 @@ export class GorillaTeamBoard extends PlatformFeature {
         current = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
         if (current.card.role !== "doing" && claimError) throw claimError;
       }
-      if (current.card.assignee?.kind !== "robot" || current.card.assignee.id !== robotId) {
-        throw new HostError("conflict", "猩球原单的负责人已变化，请检查原单。");
-      }
-      if (current.card.role !== "doing") {
-        throw new HostError("conflict", "猩球原单尚未进入「进行中」，请检查原单状态。");
-      }
+      assertActiveGorillaCard(current.card, robotId);
       return this.workItemDetail(current, checkKey);
     });
   }

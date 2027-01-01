@@ -204,19 +204,28 @@ export class PlaneOriginalReviews {
     return row ? JSON.parse(row.value) as SavedReview : undefined;
   }
 
-  fixtureHistory(scope: Scope, viewer: string, branch?: string): string[] {
+  fixtureHistory(scope: Scope, viewer: string, branch?: string) {
     if (!scope.workspaceId || !branch) return [];
+    // Filter out deliveries without fixtures before limiting the metadata lookup.
     const orders = this.host.store.db.prepare(`SELECT id, root_task_id, approved_plan_hash, sent_result_id FROM plane_bot_jobs
       WHERE viewer_id = ? AND workspace_id = ? AND planned_project_path = ? AND start_branch = ?
-      AND id <> ? AND sent_result_id IS NOT NULL AND root_task_id IS NOT NULL ORDER BY rowid DESC LIMIT 12`)
+      AND id <> ? AND sent_result_id IS NOT NULL AND root_task_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM kv WHERE key = '${REVIEW_KEY}' || plane_bot_jobs.root_task_id
+        AND json_valid(value) AND json_extract(value, '$.state') = 'integrated' AND json_array_length(value, '$.fixtures') > 0)
+      ORDER BY rowid DESC LIMIT 12`)
       .all(viewer, scope.workspaceId, scope.path, branch, scope.id) as Array<{ id: string; root_task_id: string; approved_plan_hash: string; sent_result_id: string }>;
-    const commits: string[] = [];
+    const commits: Array<{ commit: string; file?: string; method?: string }> = [];
     for (const job of orders) {
       const record = this.read(job.root_task_id);
       if (record?.state === "integrated" && record.commit && record.fixtures?.length && record.branch === branch &&
           record.scope.id === job.id && record.scope.taskId === job.root_task_id && record.scope.workspaceId === scope.workspaceId &&
-          record.scope.path === scope.path && record.scope.planHash === job.approved_plan_hash && record.resultId === job.sent_result_id)
-        commits.push(record.commit);
+          record.scope.path === scope.path && record.scope.planHash === job.approved_plan_hash && record.resultId === job.sent_result_id &&
+          !commits.some(row => row.commit === record.commit)) {
+        // A newer delivery on the same card may name a different fixture.
+        const sent = this.host.orchestration.results(job.root_task_id).find(row =>
+          row.id === job.sent_result_id && row.taskId === job.root_task_id && row.planePlanHash === job.approved_plan_hash);
+        commits.push({ commit: record.commit, file: sent?.unityTestSource?.replaceAll("\\", "/"), method: sent?.unityPlayModeTest });
+      }
       if (commits.length === 3) break;
     }
     return commits;

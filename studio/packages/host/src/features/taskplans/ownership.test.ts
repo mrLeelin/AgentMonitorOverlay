@@ -164,6 +164,7 @@ describe("task plan ownership & phase validation", () => {
       const card = roleCardFor(service, { taskId: reviewTaskId, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "codex" });
       expect(card).toContain("只读复核（review）");
       expect(card).toContain("本任务只读，不修改本地文件");
+      for (const word of ["只补查缺口", "decision_request", "卡外的运行验证缺口写入 verification", "本卡明确要求的实测不得省略"]) expect(card).toContain(word);
     });
 
     it("allows parallel disjoint test-only cards in a shared tree, blocks overlapping parallel writes, and allows ordered or transitive dependencies", async () => {

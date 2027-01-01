@@ -6,6 +6,7 @@ import type { PlaneBotJob } from "@amo-studio/protocol";
 import { acceptMockResult, capture, createBot, firstSession, items, leadState, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { gorillaWorkOrders } from "../support/gorilla-work-orders.js";
+import { openTaskByTitle } from "../support/task-search.js";
 
 test("takes three Gorilla tickets with one bot and opens each from its sidebar", async ({}, info) => {
   test.setTimeout(120_000);
@@ -333,10 +334,53 @@ for (const useWorktree of [true, false]) test(`keeps a manual Gorilla job in its
     if (await unityStopped.isVisible()) await unityStopped.check();
     const returned = page.waitForResponse((response) => response.request().method() === "POST" &&
       (new URL(response.url()).pathname.endsWith("/user-review") || new URL(response.url()).pathname.endsWith("/original-review")));
+    // A slot is available now, but the requester can still have changed the original during review.
+    if (!useWorktree) item.title = "另一项工作";
     await dialog.getByRole("button", { name: "确认退回", exact: true }).click();
     const response = await returned;
     expect(response.ok(), await response.text()).toBe(true);
-    await expect.poll(async () => (await items(own, lead.id)).some((i) => i.type === "user" && i.text.includes("补充回滚步骤")), { timeout: 30_000 }).toBe(true);
+    const returns = async () => (await items(own, lead.id)).filter(i => i.type === "user" && i.text.includes("补充回滚步骤") && !i.delivery).length;
+    if (!useWorktree) {
+      await expect.poll(getJob).toMatchObject({ state: "failed", canRetry: true, failureStage: "rework", rootTaskId: rootId });
+      await expect(dialog.getByText("返工已暂停", { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("alert").filter({ hasText: "原单范围已变化" })).toBeVisible();
+      expect(await returns()).toBe(0);
+      await capture(own, info, "lead-rework-blocked");
+      await dialog.getByLabel("关闭", { exact: true }).click();
+      await botPanel.getByTestId("bot-tab-home").click();
+      await homeJobs.getByRole("button", { name: "查看全部" }).click();
+      await tickets.getByRole("button", { name: /DEMO-19.*修订发布说明/ }).click();
+      await expect(tickets).toContainText("原单范围已变化");
+      item.stateId = "todo";
+      await tickets.getByRole("button", { name: "重试返工" }).click();
+      await expect(tickets).toContainText("不在「进行中」");
+      await capture(own, info, "lead-rework-station");
+      await page.keyboard.press("Escape");
+      await expect(tickets).toHaveCount(0);
+      await openTaskByTitle(page, (await snapshot(own)).tasks.find(t => t.id === rootId)!.title);
+      await page.getByTestId("sidebar-activity").click();
+      const actions = page.locator(".plane-bot-delivery").filter({ hasText: "返工已暂停" });
+      await expect(actions).toBeVisible();
+      await expect(actions).toContainText("不在「进行中」");
+      item.stateId = "doing";
+      await actions.getByRole("button", { name: "重试返工" }).click();
+      await expect(actions).toContainText("原单范围已变化");
+      await capture(own, info, "lead-rework-task");
+      expect(await returns()).toBe(0);
+      await botRow.getByText(bot.name, { exact: true }).click();
+      await card.getByRole("button", { name: "查看工单", exact: true }).click();
+      await expect(dialog.getByRole("alert")).toContainText("原单范围已变化");
+      item.title = title;
+      await dialog.getByRole("button", { name: "重试返工", exact: true }).click();
+    }
+    await expect.poll(returns, { timeout: 30_000 }).toBe(1);
+    await expect.poll(getJob).toMatchObject({ rootTaskId: rootId, jobId: job.jobId, topicId: job.topicId });
+    expect(starts).toEqual(["todo"]);
+    if (!useWorktree) {
+      await expect(dialog.getByRole("button", { name: "重试返工" })).toHaveCount(0);
+      await expect(dialog.getByRole("alert").filter({ hasText: "原单范围已变化" })).toHaveCount(0);
+      await capture(own, info, "lead-rework-resumed");
+    }
     expect(submissions.length).toBe(0);
     const firstAccepted = await deliver(2);
     await dialog.getByRole("button", { name: "验收通过", exact: true }).click();

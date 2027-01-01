@@ -1275,7 +1275,17 @@ export class SharedUnityReviews {
     return true;
   }
 
-  private dispatch(snapshot?: ReturnType<SharedUnityReviews["records"]>) {
+  prepareWorker(workspaceId: string, path: string, base: string) {
+    if (!this.available() || this.draining || this.background.pid || this.background.busy || !standbyPreference(this.store).enabled) return;
+    const data = this.schedule();
+    if (!data || data.settings.team === "foreground" || unityPaused(this.store)) return;
+    const rows = this.targets(data.rows);
+    const row = data.standby.projectKey ? rows.find(r => r.key === data.standby.projectKey) : rows[0];
+    if (row?.workspaceId === workspaceId && row.path === path && row.commit === base && row.mode === "compile" && row.state === "ready")
+      this.dispatch(data, row.id);
+  }
+
+  private dispatch(snapshot?: ReturnType<SharedUnityReviews["records"]>, preparing?: string) {
     if (!this.available() || this.restartFence || this.selfCheck.busy || this.maintaining || this.moving) return;
     const data = snapshot ?? this.schedule();
     if (!data) { this.standby.reset(); return; }
@@ -1307,7 +1317,7 @@ export class SharedUnityReviews {
     // During deactivation restore the checkout but keep the queued snapshot and its Git ref.
     const cleanupOnly = (row: Run) => restoring(row) || this.draining && row.state === "queued" && !!row.cleanup;
     const next = rows.find(row => !cleanupOnly(row) && !needsBackground(row) && (!paused || live(row)));
-    if (this.standby.reconcile({ setting: data.standby, projects: data.standby.enabled ? this.targets(data.rows) : [], paused,
+    if (this.standby.reconcile({ setting: data.standby, projects: data.standby.enabled ? this.targets(data.rows) : [], paused, preparing,
       foreground: data.settings.team === "foreground" && data.settings.personal === "foreground",
       work: !!(next || protectedKeys.size || this.running.size || this.screenings.size || this.releasing), next })) return;
     // After a crash the preparation promise is gone. A persisted pause must not launch an

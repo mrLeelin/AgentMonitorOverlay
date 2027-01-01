@@ -38,6 +38,12 @@ function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStag
   return job.state === "failed" && (job.failureStage === "writeback" || !job.failureStage && (taskDone || job.error === "不支持的工作项操作"));
 }
 
+export function planeBotRetryLabel(job: PlaneBotJob) {
+  if (job.failureStage === "rework") return "重试返工";
+  if (job.failureStage === "writeback") return job.rootTaskId ? "核对并重试回写" : "重试回写";
+  return job.taskId ? "重试执行" : job.rootTaskId ? "重试分析" : "重试接单";
+}
+
 export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "systemPauseReason" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "awaitingRequester" | "unityFailure" | "unityEnvironment" | "archiveReason" | "manualIntake" | "rootTaskId" | "delivery" | "activity" | "originalReview"> & { reportOnly?: true }, taskDone = false): string {
   const archiveReason = planeBotArchiveReason(job);
   if (archiveReason === "requester-confirmed") return "发起人已验收通过，可以归档";
@@ -45,6 +51,7 @@ export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "systemPauseReas
   if (archiveReason === "cancelled") return "猩球原单已取消，可以归档";
   if (archiveReason === "original-archived") return "猩球原单已归档，可以归档本地专题";
   if (archiveReason === "original-missing") return "在 猩球原项目中已找不到原单，可以归档本地专题";
+  if (job.state === "failed" && job.failureStage === "rework") return "返工已暂停";
   if (job.delivery?.reportOnly || job.reportOnly) {
     if (job.state === "review") return "交付有未完成项 · 待处理";
     if (job.state === "sending") return "正在提交核对报告";
@@ -625,7 +632,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
       {choosing && step === "bot" && <button type="button" className="btn-primary small" disabled={busy || !botId} onClick={() => setStep("project")}>下一步</button>}
       {choosing && step === "project" && <button type="button" className="btn-primary small" disabled={busy || !botId || !workspaceId || !branchReady} onClick={() => void start()}>{busy ? "正在接单…" : job?.state === "declined" ? "重新交给 Bot" : "开始接单"}</button>}
       {job?.canRetry && !job.taskId && !job.rootTaskId && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void (job.manualIntake && job.jobId ? update(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }), true) : start())}>重试接单</button>}
-      {job?.canRetry && job.rootTaskId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }))}>{job.failureStage === "writeback" ? "核对并重试回写" : "重试分析"}</button>}
+      {job?.canRetry && job.rootTaskId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }))}>{planeBotRetryLabel(job)}</button>}
       {job?.canRetry && job.taskId && job.failureStage === "execution" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/local/:id/bot/retry", { id: job.taskId! }))}>重试执行</button>}
     </div>
   </Modal>;
@@ -638,6 +645,23 @@ export function usePlaneBotJob(link: HostLink, taskId: string | null) {
     reloadOn: (event): boolean => event.type === "plane.bot.changed" && (event.taskId === taskId || event.rootTaskId === taskId) || event.type === "task.upserted" && event.task.id === taskId || planeBotCheckChanged(resource[0], event),
   }, [link, taskId]);
   return resource;
+}
+
+export function PlaneReworkRetry({ link, job, onUpdate }: { link: HostLink; job: PlaneBotJob; onUpdate(job: PlaneBotJob): void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const id = job.jobId;
+  if (!id || !job.canRetry || job.failureStage !== "rework") return null;
+  const retry = async () => {
+    setBusy(true); setError("");
+    try { onUpdate(await call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: id })); }
+    catch (cause) { setError(teamBoardMessage(cause)); }
+    finally { setBusy(false); }
+  };
+  return <>
+    <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在核对原单…" : planeBotRetryLabel(job)}</button>
+    {error && <span role="alert" className="form-error">{error}</span>}
+  </>;
 }
 
 export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOriginal, onOpen }: {
@@ -657,9 +681,13 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
     finally { setBusy(false); }
   };
   if (job.manualIntake && job.botTaskId && job.botSessionId) return <div className="plane-bot-delivery" aria-label="猩球工单交付">
-    <strong className="plane-bot-delivery-status" role="status">{message}</strong>
+    <div className="plane-bot-delivery-copy">
+      <strong className="plane-bot-delivery-status" role="status">{message}</strong>
+      {job.failureStage === "rework" && issue && <span className="plane-bot-delivery-detail">{issue}</span>}
+    </div>
     <div className="plane-bot-delivery-actions">{openOriginal}
-      <button type="button" className="btn-primary small" onClick={() => onOpen(job.botTaskId!, job.botSessionId!)}>打开工单聊天</button>
+      <button type="button" className={job.failureStage === "rework" ? "btn-ghost small" : "btn-primary small"} onClick={() => onOpen(job.botTaskId!, job.botSessionId!)}>打开工单聊天</button>
+      {job.failureStage === "rework" && <PlaneReworkRetry link={link} job={job} onUpdate={setJob} />}
     </div>
   </div>;
   const splitDelivery = !!job.delivery && !task.managerTaskId;
@@ -677,7 +705,7 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
     {open && <PlaneBotReviewDialog label="交付与验收" title={task.title} subtitle={splitDelivery ? job.project?.name : job.item.number} status={message}
       hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={!task.archivedAt && job.state === "review"}
       tabMeta={splitDelivery ? { ...planeReviewTabMeta(job), order: { job, link, tasks, open: id => { setOpen(false); onOpen(id); } } } : undefined} onClose={() => setOpen(false)}
-      footer={job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在处理…" : failedWriteback ? "重试回写" : "重试执行"}</button>}>
+      footer={job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在处理…" : planeBotRetryLabel(job)}</button>}>
       {(reviewTarget, openTab, view, orderResource) => <>
         {!task.managerTaskId && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={id => { setOpen(false); onOpen(id); }} planeBot separatePlaneReview={!!job.originalReview}
           orderResource={orderResource} onOpenSource={() => openTab("source")}

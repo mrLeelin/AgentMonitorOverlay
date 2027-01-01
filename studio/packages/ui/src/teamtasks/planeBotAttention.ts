@@ -13,7 +13,7 @@ export function useWorkOrderAttention(source: HostLink | null, settings: EntrySe
   const link = orderAttentionEnabled(settings) ? source : null;
   const [jobs, , reload] = useLiveResource<PlaneBotAttention[]>({
     load: link ? () => call(link, "GET /api/team-board/bot-attention") : null,
-    initial: [], reset: true, reloadDelay: 80,
+    initial: [], reset: true, reloadDelay: 80, reloadStrategy: "throttle",
     reloadOn: (event) => event.type === "plane.bot.changed" || event.type === "data.purged" || event.type === "bots.changed"
       || event.type === "profiles.updated" || event.type === "workspace.upserted" || event.type === "workspace.removed",
   }, [link?.url, link?.token]);
@@ -76,7 +76,7 @@ export function planeBotAttentionWord(job: AttentionJob) {
   if (job.state === "awaiting-approval") return "待确认";
   if (job.state === "awaiting-user" && !job.awaitingRequester) return "待答复";
   if (job.state === "review") return "待验收";
-  if (job.state === "failed") return job.failureStage === "writeback" ? "回写失败" : "失败";
+  if (job.state === "failed") return job.failureStage === "rework" ? "返工暂停" : job.failureStage === "writeback" ? "回写失败" : "失败";
   return undefined;
 }
 

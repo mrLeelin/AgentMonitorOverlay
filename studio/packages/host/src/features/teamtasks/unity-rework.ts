@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { HostError } from "../../core/shared.js";
-import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
+import type { TaskAcceptanceCheck, TaskResult } from "@amo-studio/protocol";
 import { verifiedRunCheck } from "../orchestration/acceptance-checks.js";
 
 /** A ready recording can still fail the binding review. Reset only on a passing report. */
@@ -14,6 +14,28 @@ export function failureStreak(reports: readonly { planHash?: string; docId: stri
     count++;
   }
   return count;
+}
+
+// A manager return preserves the third failure as blocked. Counting status alone
+// would silently restart automatic rework on the next revision. Do not add root
+// reports here: a final report may refer to the exact same early run.
+export function earlyFailures(rows: readonly Pick<TaskResult, "earlyUnity" | "planePlanHash" | "state">[], job: string, plan: string) {
+  let count = 0;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!, early = row.earlyUnity;
+    if (row.planePlanHash !== plan || early && early.jobId !== job) break;
+    if (early?.failure || early?.state === "failed") count++;
+    else if (row.state === "accepted") break;
+  }
+  return count;
+}
+
+export function earlyRework(count: number) {
+  if (count < 2) return "";
+  if (count === 2) return reworkInstruction(count);
+  return "本计划已连续 " + count + " 次提前验收未通过，停止自动返工。请主控整体核对夹具依赖、资源隔离、时序和断言上报。" +
+    (count >= 4 ? "先完成独立只读复核，附冻结版本和失败依据，受限时记录限制与替代核查。后续复用原复核卡与实测并行。" : "") +
+    "用 task_review_result 退回原卡，写明结论、修复范围和复测方法。";
 }
 
 export function bindingIssues(checks: readonly TaskAcceptanceCheck[], rows: readonly { index: number; observed: string }[]) {

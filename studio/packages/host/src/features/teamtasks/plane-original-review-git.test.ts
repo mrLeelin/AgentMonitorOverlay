@@ -993,6 +993,47 @@ it("includes ignored fixtures in a nested project and protects its live editor",
   expect(testTreeVersion(repo)).toBe(after);
 });
 
+it("ranks two attributed fixture entries across three authorized commits without mixing same-path versions", async () => {
+  const { repo, record, write, git } = fixture();
+  const dir = "Game/Assets/Client/Tests", folder = dir + "/ZPanel", file = folder + "/Probe.cs";
+  for (const path of ["Game/Packages", "Game/ProjectSettings", folder, folder + "/Nested"]) mkdirSync(join(repo, path), { recursive: true });
+  write("Game/Packages/manifest.json", "{}");
+  write("Game/ProjectSettings/ProjectVersion.txt", "version");
+  write("Game/Assets/Main.asset", "main");
+  git("add", "Game");
+  const base = record(".gitignore", dir + "/\n");
+  const freeze = (label: string) => {
+    git("add", "-f", "--", dir);
+    return record("release.md", label);
+  };
+  write(dir + "/Empty.asmdef", '{"name":"Empty"}');
+  const empty = freeze("no tests");
+  for (let i = 0; i < 12; i++) {
+    const sub = dir + "/A" + i;
+    mkdirSync(join(repo, sub));
+    write(sub + "/Test.asmdef", '{"name":"Editor","includePlatforms":["Editor"]}');
+    write(sub + "/DummyTests.cs", "class Wrong { [Test] public void Panel() {} }");
+  }
+  write(folder + "/Panel.asmdef", '{"name":"Panel.Tests"}');
+  write(folder + "/Nested/Other.asmref", "{}");
+  write(folder + "/Nested/PanelTests.cs", "class Other { [Test] public void Panel() {} }");
+  const entry = (name: string) => {
+    const attributes = name === "ShowPanel" ? '[UnityTest, Category("UI")]' : '[Category("UI"), UnityEngine.TestTools.UnityTest]';
+    write(file, "namespace Client; class Probe { /* [Test] */ public void PanelHelper() {} " + attributes + " public IEnumerator " + name + "() {} }");
+    return { commit: freeze(name), file, method: "Client.Probe." + name };
+  };
+  const other = entry("Other"), first = entry("ShowPanel"), second = entry("ClosePanel"), excluded = entry("ShowPanelAgain");
+  const plan = await unityFixturePlan(repo, base, base, empty, [other, first, second, excluded], "ShowPanel ClosePanel Again");
+  expect(plan.recommendations).toEqual([first, second].map(row => ({ ...row, assembly: folder + "/Panel.asmdef", name: "Panel.Tests", source: "history" })));
+  expect(plan).toMatchObject({ partial: true });
+  const current = await unityFixturePlan(repo, base, base, first.commit, [first, second], "Panel");
+  expect(current.recommendations.map(r => [r.source, r.method])).toEqual([["candidate", first.method], ["history", second.method]]);
+  expect((await unityFixturePlan(repo, base, base, first.commit, [], "Inventory")).recommendations).toEqual([]);
+  expect((await unityFixturePlan(repo, base, base, first.commit, [second], "Close")).recommendations.map(r => r.method)).toEqual([second.method]);
+  const missing = "a".repeat(40);
+  expect(await unityFixturePlan(repo, base, base, empty, [missing, empty])).toMatchObject({ recommendations: [], unreadableCommits: [missing] });
+}, 30_000);
+
 it("discovers approved fixture paths and only suggests assemblies from the selected project and immutable references", async () => {
   const { repo, record, write, git } = fixture();
   const dir = "Game/Assets/Client/Tests";
@@ -1005,6 +1046,16 @@ it("discovers approved fixture paths and only suggests assemblies from the selec
   const base = record(".gitignore", dir + "/\n");
   const source = dir + "/Client.Tests.asmdef";
   write(source, JSON.stringify({ name: "Historical.Tests" }));
+  for (const folder of ["Editor", "Nested"]) mkdirSync(join(repo, dir, folder));
+  for (const file of ["Helper.cs", "WindowTests.cs", "Editor/HiddenTests.cs", "Nested/Other.cs"])
+    write(dir + "/" + file, "// isolated fixture");
+  write(dir + "/Editor/Test.asmdef", JSON.stringify({ name: "Editor", includePlatforms: ["Editor"] }));
+  write(dir + "/Nested/Test.asmref", "{}");
+  write(dir + "/Nested/Test.asmdef", JSON.stringify({ name: "Ambiguous" }));
+  git("add", "-f", "--", dir);
+  git("update-index", "--add", "--cacheinfo", "120000," + git("rev-parse", ":" + source) + "," + dir + "/Linked/A.asmref");
+  git("update-index", "--add", "--cacheinfo", "100644," + git("rev-parse", ":" + source) + "," + dir + "/Linked/A.asmdef");
+  git("update-index", "--add", "--cacheinfo", "100644," + git("rev-parse", ":" + dir + "/Helper.cs") + "," + dir + "/Linked/A.cs");
   write("Server/Tests/Other.asmdef", JSON.stringify({ name: "Other.Tests" }));
   git("add", "-f", "--", source, "Server/Tests/Other.asmdef");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "old isolated tests");
@@ -1013,6 +1064,9 @@ it("discovers approved fixture paths and only suggests assemblies from the selec
   const plan = await unityFixturePlan(repo, base, base, undefined, [old]);
   expect(plan).toMatchObject({ target: base, source: "gitignore", projectDirectory: "Game", fixturePaths: [dir] });
   expect(plan.assemblies).toEqual([{ path: source, name: "Historical.Tests", source: "history", commit: old }]);
+  expect(plan.sources).toEqual([dir + "/WindowTests.cs", dir + "/Helper.cs"]);
+  expect(plan.recommendations).toEqual([]);
+  expect((await unityFixturePlan(repo, base, base)).sources).toEqual([]);
   expect((await unityFixturePlan(repo, base, base, old)).assemblies).toEqual([{ path: source, name: "Historical.Tests", source: "candidate", commit: old }]);
   expect((await unityFixturePlan(repo, old, old, undefined, [old])).fixturePaths).toEqual([]);
   const manifest = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir, "Server/Tests"] }));

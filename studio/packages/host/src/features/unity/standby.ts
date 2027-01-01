@@ -5,7 +5,7 @@ import { UnknownEditorOutput } from "./live-checkout.js";
 import type { UnityReviewRun as Run } from "./shared-review.js";
 
 type Phase = Pick<UnityStandbyStatus, "phase" | "message" | "readySince" | "retryAt">;
-type Context = { setting: UnityStandbyPreference; projects: Run[]; paused: boolean; foreground: boolean; work: boolean; next?: Run };
+type Context = { setting: UnityStandbyPreference; projects: Run[]; paused: boolean; foreground: boolean; work: boolean; next?: Run; preparing?: string };
 const choose = (setting: UnityStandbyPreference, projects: Run[]) => setting.projectKey ? projects.find(r => r.key === setting.projectKey) : projects[0];
 
 // Only a real background dispatch can establish a checkout. A replay, request, self-test or
@@ -148,7 +148,7 @@ export class UnityStandby {
   }
 
   // True means the queue must wait for an outstanding lease operation. Never interrupt a real run.
-  reconcile({ setting, projects, paused, foreground, work, next }: Context) {
+  reconcile({ setting, projects, paused, foreground, work, next, preparing }: Context) {
     clearTimeout(this.timer);
     if (this.suspended) return true;
     if (this.active) {
@@ -188,7 +188,7 @@ export class UnityStandby {
     const now = Date.now(), { pid, started } = this.background.status;
     // A burst of compiles or failed retries otherwise starts a fresh Editor between
     // requests, only to abort it mid-Bee. This timer never gates a real request.
-    if (!pid && row.finishedAt && (row.mode === "compile" || row.state === "failed")) {
+    if (!pid && row.finishedAt && (row.mode === "compile" && row.id !== preparing || row.state === "failed")) {
       const remaining = row.finishedAt + 60_000 - now;
       if (remaining > 0 && remaining <= 60_000) {
         this.phase = { phase: "waiting", message: "等待连续编译或重试结束，空闲一分钟后预热。" };

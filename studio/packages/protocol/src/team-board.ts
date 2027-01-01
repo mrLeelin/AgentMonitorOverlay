@@ -149,7 +149,7 @@ export type PlaneBotJob = {
   originalReview?: PlaneOriginalReview;
   baseDrift?: { head: string | null; reason: string };
   reapproval?: { planHash: string; baseCommit: string; plan: string; workspaceId: string; projectPath: string; remainingTasks: number };
-  error?: string; failureStage?: "execution" | "writeback"; canRetry?: boolean; canArchiveFailed?: boolean;
+  error?: string; failureStage?: "execution" | "rework" | "writeback"; canRetry?: boolean; canArchiveFailed?: boolean;
   writeback?: PlaneBotWriteback;
   writebackHistory?: PlaneBotWriteback[];
   requesterReview?: "waiting" | "confirmed";

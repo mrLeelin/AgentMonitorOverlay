@@ -124,6 +124,10 @@ function validateIntake(settings: IntakeCenter, workspaces: readonly Workspace[]
       return "请为接单范围选择可用的本地项目";
     }
     const assignment = settings.assignments.find((a) => a.scopeId === scope.id);
+    for (const [index, route] of (assignment?.routes ?? []).entries()) {
+      if (!route.keywords.length) return `请填写分流规则 ${index + 1} 的标题关键词`;
+      if (!route.botId) return `请为分流规则 ${index + 1} 选择主控`;
+    }
     if (assignment?.fallback === "fixed" && !assignment.botId) return "请为固定主控分配选择一个主控 Bot";
     if (assignment?.fallback === "smart") {
       if (!assignment.dispatcherBotId) return "请为智能分配选择调度机器人";
@@ -266,9 +270,12 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
   const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" });
 
   const revisionRef = useRef("");
-  const savingRef = useRef(false);
+  const refreshRef = useRef<() => void>(undefined);
+  const savingRef = useRef<IntakeCenter | null>(null);
+  const unconfirmed = useRef<IntakeCenter | null>(null);
   const queuedRef = useRef<IntakeCenter | null>(null);
-  const unsaved = useRef(false);
+  // Only the latest draft can replace the form. An unfinished route is kept locally during a previous save.
+  const unsaved = useRef<IntakeCenter | null>(null);
   const debounceRef = useRef<number | undefined>(undefined);
   const fadeRef = useRef<number | undefined>(undefined);
   const workspacesRef = useRef(workspaces);
@@ -278,6 +285,8 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     mounted.current = true;
     return () => {
       mounted.current = false;
+      unsaved.current = null;
+      unconfirmed.current = null;
       queuedRef.current = null;
       window.clearTimeout(debounceRef.current);
       window.clearTimeout(fadeRef.current);
@@ -290,19 +299,28 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     async function refresh() {
       if (!live) return;
       if (reading) { refreshAgain = true; return; }
-      if (savingRef.current || queuedRef.current || debounceRef.current !== undefined) return;
+      if (savingRef.current || debounceRef.current !== undefined) return;
       reading = true;
       try {
-        const revision = revisionRef.current;
+        const revision = revisionRef.current, sent = unconfirmed.current;
         const next = await call(link, "GET /api/team-board/intake-center");
-        if (!live || refreshAgain || revision !== revisionRef.current || savingRef.current || debounceRef.current !== undefined) return;
+        if (!live || refreshAgain || revision !== revisionRef.current || sent !== unconfirmed.current || savingRef.current || debounceRef.current !== undefined) return;
         // An arriving ticket must not replace a rule the person is still correcting.
-        if (unsaved.current) {
-          if (revision === next.revision) setView(next);
-          return;
-        }
-        revisionRef.current = next.revision;
         setView(next);
+        if (sent) {
+          unconfirmed.current = null;
+          if (JSON.stringify(next.settings) === JSON.stringify(sent)) confirmSave(sent, next);
+          else if (next.revision !== revisionRef.current) {
+            queuedRef.current = null;
+            const text = "接单设置或机器人已变化，请重新加载后再保存。";
+            setSaveState({ kind: "error", text });
+            setError(text);
+            return;
+          }
+          return flushQueued();
+        }
+        if (unsaved.current) return;
+        revisionRef.current = next.revision;
         setDraft(next.settings);
       } catch (cause) { if (live && !refreshAgain) setError(teamBoardMessage(cause)); }
       finally {
@@ -310,6 +328,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
         if (refreshAgain) { refreshAgain = false; void refresh(); }
       }
     }
+    refreshRef.current = refresh;
     const offEvent = onHostEvent(event => { if (event.type === "gorilla.intake.changed") void refresh(); });
     const offReconnect = onHostReconnect(() => void refresh());
     void refresh();
@@ -318,6 +337,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     const timer = window.setInterval(() => { if (!reading) void refresh(); }, 5000);
     return () => {
       live = false;
+      refreshRef.current = undefined;
       offEvent();
       offReconnect();
       window.clearInterval(timer);
@@ -336,6 +356,33 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [drawerId]);
 
+  function confirmSave(sent: IntakeCenter, next: IntakeCenterView) {
+    // The last edit may have returned to the value already acknowledged by the Host.
+    if (queuedRef.current && JSON.stringify(queuedRef.current) === JSON.stringify(sent)) {
+      sent = queuedRef.current;
+      queuedRef.current = null;
+    }
+    revisionRef.current = next.revision;
+    setView(next);
+    setError("");
+    if (unsaved.current !== sent) {
+      const issue = unsaved.current && validateIntake(unsaved.current, workspacesRef.current);
+      if (issue) setSaveState({ kind: "warn", text: issue });
+      return;
+    }
+    unsaved.current = null;
+    setDraft(next.settings);
+    setSaveState({ kind: "saved" });
+    window.clearTimeout(fadeRef.current);
+    fadeRef.current = window.setTimeout(() => setSaveState((prev) => prev.kind === "saved" ? { kind: "idle" } : prev), 2000);
+  }
+
+  function flushQueued() {
+    const queued = queuedRef.current;
+    queuedRef.current = null;
+    if (queued) void flushSave(queued);
+  }
+
   async function flushSave(nextSettings: IntakeCenter) {
     if (!mounted.current) return;
     const issue = validateIntake(nextSettings, workspacesRef.current);
@@ -343,63 +390,57 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
       setSaveState({ kind: "warn", text: issue });
       return;
     }
-    if (savingRef.current) {
+    if (savingRef.current || unconfirmed.current) {
       queuedRef.current = nextSettings;
       return;
     }
-    savingRef.current = true;
-    setSaveState({ kind: "saving" });
+    savingRef.current = nextSettings;
+    if (unsaved.current === nextSettings) setSaveState({ kind: "saving" });
     setError("");
     try {
-      const next = await call(link, "PUT /api/team-board/intake-center", {}, { revision: revisionRef.current, settings: nextSettings });
-      if (!mounted.current) return;
-      revisionRef.current = next.revision;
-      setView(next);
-      if (queuedRef.current) {
-        const queued = queuedRef.current;
-        queuedRef.current = null;
-        savingRef.current = false;
-        await flushSave(queued);
-        return;
-      }
-      // A newer keyword edit can still be waiting for its debounce when an earlier save returns.
-      if (debounceRef.current !== undefined) return;
-      unsaved.current = false;
-      setDraft(next.settings);
-      setSaveState({ kind: "saved" });
-      window.clearTimeout(fadeRef.current);
-      fadeRef.current = window.setTimeout(() => setSaveState((prev) => prev.kind === "saved" ? { kind: "idle" } : prev), 2000);
+      const next = await call(link, "PUT /api/team-board/intake-center", {}, { revision: revisionRef.current, settings: nextSettings }).catch(async cause => {
+        // A dropped response does not mean the write failed. Only adopt the revision of our exact write.
+        const live = await call(link, "GET /api/team-board/intake-center").catch(() => null);
+        if (!mounted.current) throw cause;
+        if (!live) {
+          // Reconcile on reconnect before sending a subsequent pause or reassignment with a stale revision.
+          unconfirmed.current = nextSettings;
+          throw cause;
+        }
+        if (JSON.stringify(live.settings) === JSON.stringify(nextSettings)) return live;
+        setView(live);
+        throw cause;
+      });
+      if (mounted.current) confirmSave(nextSettings, next);
     } catch (cause) {
-      queuedRef.current = null;
+      if (!mounted.current || queuedRef.current && !unconfirmed.current) return;
       const message = teamBoardMessage(cause);
       setSaveState({ kind: "error", text: message });
       setError(message);
     } finally {
-      savingRef.current = false;
+      savingRef.current = null;
+      // A later unfinished edit must not cancel an already queued valid choice or an undo.
+      if (!unconfirmed.current) flushQueued();
     }
   }
 
   function mutate(updater: (prev: IntakeCenter) => IntakeCenter, immediate = true) {
-    setDraft((prev) => {
-      const base = prev ?? view?.settings;
-      if (!base) return prev;
-      unsaved.current = true;
-      const next = updater(base);
-      window.clearTimeout(debounceRef.current);
-      if (immediate) {
-        debounceRef.current = undefined;
-        void flushSave(next);
-      } else {
-        const issue = validateIntake(next, workspacesRef.current);
-        if (issue) setSaveState({ kind: "warn", text: issue });
-        else setSaveState({ kind: "saving" });
-        debounceRef.current = window.setTimeout(() => {
-          debounceRef.current = undefined;
-          void flushSave(next);
-        }, 420);
-      }
-      return next;
-    });
+    const base = unsaved.current ?? draft ?? view?.settings;
+    if (!base) return;
+    const next = updater(base);
+    unsaved.current = next;
+    setDraft(next);
+    window.clearTimeout(debounceRef.current);
+    debounceRef.current = undefined;
+    setError("");
+    const issue = validateIntake(next, workspacesRef.current);
+    if (issue) return setSaveState({ kind: "warn", text: issue });
+    setSaveState({ kind: "saving" });
+    if (immediate) void flushSave(next);
+    else debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = undefined;
+      void flushSave(next);
+    }, 420);
   }
 
   async function assignPending(id: string, botId: string) {
@@ -407,10 +448,11 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     setBusy(true);
     setError("");
     try {
-      const next = await call(link, "POST /api/team-board/intake-center/assign", {}, { id, revision: revisionRef.current, botId });
-      revisionRef.current = next.revision;
-      setView(next);
-      if (!unsaved.current) setDraft(next.settings);
+      // Assignment does not save the form. Its response can reflect a different window's configuration.
+      await call(link, "POST /api/team-board/intake-center/assign", {}, { id, revision: revisionRef.current, botId });
+      setView(current => current && { ...current, pending: current.pending.filter(entry => entry.id !== id) });
+      // Invalidate an earlier read even if the change event was missed during a reconnect.
+      refreshRef.current?.();
     } catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); }
   }
@@ -439,9 +481,29 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
     return <span className="intake-pill accent">人工分配</span>;
   };
 
+  const enabled = !!view?.settings.enabled && !!board?.robot && !!teamTasksEnabled;
+  const latestSettings = () => queuedRef.current ?? savingRef.current ?? unconfirmed.current ?? view?.settings;
+  const canPause = !!latestSettings()?.enabled;
+  const inFlight = savingRef.current ?? unconfirmed.current;
+  const changing = !!board?.robot && !!teamTasksEnabled && (canPause !== enabled || !!inFlight && inFlight.enabled !== canPause);
+  const toggleText = changing ? canPause ? "开启待确认，点击暂停" : "暂停待确认" : enabled ? "自动接单中" : "自动接单已暂停";
+  const invalid = settings && validateIntake(settings, workspaces);
+  function toggleIntake() {
+    const pending = latestSettings();
+    if (!pending || !settings) return;
+    const next = !pending.enabled;
+    if (!invalid) return mutate(prev => ({ ...prev, enabled: next }));
+    // Pausing must always be possible. Only send the last complete rules, leaving unfinished rows in the form.
+    if (next) return;
+    const paused = { ...settings, enabled: false };
+    unsaved.current = paused;
+    setDraft(paused);
+    void flushSave({ ...pending, enabled: false });
+  }
   const statusText = !teamTasksEnabled ? "团队任务入口已关闭"
     : !board?.robot ? board?.error || "尚未连接接单机器人"
-    : !settings?.enabled ? "自动接单已暂停 · 手动接单不受影响"
+    : changing ? "正在确认自动接单状态"
+    : !enabled ? "自动接单已暂停 · 手动接单不受影响"
     : !scopes.some((s) => s.conditions.enabled) ? "没有启用的接单范围"
     : lastCheck ? `最近检查 ${new Date(lastCheck.checkedAt).toLocaleTimeString()}${lastCheck.message ? " · " + lastCheck.message : ""}` : "等待首次检查";
 
@@ -506,10 +568,10 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
         <span className={`gc-save-pill${saveState.kind !== "idle" ? ` is-${saveState.kind}` : ""}`} role={saveState.kind === "warn" || saveState.kind === "error" ? "alert" : "status"}>
           {saveState.kind === "saving" ? "保存中…" : saveState.kind === "saved" ? "已自动保存" : saveState.kind === "warn" || saveState.kind === "error" ? saveState.text : ""}
         </span>
-        {settings && <button type="button" className="gc-status-btn" disabled={busy || !board?.robot || !teamTasksEnabled} title={board?.robot ? "点击开启或暂停自动接单" : "请先在「看板与连接」连接接单机器人"}
-          onClick={() => mutate((prev) => ({ ...prev, enabled: !prev.enabled }), true)}>
-          <span className={`gc-dot${settings.enabled && board?.robot && teamTasksEnabled ? " online" : ""}`} />
-          <span>{settings.enabled && board?.robot && teamTasksEnabled ? "自动接单中" : "自动接单已暂停"}</span>
+        {settings && <button type="button" className="gc-status-btn" disabled={busy || !board?.robot || !teamTasksEnabled || !canPause && !!invalid}
+          title={!board?.robot ? "请先在「看板与连接」连接接单机器人" : !canPause && invalid || "点击开启或暂停自动接单"} onClick={toggleIntake}>
+          <span className={`gc-dot${enabled ? " online" : ""}`} />
+          <span>{toggleText}</span>
         </button>}
       </div>
     </header>
@@ -745,7 +807,7 @@ export function IntakeSettings({ link, active, page, onPage, board, teamTasksEna
               </div>
 
               {activeAssignment.routes.map((route, index) => (
-                <div key={`${activeScope.id}-r-${index}`} className="intake-route-row">
+                <div key={`${activeScope.id}-r-${activeAssignment.routes.length}-${index}`} className="intake-route-row">
                   <input className="field" aria-label={`标题包含 · ${index + 1}`} defaultValue={route.keywords.join("，")} placeholder="关键词，如 UI，界面"
                     onChange={(event) => updateAssignment(activeScope.id, { routes: activeAssignment.routes.map((r, i) => i === index ? { ...r, keywords: splitWords(event.target.value) } : r) }, false)} />
                   <BotSelect ariaLabel={`规则 ${index + 1} 的主控`} placeholder="选择主控" value={route.botId} options={bots.filter((b) => !b.blocked)}

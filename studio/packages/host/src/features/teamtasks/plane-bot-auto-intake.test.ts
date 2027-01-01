@@ -435,6 +435,9 @@ it("keeps an inconclusive recommendation for manual assignment without re-sendin
   host.on("event", (event) => { if (event.type === "gorilla.intake.changed") changed(); });
   reply.mockResolvedValue('{"leadBotId":null}');
   auto.save({ revision: current.revision, settings });
+  // Saving the binding refreshes manual previews independently of changes to the pending list.
+  expect(changed).toHaveBeenCalledOnce();
+  changed.mockClear();
   const now = Date.now();
   await auto.check(now);
   await vi.waitFor(() => expect(auto.view().pending).toHaveLength(1));

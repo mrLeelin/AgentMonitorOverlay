@@ -43,7 +43,11 @@ export class TeamTasksFeature extends PlatformFeature<TeamDependencies> {
     this.planeAutoIntake = new PlaneBotAutoIntake(host, gorilla, this.planeBots, this.poller);
   }
 
-  workerItemIndex(id: string, root: string) { return workerItemIndex(this.store, id, root); }
+  workerItemIndex(id: string, root: string) {
+    const index = workerItemIndex(this.store, id, root);
+    if (index) this.planeBots.prepareWorker(id, root);
+    return index;
+  }
 
   pluginBusy(): boolean {
     return this.store.db.isOpen && (!!this.pausing || this.poller.checking || this.planeBots.pluginBusy ||

@@ -12,6 +12,10 @@ it("narrows a repeat review to the frozen delta without treating an unavailable 
   const brief = () => reviewBrief("isolated", result, "current", "base", prior, "原断言未通过");
   try {
     const changed = await brief();
+    expect(changed).toContain("最早异常");
+    expect(changed).toContain("下次实测");
+    expect(changed).toContain("必需证据缺失");
+    expect(changed).toContain("AMO_REVIEW_PASS current");
     expect(changed).toContain("updated.cs");
     expect(changed).not.toContain("earlier.cs");
     expect(changed).toContain("不要重读附件");

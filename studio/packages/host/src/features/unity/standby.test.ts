@@ -6,6 +6,7 @@ import { configureStandby, standbyPreference, unityControlSchema, unitySettings 
 import type { BackgroundUnity } from "./background.js";
 import { bindUnityTestPlugin } from "./plugin.test-support.js";
 import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import { UnityVerification } from "./task-review.js";
 import { standbyProjects, UnityStandby } from "./standby.js";
 import { UnknownEditorOutput } from "./live-checkout.js";
 
@@ -40,6 +41,26 @@ it("advertises the latest actual launch per checkout, never a queue item, replay
   expect(standbyProjects([row(a, 5), row(b, 10), row(a, 9), { ...row(a, 18), reusedFrom: { runId: "old", commit: "0" } },
     { ...row(b, 20), started: undefined }, { ...row(b, 60), automated: undefined }, { ...row(a, 90), workspaceId: undefined },
     row("suspicious")]).map(p => [p.key, p.started])).toEqual([[b, 10], [a, 9]]);
+});
+
+it("passes an order hint only to the matching configured background checkout", async () => {
+  const store = new Store(":memory:"), plugin = bindUnityTestPlugin(store);
+  const verification = new UnityVerification(store), queue = verification.reviews;
+  const prepare = verification.forOrders().reviews.prepareWorker!;
+  const dispatch = vi.spyOn(queue as unknown as { dispatch: SharedUnityReviews["dispatch"] }, "dispatch").mockImplementation(() => undefined);
+  try {
+    const target = { ...row(a), mode: "compile", finishedAt: Date.now() };
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify([target]));
+    prepare("workspace", target.path, target.commit);
+    expect(dispatch).not.toHaveBeenCalled();
+    configureStandby(store, { action: "standby", enabled: true, revision: 0, projectKey: a }, [a]);
+    prepare("workspace", target.path, "other");
+    prepare("other", target.path, target.commit);
+    prepare("workspace", "other", target.commit);
+    expect(dispatch).not.toHaveBeenCalled();
+    prepare("workspace", target.path, target.commit);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), target.id);
+  } finally { dispatch.mockRestore(); await queue.stop(); await plugin.stop(); store.close(); }
 });
 
 it("does not open an unregistered workspace or fabricate runs on resume, even with a saved project id", async () => {
@@ -89,6 +110,23 @@ describe("background Unity standby arbitration", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
   const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+  it("only shortens compile cooldown for the selected worker target and keeps failure backoff", async () => {
+    const s = fixture();
+    const project = { ...row(a), mode: "compile" as const, finishedAt: Date.now() };
+    s.input.projects = [project];
+    s.manager.reconcile({ ...s.input, preparing: row(b).id });
+    await advance();
+    expect(s.warm).not.toHaveBeenCalled();
+    s.input.projects = [{ ...project, state: "failed" }];
+    s.manager.reconcile({ ...s.input, preparing: project.id });
+    await advance();
+    expect(s.warm).not.toHaveBeenCalled();
+    s.input.projects = [project];
+    s.manager.reconcile({ ...s.input, preparing: project.id });
+    await advance();
+    expect(s.warm).toHaveBeenCalledTimes(1);
+  });
 
   it("avoids a throwaway prewarm between compiles without delaying the next request", async () => {
     const s = fixture();

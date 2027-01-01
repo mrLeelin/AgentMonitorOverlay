@@ -263,7 +263,7 @@ export class PlaneBotAutoIntake {
         if (!detail) { this.failed(key, "读取猩球工单失败，5 分钟后重试", projectId, id); skip(key); continue; }
         const previous = [...this.pending.values()].find((entry) => entry.itemId === id && entry.projectId === projectId);
         if (previous) this.pending.delete(previous.id);
-        if (detail.card.role !== "todo" || detail.card.assignee?.kind !== "robot" || detail.card.assignee.id !== robot.id || this.taken(projectId, id)) {
+        if (detail.card.archived || detail.card.role !== "todo" || detail.card.assignee?.kind !== "robot" || detail.card.assignee.id !== robot.id || this.taken(projectId, id)) {
           this.failures.delete(key); skip(key); continue;
         }
         const facts = { projectId, title: detail.card.title, requester: gorillaReviewer(detail)?.name ?? null };
@@ -342,7 +342,7 @@ export class PlaneBotAutoIntake {
     };
     const checkCard = (live: GorillaCardDetail) => {
       const next = live.card;
-      if (next.role !== "todo" || next.assignee?.kind !== "robot" || next.assignee.id !== robotId ||
+      if (next.archived || next.role !== "todo" || next.assignee?.kind !== "robot" || next.assignee.id !== robotId ||
           fingerprint(live) !== ticket.fingerprint) {
         throw new HostError("conflict", "工单已变更，等待重新检查。");
       }

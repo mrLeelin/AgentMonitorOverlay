@@ -1,5 +1,21 @@
 import { expect, it } from "vitest";
-import { bindingIssues, failureStreak, reworkDocument, reworkInstruction, videoDocument, videoRequirements } from "./unity-rework.js";
+import { bindingIssues, earlyFailures, earlyRework, failureStreak, reworkDocument, reworkInstruction, videoDocument, videoRequirements } from "./unity-rework.js";
+
+it("keeps an escalated failure across manager returns without counting an environmental hold or duplicate", () => {
+  const base = { jobId: "job", termId: "term", generation: 1, method: "Panel.Show", file: "Panel.cs" };
+  const row = (candidateId: string, state: "failed" | "blocked" | "passed", failure?: "test" | "fixture" | "review") =>
+    ({ state: "returned" as const, planePlanHash: "plan", earlyUnity: { ...base, state, failure, candidateId } });
+  const rows = [row("legacy", "failed"), row("test", "failed", "test"), row("environment", "blocked"),
+    row("meta", "blocked", "fixture"), row("duplicate", "blocked"), row("rejected", "passed", "review")];
+  const count = (history: Parameters<typeof earlyFailures>[0]) => earlyFailures(history, "job", "plan");
+  expect(count(rows.slice(0, 3))).toBe(2);
+  expect(earlyRework(count(rows.slice(0, 5)))).toContain("整体核对");
+  expect(count(rows)).toBe(4);
+  expect(earlyRework(count(rows))).toContain("独立只读复核");
+  expect(count([...rows, { ...row("pass", "passed"), state: "accepted" }])).toBe(0);
+  expect(earlyFailures(rows, "other", "plan")).toBe(0);
+  expect(earlyFailures(rows, "job", "other")).toBe(0);
+});
 
 it("uses individual screenshot ordinals for steps, keeping motion and overlap checks for continuous frames", () => {
   const checks = ["打开", "刷新"].map(videoStep => ({ criterion: videoStep, videoStep, status: "unverified" as const, detail: "待测" }));

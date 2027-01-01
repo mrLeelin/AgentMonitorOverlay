@@ -19,30 +19,7 @@ export function plannedPhase(value: unknown, what = "phase"): TaskPlanPhase | un
   return phase;
 }
 
-/**
- * Normalize project-relative file or directory paths that a card may write.
- * Trailing glob suffixes (`/**`, `/*`) from human docs are stripped; wildcards inside a path are refused.
- */
-export function normalizeOwnedPaths(value: unknown, what = "ownedPaths"): string[] | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value)) throw new HostError("bad_request", `${what} 必须是项目相对路径数组。`);
-  if (!value.length) return undefined;
-  if (value.length > 100) throw new HostError("bad_request", `${what} 最多列出 100 个项目内文件或目录。`);
-  const normalized = value.map((raw) => {
-    if (typeof raw !== "string") throw new HostError("bad_request", `${what} 中的每一项都必须是项目相对路径。`);
-    let path = raw.trim().replaceAll("\\", "/");
-    if (path.startsWith("/")) {
-      throw new HostError("bad_request", `${what} 须使用项目相对路径，不能以斜杠开头：${raw}`);
-    }
-    while (path.startsWith("./")) path = path.slice(2);
-    path = path.replace(/(?:\/\*\*|\/\*|\/)+$/, "");
-    if (!path || path.length > 400 || /[*?:\u0000-\u001f]/.test(path) || path.split("/").some((part) => !part || /^\.{1,2}$|^\.git$/i.test(part) || /[ .]$/.test(part))) {
-      throw new HostError("bad_request", `${what} 须是项目内的字面文件或目录路径（不能含通配符、上级目录或 Git 元数据）：${raw}`);
-    }
-    return path;
-  });
-  return [...new Set(normalized)].sort();
-}
+export { normalizeOwnedPaths } from "../../store/task-ownership.js";
 
 const sameOrNested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 const stripUnityMeta = (path: string) => (path.endsWith(".meta") ? path.slice(0, -5) : path);
@@ -207,13 +184,16 @@ export function validateTaskOwnership(tasks: readonly PlannedTask[], ctx: Owners
   }
 }
 
+export const REVIEW_GUIDANCE = "沿用有效证据，只补查缺口。可选材料不可读时注明限制。只读询问直接回复发起者，不提决策、不提交。正式派工缺必需证据时用 decision_request 交直属主控协调。" +
+  "acceptanceChecks 逐项对应本卡要求，静态复核完成可标 verified，写明依据和未决假设。卡外的运行验证缺口写入 verification，交执行卡或验收系统实测。本卡明确要求的实测不得省略或用静态结论代替。";
+
 export function formatOwnershipRoleLine(ownership: TaskOwnership): string | null {
   const parts: string[] = [];
   if (ownership.phase) parts.push(`阶段「${TASK_PLAN_PHASE_LABELS[ownership.phase]}」`);
   if (ownership.ownedPaths?.length) parts.push(`允许写入路径：${ownership.ownedPaths.join("、")}`);
   if (!parts.length) return null;
   if (ownership.phase === "review") {
-    return `- 执行阶段与写入边界：${parts.join("；")}。本任务只读，不修改本地文件。`;
+    return `- 执行阶段与写入边界：${parts.join("；")}。本任务只读，不修改本地文件。` + REVIEW_GUIDANCE;
   }
   if (ownership.phase === "test-only") {
     return `- 执行阶段与写入边界：${parts.join("；")}。本卡仅编写和验证测试，禁止修改范围外文件（尤其是共用生产代码）；若复现范围外缺陷，记录证据并在交付中交由主控另派 prod-fix 卡串行修复。`;

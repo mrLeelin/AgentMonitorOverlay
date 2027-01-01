@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { PlaneBotJobs } from "./plane-bot-jobs.js";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
 import { teamTasksTools } from "./mcp.js";
@@ -13,13 +14,14 @@ function fixture() {
   const record = vi.fn(() => { result.state = "returned"; });
   const assertCandidate = vi.fn();
   const latestRun = vi.fn<() => unknown>(() => undefined);
-  const store = { getTask: () => ({}), getSession: () => ({ taskId: "root" }) };
+  const store = { getTask: () => ({}), getSession: () => ({ taskId: "root" }), getKv: () => undefined,
+    db: { prepare: () => ({ get: () => undefined }) } };
   const host = { store, requireTeamTasks() {}, teamTasksEnabled: () => true,
     botLeads: { assertManagementSession: () => term },
     orchestration: { singleOrderWorker: () => undefined, deliveryDecisions: () => [], results: () => [result], recordPlaneBotVerification: record } };
   const fixtures = { target, fixturePaths: ["Client/Assets/Spec/Tests"], assemblies: [], source: "gitignore" };
   const jobs = Object.assign(Object.create(PlaneBotJobs.prototype), {
-    host, originalScope: () => scope, taskJob: () => ({ id: "job", item_data: "{}" }), canVerifyUnity: () => true,
+    host, originalScope: () => scope, taskJob: () => ({ id: "job", item_data: "{}", approved_at: new Date().toISOString() }), canVerifyUnity: () => true,
     originalReviews: { view: () => review, freezeDuration: () => 0, assertUnityCandidate: assertCandidate, fixtureScope: () => undefined },
     botUnityReport: () => undefined, unityFixtures: async () => fixtures,
   });
@@ -92,6 +94,24 @@ it("does not reopen stale, active, tested, reported or already configured delive
   expect(f.record).not.toHaveBeenCalled();
 });
 
+it("skips recent non-fixture receipts before applying the authorized three-commit limit", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE plane_bot_jobs(id,root_task_id,approved_plan_hash,sent_result_id,viewer_id,workspace_id,planned_project_path,start_branch); CREATE TABLE kv(key PRIMARY KEY,value)");
+    for (let i = 0; i < 17; i++) {
+      const scope = { taskId: "task" + i, id: "job" + i, planHash: "plan", path: "repo", workspaceId: "work" };
+      db.prepare("INSERT INTO plane_bot_jobs VALUES(?,?,?,?,?,?,?,?)").run(scope.id, scope.taskId, scope.planHash, "sent", i === 4 ? "other" : "owner", "work", "repo", "main");
+      db.prepare("INSERT INTO kv VALUES(?,?)").run("plane-bot.original-review:" + scope.taskId, JSON.stringify({
+        scope, resultId: "sent", branch: "main", state: "integrated", commit: String(i).padStart(40, "0"), fixtures: i < 5 ? ["Tests"] : [],
+      }));
+    }
+    const store = { db, getKv: (key: string) => db.prepare("SELECT value FROM kv WHERE key=?").get(key) };
+    const reviews = new PlaneOriginalReviews({ store, orchestration: { results: () => [] } } as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+    const history = reviews.fixtureHistory({ workspaceId: "work", taskId: "root", id: "new", path: "repo", base: "base", planHash: "new" }, "owner", "main");
+    expect(history.map(r => r.commit)).toEqual([3, 2, 1].map(n => String(n).padStart(40, "0")));
+  } finally { db.close(); }
+});
+
 it("only offers the reported integrated version of the same project and branch as a fixture reference", () => {
   const scope = { workspaceId: "work", taskId: "current", id: "job", path: "repo", base: "base", planHash: "current-plan" };
   const old = { id: "old-job", root_task_id: "old-task", approved_plan_hash: "old-plan", sent_result_id: "delivered" };
@@ -99,9 +119,14 @@ it("only offers the reported integrated version of the same project and branch a
   const review = { scope: { ...scope, taskId: old.root_task_id, id: old.id, planHash: old.approved_plan_hash },
     commit: "a".repeat(40), state: "integrated", branch: "main", fixtures: ["Tests"], resultId: old.sent_result_id };
   const store = { db: { prepare: () => ({ all }) }, getKv: () => ({ value: JSON.stringify(review) }) };
-  const reviews = new PlaneOriginalReviews({ store } as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+  const sent = { taskId: old.root_task_id, planePlanHash: old.approved_plan_hash, id: old.sent_result_id,
+    unityTestSource: "Tests\\Panel.cs", unityPlayModeTest: "Client.Panel.Open" };
+  const orchestration = { results: () => [sent, { ...sent, id: "new", unityPlayModeTest: "Client.Panel.New" }] };
+  const reviews = new PlaneOriginalReviews({ store, orchestration } as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
   const references = () => reviews.fixtureHistory(scope, "owner", "main");
-  expect(references()).toEqual([review.commit]);
+  expect(references()).toEqual([{ commit: review.commit, file: "Tests/Panel.cs", method: "Client.Panel.Open" }]);
+  sent.planePlanHash = "unrelated";
+  expect(references()).toEqual([{ commit: review.commit }]);
   expect(all).toHaveBeenCalledWith("owner", "work", "repo", "main", "job");
   for (const change of [{ state: "ready" }, { branch: "other" }, { resultId: "unreported" }, { fixtures: [] },
     { scope: { ...review.scope, workspaceId: "other" } }, { scope: { ...review.scope, path: "other" } }]) {

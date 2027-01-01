@@ -3,6 +3,7 @@ import type { Store } from "../../store/store.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { git } from "../repository/git.js";
+import { REVIEW_QUESTIONS } from "../../guidance/unity.js";
 
 type Request = { relayId: string; reviewerId: string; leadId: string; sessionId: string };
 export type ReviewProgress = { state: "waiting" | "passed" | "blocked" | "failed"; reason?: string; itemId?: string; relayId?: string; summary?: string };
@@ -28,7 +29,8 @@ export async function reviewBrief(cwd: string, result: TaskResult, commit: strin
     ...(failure ? ["前一轮验收记录 " + clip(failure, 1000)] : []),
     "本轮改动 " + clip(result.summary, 1400),
     "逐项核对 " + clip(JSON.stringify((result.acceptanceChecks ?? []).map(c => c.criterion)), 2600),
-    "只回复审查证据、阻断问题及未测项。最后单独一行写 AMO_REVIEW_PASS " + commit + " 或 AMO_REVIEW_BLOCK " + commit + "。无法确认时使用 BLOCK。",
+    REVIEW_QUESTIONS + "可选材料不可读时注明限制，必需证据缺失时明确告知主控。",
+    "仅对本次静态复核给结论。最后单独一行写 AMO_REVIEW_PASS " + commit + " 或 AMO_REVIEW_BLOCK " + commit + "。无法确认时使用 BLOCK。",
   ].join("\n");
 }
 

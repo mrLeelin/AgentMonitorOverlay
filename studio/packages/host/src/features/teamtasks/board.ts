@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
-import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type BoardTarget, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
+import { assertActiveGorillaCard, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type BoardTarget, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
 import { GorillaDesktopReads } from "./desktop-reads.js";
 
 type Link = { task_id: string; server: string; account: string; ticket_id: string; plane_context: string | null };
@@ -75,6 +75,7 @@ export class TeamBoardHost {
     if (resumingQueue && ["done", "cancelled", "canceled"].includes(detail.card.role)) {
       throw new HostError("conflict", "排队期间猩球原单已完成或取消。可以归档这张工单，或恢复原单后重试。");
     }
+    if (resumingQueue) assertActiveGorillaCard(detail.card, viewerId, true);
     return this.gorilla.workItemDetail(detail, () => {
       if (this.gorilla.cachedIdentity()?.id !== viewerId) throw new HostError("conflict", "猩球机器人连接已变化，请重试。");
     });
