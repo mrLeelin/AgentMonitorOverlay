@@ -72,7 +72,7 @@ export function GroupPolicyPanel({link,group,projects,enabled,loading}:Info&{ena
           {projects.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
         </select></label>}
       {enabled && draft.mode!=="plain" && <small>可直接查目录、文件和本地 Git 记录，也可结合源码讨论。
-        {draft.mode==="review" ? "只提供分析和建议，不会修改项目。" : draft.mode==="direct" ? "明确要求修改项目时，点击「确认开工」即可执行。" : "修改项目先讨论方案，选定后点击「确认开工」。"}</small>}
+        {draft.mode==="review" ? "只提供分析和建议，不会修改项目。" : draft.mode==="direct" ? "明确交办后，团队会按职责自动开工。本地 Git 提交使用原项目目录，开发任务使用独立工作树。" : "修改项目先讨论方案，选定后点击「确认开工」。"}</small>}
       {!!stale&&!busy&&<small role="alert">群设置已变更，请取消后重新调整。</small>}
       <div className="gp-actions">
         <button type="button" className="btn-ghost small" disabled={busy} onClick={()=>edit(undefined)}>取消</button>

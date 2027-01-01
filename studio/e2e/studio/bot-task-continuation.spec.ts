@@ -193,6 +193,9 @@ test("a paged-out task keeps a single actionable question in the current chat", 
     await screenshot(app, "studio", "rc-fixed/long-chat", page);
     for (let n = 0; n < 6 && !await page.locator(".turn-work-card").count(); n++) {
       await page.getByTestId("turn-earlier").click();
+      // The final page replaces the disabled paging button with the original work card.
+      // Do not ask Playwright for another click while that page is still loading.
+      await expect(page.locator('.turn-work-card, [data-testid="turn-earlier"]:enabled').first()).toBeAttached();
       await expect(request).toHaveCount(1);
     }
     await expect(page.locator(".turn-work-card").getByTestId("contact-request")).toHaveCount(1);

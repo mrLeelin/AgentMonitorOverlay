@@ -166,7 +166,7 @@ test("project chat reads only real directory names and retains the request throu
 test("a confirmed project proposal hands over to a writable lead and shows only one work card", async () => {
   const proposal = "先制作大厅主视觉和战斗入场分镜。双方阵容依次出现，玩家可以跳过入场动画。";
   const studio = await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({
-    kind:"text",text:lastUserText.includes("意图判断") ? (lastUserText.includes('"议题":"按这版方案做')?'{"action":"approve","changesAllowed":true,"round":2}' : lastUserText.includes('"议题":"按这个方案做"')?'{"action":"approve","changesAllowed":true}':'{"action":"assign","changesAllowed":true}') : lastUserText.includes("候选成员")?'{"invite":[1,2]}':
+    kind:"text",text:lastUserText.includes("交办核对")?'{"action":"assign","kind":"lead","member":1,"changesAllowed":true,"evidence":"帮我实现战斗结算动画"}':lastUserText.includes("意图判断") ? (lastUserText.includes('"议题":"按这版方案做')?'{"action":"approve","changesAllowed":true,"round":2}' : lastUserText.includes('"议题":"按这个方案做"')?'{"action":"approve","changesAllowed":true}':'{"action":"assign","changesAllowed":true,"kind":"lead"}') : lastUserText.includes("候选成员")?'{"invite":[1,2]}':
       lastUserText.includes('"name":')?JSON.stringify({summary:proposal}):lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。",
   })});
   const {page,app}=studio;
@@ -237,13 +237,14 @@ test("a confirmed project proposal hands over to a writable lead and shows only 
     await expect(input).toHaveText("SuperCards：帮我实现战斗结算动画");
     await input.fill("帮我实现战斗结算动画");
     await send.click();
-    await expect(start).toBeEnabled();
+    await expect(timeline.locator(".gw-card")).toHaveCount(2,{timeout:20000});
+    await expect(start).toHaveCount(0);
     await page.evaluate(()=>document.documentElement.setAttribute("data-theme","light"));
     await (await app.browserWindow(page)).evaluate(main=>{main.setMinimumSize(540,480);main.setContentSize(780,720);});
     await expect(room.locator(".bot-group-overview")).toHaveCount(0);
-    await expect(start).toBeInViewport();
+    await expect(timeline.locator(".gw-card").last()).toBeInViewport();
     await screenshot(app,"studio","group-send-narrow",page);
-    expect((await board()).cards).toHaveLength(1);
+    expect((await board()).cards).toHaveLength(2);
   } finally {await studio.close();}
 });
 

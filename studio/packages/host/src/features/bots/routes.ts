@@ -50,6 +50,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("POST /api/outcomes/plan", ({ body }) => host.outcomes.plan(obj(body))),
     route("POST /api/outcomes/continue", ({ body }) => host.outcomes.continue(obj(body))),
     route("GET /api/bots/:id/work", ({ params, query }) => host.bots.work.board(params.id!, {
+      conversationReplies:true,
       search: query.get("search")?.slice(0, 200), workspaceId: query.get("workspaceId") ?? undefined,
       offset: Math.max(0, Math.floor(Number(query.get("offset")) || 0)),
     })),
@@ -58,6 +59,8 @@ export function botsRoutes(host: HostService): Route[] {
     route("GET /api/bots/:id/work/:taskId/original", ({ params }) => host.bots.work.original(params.id!, params.taskId!)),
     route("POST /api/bots/:id/work/preview", ({ params, body }) => host.bots.work.preview(params.id!, obj(body))),
     route("POST /api/bots/:id/home-work/preview", ({ params, body }) => host.bots.work.homePreview(params.id!, obj(body))),
+    route("POST /api/bots/:id/home-work/resolve", ({ params, body }) => host.bots.work.resolveHome(params.id!, obj(body))),
+    route("POST /api/bots/:id/home-work/cancel", ({ params, body }) => host.bots.work.cancelResolution(params.id!, obj(body).requestId)),
     route("GET /api/bots/:id/home-work/grants", ({ params }) => host.bots.work.homeGrants(params.id!)),
     route("POST /api/bots/:id/home-work/revoke", ({ params, body }) => host.bots.work.revokeHomeGrant(params.id!, obj(body))),
     route("POST /api/bots/:id/home-work/dispatch", ({ params, body }) => host.bots.work.dispatchHome(params.id!, obj(body), (input, record) =>
@@ -98,6 +101,8 @@ export function botsRoutes(host: HostService): Route[] {
     route("PUT /api/bots/:id", ({ params, body }) => host.bots.updateSettings(obj(body), params.id!)),
     route("PATCH /api/bots/:id", ({ params, body }) => host.bots.patch(params.id!, obj(body))),
     route("DELETE /api/bots/:id", ({ params }) => host.bots.remove(params.id!)),
+    route("GET /api/bots/:id/removal", ({ params }) => host.bots.removalPreview(params.id!)),
+    route("POST /api/bots/:id/remove-preserving-tasks", ({ params, body }) => host.bots.remove(params.id!, obj(body).revision)),
     route("GET /api/bots/:id/chats", ({ params }) => host.bots.chats(params.id!)),
     route("PUT /api/bots/:id/chats/:sessionId/keep", ({ params, body }) => host.bots.chatRetention.keep(params.id!, params.sessionId!, obj(body).keep)),
     route("GET /api/bots/:id/files", ({ params }) => host.bots.files(params.id!)),

@@ -27,7 +27,7 @@ const errorText = (err: unknown) => err instanceof Error ? err.message : String(
 export function useBotWork(link: HostLink, id: string, enabled = true, search?: string, workspaceId?: string, offset = 0) {
   const scope = useMemo(() => ({ id, search, workspaceId, offset }), [link.url, link.token, id, enabled, search, workspaceId, offset]);
   const [resource, , reload] = useLiveResource<Resource & { scope?: typeof scope }>({
-    initial: {}, reset: true, reloadDelay: 250,
+    initial: {}, reset: true, reloadDelay: 250, reloadStrategy: "throttle",
     load: enabled ? async () => {
       try {
         const board = await call(link, "GET /api/bots/:id/work", { id }, undefined, { ...(search !== undefined ? { search } : {}),

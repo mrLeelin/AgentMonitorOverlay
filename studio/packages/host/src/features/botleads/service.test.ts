@@ -533,6 +533,49 @@ it("still lets a person accept the existing valid anonymous root delivery withou
   expect(store.listSessions({ taskId: task.id }).map((session) => session.id)).toEqual([old.id]);
 });
 
+it("keeps submitted work reviewable and notifies its manager after the executor is removed", async () => {
+  const executor = makeBot("交付执行");
+  const { taskId, topicId } = host.botLeads.appoint(newRoot());
+  await settled("appoint");
+  const lead = host.botLeads.currentTerm(taskId)!;
+  const child = host.tasks.createTaskRecord({ title: "整理变更列表", workspaceId: workspace.id, topicId, managerTaskId: taskId });
+  await host.botLeads.holders.request(child.id, { operationId: "assign-doc", botId: executor.id });
+  await vi.waitFor(() => expect(store.getTask(child.id)?.holderBot?.id).toBe(executor.id));
+  const worker = await host.tasks.addSession(child.id, { profileId: "local" });
+  const result = host.orchestration.submit(worker.id, "变更清单", "逐项核对", { acceptanceChecks: [{ criterion: "核对清单", status: "verified", detail: "清单完整" }] });
+  const before = host.bots.removalPreview(executor.id);
+  expect(before.cards).toMatchObject([{ id: child.id, column: "review" }]);
+  await host.bots.remove(executor.id, before.revision);
+  expect(store.getTask(child.id)).toMatchObject({ column: "review", holderRemoved: true, managerTaskId: taskId });
+  expect(store.findItems(lead.sessionId!, "notice").some(i => i.type === "notice" && i.message.includes(child.title))).toBe(true);
+  expect(host.orchestration.results(child.id).at(-1)).toMatchObject({ id: result.id, state: "submitted", submittedByBotId: executor.id });
+  expect(host.orchestration.review(lead.sessionId!, result.id, true, "已核对")).toMatchObject({ id: result.id, state: "accepted" });
+  expect(store.getTask(child.id)?.column).toBe("done");
+});
+
+it("preserves the removed lead's tree through topic cleanup and allows replacement after restore", async () => {
+  const next = makeBot("接手专题");
+  const { taskId, topicId } = host.botLeads.appoint(newRoot());
+  await settled("appoint");
+  const term = host.botLeads.currentTerm(taskId)!;
+  store.updateSession(term.sessionId!, { status: "idle" });
+  const child = store.createTask({ title: "已验收章节", workspaceId: workspace.id, topicId, managerTaskId: taskId, column: "done" });
+  const other = store.createTask({ title: "无关任务", workspaceId: workspace.id, topicId, column: "done" });
+  const preview = host.bots.removalPreview(bot.id);
+  expect(preview.cards).toMatchObject([{ id: taskId, topic: "使用说明", lead: true, busy: false }]);
+  await host.bots.remove(bot.id, preview.revision);
+  expect(host.botLeads.currentTerm(taskId)).toMatchObject({ runState: "paused", termId: term.termId });
+  expect(store.getTask(taskId)?.holderRemoved).toBe(true);
+  expect(store.getTask(child.id)?.managerTaskId).toBe(taskId);
+  await host.topics.archiveTopic(topicId!);
+  expect(host.data.cleanupExpiredTasks(Date.now() + 30 * 86400000)).toEqual([other.id]);
+  await host.topics.unarchiveTopic(topicId!);
+  expect(store.getTask(child.id)).toMatchObject({ managerTaskId: taskId, archivedAt: null, column: "done" });
+  expect((await leadControl(taskId, { action: "replace", operationId: "successor", expectedTerm: term, botId: next.id })).status).toBe(200);
+  await vi.waitFor(() => expect(store.getTask(taskId)?.holderBot?.id).toBe(next.id));
+  expect(store.getTask(taskId)?.holderRemoved).toBeUndefined();
+});
+
 it("keeps archived session and term history after deleting a formerly appointed Bot and resumes only after explicit replacement", async () => {
   const next = makeBot("归档后接任");
   const accepted = host.botLeads.appoint(newRoot());

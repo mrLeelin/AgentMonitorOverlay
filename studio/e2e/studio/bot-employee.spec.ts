@@ -50,11 +50,12 @@ test("personal work links the original card and creates a topic task only on sen
     await work.getByText("找任务").click();
     await report.getByRole("button", { name: "查看提醒" }).click();
     await expect(work.getByText("查找原任务")).toHaveCount(0);
-    await expect(work.getByText("已读", { exact: true })).toBeVisible();
+    await expect(work.getByRole("button", { name: "标为已读", exact: true })).toBeEnabled();
     await expect(composer).toHaveText("这条消息还没写完");
     await screenshot(app, "studio", "bot-employee-report", page);
     await report.getByRole("button", { name: "标记提醒已读" }).click();
     await expect(report).toHaveCount(0);
+    await expect(work.getByRole("button", { name: "标为已读", exact: true })).toHaveCount(0);
     await page.getByTestId("bot-tab-chats").click();
     await expect(page.locator(".bot-workspace-chat-row").first()).not.toContainText("关联工作");
     await expect(page.locator(".bot-workspace-chat-row").first()).not.toContainText("待审阅");
@@ -234,7 +235,8 @@ test("new independent work delivers in its original chat only after an explicit 
     await expect(delivery).toContainText("核对文件清单");
     await expect(delivery).toContainText("Jellybean");
     await expect(delivery).toContainText("第 1 版");
-    await expect(delivery).not.toContainText(/三个文件|用这版|组合选稿/);
+    await expect(delivery.locator(".dc-excerpt")).toHaveText("三个文件均已核对");
+    await expect(delivery).not.toContainText(/完整报告结束|项目目录结构说明|用这版|组合选稿/);
     await expect(delivery.locator(".md, .root-review-artifacts")).toHaveCount(0);
     await expect(delivery).toContainText("已验证 1 / 1 项");
     await expect(page.locator(".employee-report")).toHaveCount(0);
@@ -467,7 +469,10 @@ test("a preauthorised follow-up starts only once after a formal acceptance and r
     await expect(list).toContainText("自主工作已关闭");
     expect((await rows()).filter(c => c.origin === "autonomous")).toHaveLength(0);
     expect((await autonomous(true)).preferences?.autonomousWork).toBe(true);
-    await expect.poll(async () => (await rows()).filter(c => c.origin === "autonomous").length).toBe(1);
+    await expect.poll(async () => {
+      const cards = await rows(), source = cards.find(c => c.taskId === taskId);
+      return { successors: cards.filter(c => c.origin === "autonomous").length, activity: source?.activity, report: source?.follow?.report };
+    }, { timeout: 15000 }).toEqual({ successors: 1, activity: "accepted", report: expect.stringContaining("已建立后续任务") });
     await expect(page.getByRole("region", { name: "任务提醒" })).toContainText("已建立后续任务");
     await expect(list.getByText("后续任务", { exact: true })).toBeVisible();
     await list.getByText("后续任务", { exact: true }).click();
@@ -635,6 +640,6 @@ test("two employees following one task surface a single background report and no
     await dashboard.getByText("查看提醒", { exact: true }).click();
     const list = page.getByRole("region", { name: "机器人工作清单" });
     await expect(list).toContainText(task.title);
-    await expect(list.getByText("已读", { exact: true })).toBeVisible();
+    await expect(list.getByRole("button", { name: "标为已读", exact: true })).toBeEnabled();
   } finally { await studio.close(); }
 });

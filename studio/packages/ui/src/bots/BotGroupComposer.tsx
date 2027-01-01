@@ -239,7 +239,8 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
     const coordination = invited ? { mode: "discuss" as const, hostId: targetIds[0]! }
       : !organize && plan && chair ? { mode: plan, hostId: chair, automatic: method === "auto" } : undefined;
     const scope = invited ? { workspaceId, invite: invited.invite } : policy ? { workspaceId } : undefined;
-    const natural = !invited && policy && !continuing && workspaceId && !batch ? {mode:policy.mode, topicId:topic?.id ?? null, defaultWorkspaceId:policy.workspaceId ?? null} : undefined;
+    const natural = !invited && policy && !continuing && workspaceId && !batch ? {mode:policy.mode, topicId:topic?.id ?? null, defaultWorkspaceId:policy.workspaceId ?? null,
+      ...(policy.mode==="direct" ? {autoDispatch:true as const} : {})} : undefined;
     const key = JSON.stringify([messages, [...targetIds].sort(), coordination, invited ? undefined : organize, scope, natural, batch?.map(b=>b.project.id)]);
     const saved = readStoredJson(attemptKey) as Partial<Attempt> | null;
     const attempt = saved?.key === key && typeof saved.id === "string" ? { key, id: saved.id } : { key, id: crypto.randomUUID() };

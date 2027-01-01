@@ -1,4 +1,5 @@
-import { coordinatedMessage } from "@amo-studio/protocol";
+import { coordinatedMessage, NEW_BOT_CONVERSATION } from "@amo-studio/protocol";
+import { useHomeWorkComposer } from "./HomeWorkComposer.js";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { openWorkAccess } from "./botSurface.js";
@@ -118,6 +119,30 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const targets = useBotRecipients(link, availableBots, mentions.bots(text), sending, { destinationsKey, draft: text });
   const dispatchCount = targets.recipients.length && !chain && !consult && (assignment.active || !ticketDraftText(text)) ? targets.recipients.length : 0;
   const preview = useAssignmentPreview(scope, targets, text, attach.images, mentions.preview, setError, [assignment.active, assignment.target, workspaceId]);
+  const draftMessage=(()=>{
+    if (!attach.uploading && !attach.failed) {
+      try { return resourceMessage(mentions.preview(text.trim()),attach.images); }
+      catch { return; }
+    }
+  })();
+  const personal=useHomeWorkComposer({link,bot,sessionId:NEW_BOT_CONVERSATION,text:draftMessage?.text??"",visibleText:draftMessage?.text??text,
+    attachments:draftMessage?.ids,profiles:state.profiles,disabled:!!blocked,onOriginal:onOpenTask,onError:setError,
+    eligible:!chain && !targets.recipients.length && !targets.input.botMentions.length && !assignment.active && !preview.prepared && !text.trimStart().startsWith("/"),
+    onSent:receipt=>{
+      if (!receipt.contactSessionId) return;
+      if ((readStored(draftKey)??initialText)===text) {
+        writeStored(draftKey,null); writeStored(picksKey,null); writeStored(destinationsKey,null);
+        window.dispatchEvent(new CustomEvent(draftSent,{detail:{key:draftKey,text}}));
+        attach.reset();
+      }
+      void call(link,"GET /api/bots/:id/chats",{id:bot.id}).then(chats=>{
+        const chat=chats.find(c=>c.id===receipt.contactSessionId);
+        if (!active.current) return;
+        if (chat) onOpen(bot,chat);
+        else setError("任务已创建，请在聊天列表查看进展。");
+      }).catch(()=>{if (active.current) setError("任务已创建，暂时无法打开聊天。");});
+    },
+  });
   const slash = useSlashCommands({ link, session: null, draft: { profileId: bot.profileId, workspaceId: bot.workspaceId }, text, setText: writeDraft,
     actions: disabled ? [] : [...(assignWork ? [assignWork] : []), ...mentions.actions],
     onComplete: (caret) => requestAnimationFrame(() => field.current?.setSelectionRange(caret, caret)) });
@@ -140,7 +165,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   }, [draftKey]);
 
   async function send() {
-    if (!canSend || inFlight.current) return;
+    if (!canSend || inFlight.current || personal.busy) return;
     if (preview.prepared) return preview.dispatch();
     if (assignment.active) {
       if (targets.recipients.length) return preview.open();
@@ -161,6 +186,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
     const request = targets.requestText(text);
     if (recipients.length && !request) { setError("请输入要交给 Bot 的事。"); return; }
     if (targets.recipients.length !== targets.input.botMentions.length) { setError("提及的 Bot 已不可用，请移除后重试。"); return; }
+    if (!recipients.length && await personal.intercept()) return;
     inFlight.current = true;
     setSending(true);
     setError("");
@@ -221,12 +247,13 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
           if (!disabled && !event.defaultPrevented) attach.onDrop(event);
         }}>
         {preview.notice()}
+        {personal.hint}
         {!chain && !preview.prepared && !targets.recipients.length && <DispatchBar bot={bot} assignment={assignment} />}
         <div className="chat-input">
           {!chain && <RecipientNotice text={text} bots={availableBots} bound={targets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend} plain={() => void send()} />}
           {targets.menu}
           <AttachmentInput ref={field} attach={attach} aria-label="聊天消息" placeholder={blocked || (assignment.active ? "输入任务要求，发送后创建任务" : `给 ${bot.name} 发消息`)} rows={2}
-            disabled={disabled} value={text} onChange={writeDraft} onSelect={(selection) => { mentions.track(selection); slash.track(selection); }}
+            disabled={disabled || personal.busy} value={text} onChange={writeDraft} onSelect={(selection) => { mentions.track(selection); slash.track(selection); }}
             mentions={mentions.names} mentionKinds={mentions.kinds} {...targets.input} skills={slash.skills} onOpenSkill={slash.openSkill} onKeyDown={(event) => {
               if (slash.onKeyDown(event) || mentions.onKeyDown(event)) return;
               if (workspaceId && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
@@ -251,13 +278,14 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
             <span className="composer-hint">{sending ? "正在发送…" : attach.uploading ? "图片上传中…" : attach.failed ? "请移除上传失败的图片" : ""}</span>
             {chain && <small className="bot-relay-label" role="status" title="前一步验收后再启动下一步">顺序接力</small>}
             <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}
-              onPreview={preview.open} disabled={!canSend || preview.changed || (dispatchCount > 0 && !targets.requestText(text))}
+              onPreview={preview.open} disabled={!canSend || personal.busy || preview.changed || (dispatchCount > 0 && !targets.requestText(text))}
               label={assignment.active ? "发送并创建任务" : "发送消息"} title={assignment.blocked ? "请先选择专题或项目" : assignment.active ? "发送并创建任务" : "发送消息"} />
           </div>
         </div>
       </div>
     </form>
     {assignment.dialog}
+    {personal.dialog}
     {preview.recipients && <AssignmentPreview key={preview.key} prepared={preview.prepared} onPrepare={preview.prepare} scope={scope} link={link} tasks={tasks} topics={state.topics} workspaces={workspaces}
       workspaceId={assignment.target?.workspaceId ?? workspaceId ?? undefined} topicId={assignment.target?.topicId}
       recipients={preview.recipients} onTask={onOpenTask} onClose={preview.close}

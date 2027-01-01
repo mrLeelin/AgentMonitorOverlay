@@ -8,6 +8,8 @@ import { attachable, attachmentUrl, uploadAttachment } from "../lib/attachments.
 import { finished, personal, progressOf, roleText, runningTime, stepText, watching } from "./workDisplay.js";
 
 import { Markdown } from "../lib/markdown.js";
+import { FileLinks, viewFile } from "../files/FileLinks.js";
+import type { TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 
 type Details = {
   cards: readonly BotWorkCard[]; sessionId?: string; botId: string; tasks: readonly Task[];
@@ -20,21 +22,23 @@ export const WorkThread = createContext<Details | null>(null);
 export const PresentedDeliveries = createContext<ReadonlySet<string>>(new Set());
 export const AttachedRequests = createContext<ReadonlyMap<string, ReactNode[]>>(new Map());
 const ActiveRequests = createContext<ReadonlyMap<string, number>>(new Map());
+const ReturnDrafts = createContext<ReadonlyMap<string,NonNullable<TranscriptDeliveryCard["returnDraft"]>>>(new Map());
 
 /** Match the exact version shown in this conversation. A transfer or a failed load keeps the old navigation available. */
-export function BotDeliveryScope({ cards, children }: { cards?: readonly { id: string; requestFor?: string; pending?: boolean }[]; children: ReactNode }) {
+export function BotDeliveryScope({ cards, children }: { cards?: readonly Pick<TranscriptDeliveryCard,"id"|"requestFor"|"pending"|"returnDraft">[]; children: ReactNode }) {
   const work = useContext(WorkThread);
   const presented = useMemo(() => new Set(cards?.map(card => card.id)), [cards]);
+  const returns=useMemo(()=>new Map(cards?.flatMap(card=>card.returnDraft ? [[card.id,card.returnDraft] as const] : [])),[cards]);
   const requests = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of cards ?? []) if (c.requestFor && c.pending) counts.set(c.requestFor, (counts.get(c.requestFor) ?? 0) + 1);
     return counts;
   }, [cards]);
   if (!work) return children;
-  return <PresentedDeliveries.Provider value={presented}><ActiveRequests.Provider value={requests}>
+  return <PresentedDeliveries.Provider value={presented}><ActiveRequests.Provider value={requests}><ReturnDrafts.Provider value={returns}>
     {work.report?.()}
     {children}
-  </ActiveRequests.Provider></PresentedDeliveries.Provider>;
+  </ReturnDrafts.Provider></ActiveRequests.Provider></PresentedDeliveries.Provider>;
 }
 
 export function RunClock({ card }: { card: BotWorkBrief }) {
@@ -201,6 +205,32 @@ function WorkStatus({ card, pending }: { card: BotWorkCard; pending?: number }) 
   </strong>;
 }
 
+function WorkerAnswer({card,details}:{card:BotWorkCard;details:Details}) {
+  const answer=card.conversationReply!;
+  return <FileLinks link={details.link} workspaceId={card.workspaceId} sessionId={answer.sessionId} cwd={answer.cwd}
+    onPreview={target=>viewFile(target,card.workspaceId,answer.sessionId)} onError={text=>showToast({text,error:true})}>
+    <Markdown source={answer.text}/>
+  </FileLinks>;
+}
+
+export function BotConversationReply({item}:{item:Extract<SessionItem,{type:"notice"}>}) {
+  const work=useContext(WorkThread);
+  const returns=useContext(ReturnDrafts);
+  const reply=item.botConversation;
+  if (!work || !reply || work.botId!==reply.botId || work.sessionId!==item.sessionId) return null;
+  const card=reply.kind!=="clarify" && work.cards.find(c=>c.taskId===reply.taskId && c.sourceSessionId===item.sessionId && c.workspaceId===reply.workspaceId);
+  const detail=card && (card.decision?.question || card.evidence?.summary || card.plan?.current || card.replyPreview || card.latestNote?.text);
+  return <div className="bot-conversation-reply" data-testid="bot-conversation-reply">
+    <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>
+    {reply.kind==="clarify" ? <p>{reply.question}</p> : card ? <>
+      <div>{reply.kind==="append" ? "已追加到" : reply.kind==="revision" ? "修改意见" : "最新进展"} <button type="button" className="link-btn" onClick={()=>work.open(card.taskId)}>{card.title}</button>
+        <WorkStatus card={card}/></div>
+      {reply.kind==="revision" && card.evidence?.id===reply.resultId && returns.get(reply.resultId)?.(reply.requirement??item.message,reply.attachments)}
+      {reply.kind==="progress" && <><WorkProgress card={card}/>{card.conversationReply ? <WorkerAnswer card={card} details={work}/> : detail && <p>{detail}</p>}</>}
+    </> : <p>暂时看不到原任务，请核对工作范围。</p>}
+  </div>;
+}
+
 export function TurnWork({ inputs }: { inputs: readonly SessionItem[] }) {
   const details = useContext(WorkThread);
   const presented = useContext(PresentedDeliveries);
@@ -212,7 +242,6 @@ export function TurnWork({ inputs }: { inputs: readonly SessionItem[] }) {
     c.follow?.sessionId === details.sessionId && c.follow?.sourceItemId && sources.has(c.follow.sourceItemId) && c.follow.state !== "stopped");
   return <>{cards.map(card => {
     const source = inputs.find(item => item.id === card.sourceItemId);
-    const request = source?.type === "notice" && source.message !== "已创建机器人任务" ? source.message : undefined;
     const pending = requests.get(card.taskId);
     const inline = source && attached.get(card.taskId);
     const compact = !!card.evidence && presented.has(card.evidence.id) && !card.decision && !pending && card.activity !== "running";
@@ -225,11 +254,10 @@ export function TurnWork({ inputs }: { inputs: readonly SessionItem[] }) {
         </small>
         <OriginalWork inChat card={card} details={details} />
       </div>
-      {source?.type==="notice" && source.latestAddition ? <p className="turn-work-request"><b>最新追加　</b>{source.latestAddition}</p> :
-        !inline && request && request.trim() !== card.title.trim() && <p className="turn-work-request">{request}</p>}
+      {source?.type==="notice" && source.latestAddition && <p className="turn-work-request"><b>最新追加　</b>{source.latestAddition}</p>}
       {ownsBotWork(card) && card.activity === "running" && card.plan?.current && <p>正在做「{card.plan.current}」</p>}
       {!card.progress && <WorkProgress card={card} />}
-      {!pending && note && <Markdown source={note}/>}
+      {!pending && !compact && (card.conversationReply ? <WorkerAnswer card={card} details={details}/> : note && <Markdown source={note}/>)}
       {!finished(card) && !card.plan?.current && card.checklist?.next && <p>{stepText(card)}</p>}
       <div className="employee-actions">
         <button type="button" className="link-btn turn-work-open" onClick={() => details.open(card.taskId)}>{!compact && personal(card) && !inline ? card.status === "等你验收" ? "去验收" : "去处理" : "查看任务"}<ArrowUpRight size={15} aria-hidden="true"/></button>

@@ -12,8 +12,12 @@ function allowed(name:string) {
   return projectEntry(name) && !generated.has(name.toLowerCase()) && !sensitive.test(name);
 }
 
+export function visibleProjectPath(path:string) {
+  return path.length <= 280 && path.split("/").every(part=>!!part && allowed(part));
+}
+
 export function readableSource(path:string) {
-  return path.length <= 280 && path.split("/").every(allowed) && textFile.test(path);
+  return visibleProjectPath(path) && textFile.test(path);
 }
 
 export function safeText(text:string) {
@@ -97,7 +101,9 @@ export async function inspectFiles(base:string, words:string[], content:boolean,
     }
   }
   check();
-  files.sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name));
+  // Keep exact requests intact. For broad feature questions, spend the bounded read budget on implementation first.
+  const doc = (name:string)=>Number(/\.(?:mdx?|txt)$/i.test(name));
+  files.sort((a,b)=>b.score-a.score || (content ? doc(a.name)-doc(b.name) : 0) || a.name.localeCompare(b.name));
   if (!content) {
     const listed = files.slice(0,12).map(f=>"- \x60"+f.name+"\x60");
     return {report:(listed.length ? "匹配的项目文件" : "在可查范围内未找到匹配文件。")+
@@ -144,5 +150,5 @@ export async function inspectFiles(base:string, words:string[], content:boolean,
   check();
   const note=partial || !remaining ? "（检索范围受限）":"";
   return excerpts.length ? {report:"已查看工作区片段"+note+"："+names.join("、"),excerpts} :
-    {blocked:true,report:"在可读的项目文本中未找到匹配片段"+note+"。请提供更具体的文件名或代码标识符。"};
+    {blocked:true,report:"在可读的项目文本中未找到匹配片段"+note+"。"};
 }

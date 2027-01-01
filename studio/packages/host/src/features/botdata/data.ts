@@ -213,6 +213,7 @@ export function assertBotTaskEnabled(store: Store, taskId: Id | null): void {
   const executor = taskExecutor(store, taskId);
   const task = executor && store.getTask(taskId);
   if (executor && task && !task.lead) {
+    if (task.holderRemoved) throw new HostError("read_only", "原负责人已删除，请先在任务卡更换负责机器人。");
     const bot = enabledExecutorBot(store, executor.bot.id);
     assertBotWorkspace(store, bot, executor.bot.id, task.workspaceId);
     // Historical cards without a snapshot cannot adopt a newly enabled assignment policy.
@@ -250,6 +251,11 @@ export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, r
   const grant = taskExecutionPermission(store, taskId);
   if (grant) return { ...options, permission: cardPermission(store, taskId, runtime) ?? dispatchPermissionId(runtime, grant) };
   const executor = taskExecutor(store, taskId);
+  // A task can be narrowed after the holder was bound. Never restore its wider default at session startup.
+  if (executor && isTaskEffectivelyReadOnly(store, taskId)) {
+    if (!supportsReadOnlyBotRuntime(runtime)) throw new HostError("read_only", "当前渠道无法落实任务的只读限制。");
+    return { ...options, permission: readOnlyBotPermission(runtime), executionMode: "read-only" };
+  }
   if (executor) return { ...options, permission: executor.options.permission ?? fallback };
   const bot = store.db.prepare("SELECT json_extract(data, '$.profileId') AS profileId, json_extract(data, '$.permission') AS permission FROM studio_bots WHERE task_id = ?").get(taskId) as { profileId: string; permission: string | null } | undefined;
   if (!bot) return options;

@@ -150,6 +150,10 @@
 .gw-card button { gap: 4px; flex: none; font-size: 12px; cursor: pointer; }
 .gw-open-task { color: var(--primary); }
 .gw-card-body { grid-template-columns: minmax(0, 1fr); }
+.gw-answer { min-width: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
+.gw-answer > :first-child { margin-top: 0; }
+.gw-answer > :last-child { margin-bottom: 0; }
+.bot-group-overview .gw-answer { display: none; }
 .gw-team-count { margin-left: auto; }
 .gw-card .gw-single-step { background: none; border: none; padding: 2px 0; min-width: 0; color: var(--text-dim); text-align: left; overflow-wrap: anywhere; }
 .gw-single-step > svg { flex: none; }

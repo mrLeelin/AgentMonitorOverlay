@@ -130,6 +130,8 @@ export interface BotWorkCard {
   latestNote?: { text: string; createdAt: Timestamp };
   /** Short excerpt of a completed independent assignment for its owner. Never an acceptance record. */
   replyPreview?: string;
+  /** Desktop-only response tied to the verified source chat. It does not replace a delivery. */
+  conversationReply?: {text:string;sessionId:Id;cwd?:string};
   decision?: { id: Id; question: string; recipient: "person" | "lead" | "requester" };
   evidence?: { id: Id; state: "submitted" | "accepted" | "returned" | "delivered"; summary: string; verification: string };
   origin?: "assigned" | "autonomous" | "lead" | "intake";
@@ -202,6 +204,8 @@ export interface BotWorkStart {
 export type BotWorkStartState = "carded" | "started" | "delivered" | "failed" | "unknown";
 export interface BotWorkStartReceipt {
   taskId: Id;
+  /** A new temporary conversation is opened only when its first commission is confirmed. */
+  contactSessionId?: Id;
   repeated: boolean;
   /** Omitted when the first message is delivered: the default success keeps older callers' exact shape. */
   state?: BotWorkStartState;
@@ -257,8 +261,12 @@ export interface BotAssignmentPreview {
   receipt?: BotWorkStartReceipt;
 }
 
+export const NEW_BOT_CONVERSATION = "new-personal-chat";
 export interface BotHomeWorkDraft {
   useWorktree?: boolean;
+  attachments?: Id[];
+  /** Opaque, short-lived reference to a decision made by the Host on send. */
+  conversationId?: Id;
   sessionId: Id;
   text: string;
   workspaceId?: Id;
@@ -270,7 +278,14 @@ export interface BotHomeWorkPreview {
   execution?: { path: string; useWorktree: boolean; readOnly: boolean; branch?: string; commit?: string };
   /** User-facing description of the effective file scope of the proposed task. */
   fileAccess?: string;
-  kind: "chat" | "project" | "existing" | "execute" | "lead";
+  kind: "chat" | "project" | "existing" | "execute" | "lead" | "reply";
+  conversationId?: Id;
+  /** The complete handoff, including a selected discussion and subsequent constraints. */
+  context?: string;
+  /** A temporary chat cannot use or create a standing home-chat grant. */
+  once?: boolean;
+  /** A matching title alone cannot select a recipient. */
+  duplicateTitle?: boolean;
   project?: { id: Id; name: string };
   title?: string;
   confirmation?: boolean;
@@ -285,8 +300,10 @@ export interface BotWorkRoutes extends BotCheckRoutes, WorkSearchRoutes, TeamRou
   "GET /api/bots/:id/home-work/grants": { req: void; res: { workspaceId: Id; kind: "execute" | "lead" }[] };
   "POST /api/bots/:id/home-work/revoke": { req: { workspaceId: Id; kind: "execute" | "lead" }; res: { ok: true } };
   "POST /api/bots/:id/home-work/preview": { req: BotHomeWorkDraft; res: BotHomeWorkPreview };
+  "POST /api/bots/:id/home-work/resolve": { req: BotHomeWorkDraft & { requestId?:Id }; res: BotHomeWorkPreview };
+  "POST /api/bots/:id/home-work/cancel": { req: {requestId:Id};res:{ok:true} };
   "POST /api/bots/:id/home-work/dispatch": { req: BotHomeWorkDraft & {
-    revision: string; action: "execute" | "lead" | "append"; confirm?: boolean; taskId?: Id;
+    revision: string; action: "execute" | "lead" | "append" | "reply"; confirm?: boolean; taskId?: Id;
   }; res: BotWorkStartReceipt };
   "POST /api/bots/:id/work/preview": { req: BotAssignment; res: BotAssignmentPreview };
   "POST /api/bots/:id/work/dispatch": { req: BotAssignment & { revision: string; appendTo?: Id }; res: BotWorkStartReceipt };

@@ -110,6 +110,11 @@
 .employee-meter progress::-webkit-progress-bar { background: color-mix(in srgb, var(--text-dim) 23%, transparent); }
 .employee-meter progress::-webkit-progress-value { background: var(--green, #29af80); border-radius: 8px; }
 .employee-row .employee-meter { margin-top: 6px; }
+.bot-conversation-reply { display: grid; justify-items: start; gap: 8px; margin: 14px 0; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
+.bot-conversation-reply p { margin: 0; white-space: pre-wrap; user-select: text; }
+.bot-conversation-reply .msg-user-row { justify-self: stretch; }
+.bot-conversation-reply > div:not(.msg-user-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.bot-conversation-reply .link-btn { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .turn-work-card {
   --work-accent: color-mix(in srgb, var(--primary) 72%, var(--text));
   --work-tint: color-mix(in srgb, var(--primary) 10%, var(--panel));

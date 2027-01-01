@@ -1,5 +1,5 @@
 import { git, probeGitHead } from "../repository/git.js";
-import { readableSource, safeText, type Inspection } from "./group-files.js";
+import { readableSource, safeText, visibleProjectPath, type Inspection } from "./group-files.js";
 import type { ProjectQuery } from "./group-intent.js";
 
 type Query = Extract<ProjectQuery,{kind:"git"|"diff"}>;
@@ -22,7 +22,7 @@ export async function inspectGit(path:string, query:Query, check:()=>void):Promi
   if (head.state==="unavailable") return {blocked:true,report:"无法读取本地 Git 状态，请检查仓库和 Git 是否可用。"};
   const today = query.kind==="git" && query.today;
   const limit = query.kind==="git" ? query.limit ?? 3 : 10;
-  const log = head.head ? await run("log","--no-color","--no-decorate","--no-notes","--no-renames",
+  const log = head.head && !(query.kind==="git" && (query.workingFiles || query.changes)) ? await run("log","--no-color","--no-decorate","--no-notes","--no-renames",
     "-n"+(limit+1),"--format=%H%x00%an%x00%cI%x00%s","-z",...(today?["--since-as-filter=midnight"]:[]),head.head,"--",".") : "";
   const fields = log.split("\0");
   const commits = [];
@@ -43,13 +43,52 @@ export async function inspectGit(path:string, query:Query, check:()=>void):Promi
     const branch = header("head");
     const counts = /^\+(\d+) -(\d+)$/.exec(header("ab")??"");
     const changes = rows.filter(r=>!r.startsWith("# "));
+    if (query.workingFiles || query.changes) {
+      const paths=[...new Set(query.workingFiles?.map(p=>p.replaceAll("\\","/")))];
+      if (!paths.every(p=>visibleProjectPath(p) && safeText(p))) return {blocked:true,report:"无法在群聊中核对指定路径。"};
+      // Porcelain paths are repository-relative, including when the project is a subdirectory.
+      // Match in memory. No user- or model-supplied value is passed to Git.
+      const prefix=(await run("rev-parse","--show-prefix")).replace(/\r?\n$/u,"");
+      const scope=query.changes ?? "all";
+      const label={staged:"已暂存",unstaged:"未暂存",untracked:"未跟踪",all:"未提交"}[scope];
+      const changed=new Set<string>();
+      for (const row of changes) {
+        const ordinary=row.startsWith("1 ");
+        const fields=ordinary?8:row.startsWith("u ")?10:row.startsWith("? ")?1:0;
+        if (!fields) throw new Error("无法核对文件状态。");
+        // A partially staged file belongs in both lists. Unmerged entries have no single index version.
+        if (scope==="staged" && (!ordinary || row[2]===".") || scope==="unstaged" && (!ordinary || row[3]===".") ||
+            scope==="untracked" && !row.startsWith("? ")) continue;
+        const name=row.split(" ").slice(fields).join(" ");
+        if (!name.startsWith(prefix)) throw new Error("项目文件范围发生变化。");
+        changed.add(name.slice(prefix.length));
+      }
+      if (paths.length) {
+        const found=scope==="all"?" 有未提交改动。":" "+label+"。";
+        const absent=scope==="all"?" 未出现在当前项目的改动清单中。":" 未出现在"+label+"清单中。";
+        return {report:paths.map(p=>display(p,280)+(changed.has(p)?found:absent)).join("\n")};
+      }
+      const summary=label+"文件共 "+changed.size+" 个。";
+      if (!query.files) return {report:summary};
+      const shown=[...changed].filter(name=>visibleProjectPath(name) && safeText(name)).slice(0,10);
+      return {report:[summary+(shown.length<changed.size?"部分文件未展示。":""),...shown.map(name=>"- "+display(name,280))].join("\n")};
+    }
     const newFiles = changes.filter(r=>r.startsWith("? ")).length;
     const where = branch==="(detached)" ? "当前处于分离 HEAD" : "当前分支 "+display(branch??"未知");
     const sync = counts ? "相对本地上游记录领先 "+counts[1]+"、落后 "+counts[2]+" 个提交，未联网刷新。" :
       header("upstream") ? "无法核对上游状态。" : "未设置上游，无法判断是否已推送。";
     const history = !head.head ? "尚无提交。" : !commits.length ? (today?"今天":"")+"没有涉及本项目的提交。" :
       (today?"今天":"")+"有涉及本项目的提交。"+(commits.length>limit?"以下仅列最近 "+limit+" 条。":"");
-    const list=commits.slice(0,limit).map(c=>"- "+display(c.sha.slice(0,8))+" "+c.date.slice(0,16).replace("T"," ")+" "+display(c.author,60)+" "+display(c.subject));
+    const list:string[]=[];
+    for (const c of commits.slice(0,limit)) {
+      list.push("- "+display(c.sha.slice(0,8))+" "+c.date.slice(0,16).replace("T"," ")+" "+display(c.author,60)+" "+display(c.subject));
+      if (!query.files) continue;
+      // Read only names under the project, from the verified commit. Never send blobs to the model.
+      const names=(await run("diff-tree","--root","--no-commit-id","--no-ext-diff","--no-textconv","--no-renames","--relative",
+        "--diff-merges=first-parent","-r","--name-only","-z",c.sha,"--",".")).split("\0").filter(Boolean);
+      const shown=names.filter(name=>visibleProjectPath(name) && safeText(name)).slice(0,5);
+      list.push("  "+(shown.map(name=>display(name,280)).join("、") || "没有可展示的文件名")+(shown.length<names.length?"（部分文件未展示）":""));
+    }
     return {report:[where+"，"+history,list.join("\n"),"工作区有 "+changes.length+" 个未提交文件（含 "+newFiles+" 个未跟踪文件）。"+sync].filter(Boolean).join("\n\n")};
   }
 

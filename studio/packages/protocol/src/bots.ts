@@ -262,7 +262,9 @@ export type GroupCoordinationMode = "discuss" | "collaborate" | "relay";
 export interface GroupCoordinationInput { mode: GroupCoordinationMode; hostId: Id; automatic?: boolean }
 export interface GroupPostInput {
   /** Natural project message. Only the host can classify it or bind an approved plan. */
-  natural?: { mode: GroupPolicy["mode"]; topicId: Id | null; defaultWorkspaceId?:Id|null };
+  natural?: { mode: GroupPolicy["mode"]; topicId: Id | null; defaultWorkspaceId?:Id|null;
+    /** Older composers promise a confirmation click. Only a direct-mode send with this contract can start work. */
+    autoDispatch?: true };
   /** Empty targets let the chair invite specialists. Explicit recipients bound the discussion. */
   organize?: GroupCoordinationMode;
   scope?: Pick<GroupScope,"workspaceId" | "invite" | "batch">;
@@ -276,7 +278,8 @@ export interface BotGroupPost {
   scope?: GroupScope;
   coordination?: GroupCoordinationInput & { stage: "input" | "review" | "summary"; rootId: Id; stopped?: boolean; issue?: string;
     organized?: boolean; acting?: boolean; directReply?: boolean;
-    resolution?: "directories" | "inspection" | "blocked" | "assign" | "approve"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
+    resolution?: "directories" | "inspection" | "blocked" | "withdrawn" | "assign" | "approve" | "dispatch" | "progress" | "append" | "revision"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
+    progressRootId?:Id; clarification?: true; supplementStartId?:Id;
     defaultWorkspaceId?:Id|null; proposalId?:Id };
   discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
   images?: import("./entities.js").MessageImage[];
@@ -478,6 +481,12 @@ export interface BotTopicProposal {
 }
 
 import type { ReleaseDelegationRoutes } from "./release-delegation.js";
+export interface BotRemovalPreview {
+  revision: string;
+  cards: { id: Id; title: string; topic?: string; lead: boolean; column: Task["column"]; busy: boolean }[];
+  blocked?: string;
+}
+
 export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes, PracticeRoutes, ReleaseDelegationRoutes, ExperienceRoutes {
   /** Proposals filed in one Bot chat, newest first; open ones past their time read as expired. */
   "GET /api/sessions/:id/bot-topic-proposals": { req: void; res: BotTopicProposal[] };
@@ -521,6 +530,8 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   };
   "PATCH /api/bots/:id": { req: Partial<Pick<BotInput, "name" | "enabled">>; res: StudioBot };
   "DELETE /api/bots/:id": { req: void; res: { ok: true } };
+  "GET /api/bots/:id/removal": { req: void; res: BotRemovalPreview };
+  "POST /api/bots/:id/remove-preserving-tasks": { req: { revision: string }; res: { ok: true } };
   "GET /api/bots/:id/chats": { req: void; res: Session[] };
   "PUT /api/bots/:id/chats/:sessionId/keep": { req: { keep: boolean }; res: BotChatRetention };
   "GET /api/bots/:id/files": { req: void; res: BotFiles };

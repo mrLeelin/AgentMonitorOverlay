@@ -47,6 +47,16 @@ function team() {
 const approval = {action:"approve",changesAllowed:true,round:1};
 const discuss = {action:"discuss"};
 
+it("retains earlier chat without adding it to the numbered work authorization window",async()=>{
+  const {turn,model,draft}=team();
+  await turn("a","先聊手牌，别动代码",discuss,"可以先聊出牌手感。");
+  for(const id of ["b","c","d","e"]) await turn(id,"还有呢？",discuss,"接着聊。");
+  const context=JSON.parse(model.mock.calls.at(-1)![0].text);
+  expect(context.更早对话).toEqual([{本人:"先聊手牌，别动代码",回复:"可以先聊出牌手感。"}]);
+  expect(context.上下文).toHaveLength(3);
+  expect(draft()).toBeUndefined();
+});
+
 it("binds a decision after a cost question to the selected proposal, not the cost answer",async()=>{
   const {turn,draft,store,posts} = team();
   const proposal = await turn("plan","只允许调整大厅标题，不能修改按钮。先给两个方案。",discuss,"方案 A 放大标题，方案 B 调整颜色。");

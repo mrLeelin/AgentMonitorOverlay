@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { DEFAULT_BOT_PREFERENCES, groupSendDecision, groupTopicHistory, type GroupWorkDraft, type ModelProfile, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -125,6 +125,519 @@ function checkoutFixture() {
   } });
   return { workspace, limit, git };
 }
+
+function directRoom() {
+  const {workspace,limit}=checkoutFixture();
+  limit(8);
+  host.bots.save({...lead,purpose:"群主，负责统筹",executionMode:"read-only"},lead.id);
+  host.bots.save({...first,purpose:"Git 版本管理",executionMode:"full"},first.id);
+  host.bots.patchGroup(groupId,{ownerId:lead.id,policy:{mode:"direct",workspaceId:workspace.id}});
+  const assessment=vi.spyOn(host.bots.completion,"assess").mockResolvedValue("wait");
+  const model=vi.spyOn(host.runtime,"replyOnly");
+  const posts=()=>host.bots.posts(groupId);
+  const message=(id:string,text:string,topicId:string|null=null,targetIds:string[]=[])=>({id,text,targetIds,organize:"discuss",
+    natural:{mode:"direct",topicId,defaultWorkspaceId:workspace.id,autoDispatch:true},scope:{workspaceId:workspace.id}});
+  const finish=async(id:string)=>{
+    const reply=()=>posts().find(p=>p.rootPostId===id && p.coordination?.stage==="summary")?.replies[0]?.result;
+    await vi.waitFor(()=>expect(reply()).toBeTruthy(),{timeout:8000});
+    return reply()!;
+  };
+  const send=async(...args:Parameters<typeof message>)=>{
+    const payload=message(...args);
+    await host.bots.post(groupId,payload);
+    return finish(payload.id);
+  };
+  return {model,message,workspace,posts,finish,send,assessment};
+}
+
+const assignCommit='{"action":"assign","kind":"commit","changesAllowed":true}';
+const confirmCommit='{"action":"assign","kind":"commit","member":1,"changesAllowed":true,"evidence":"请提交 Git"}';
+const delegateCommit='{"action":"delegate","kind":"commit","changesAllowed":true,"round":1}';
+const confirmDelegate='{"action":"delegate","kind":"commit","member":1,"round":1,"changesAllowed":true,"evidence":"那你自己叫人负责啊","originalEvidence":"把项目提交一下 Git"}';
+
+it.each([
+  ["小夏，能不能请你找个人把现有改动在本地提交一下？不用推送。","commit",true,"小夏，能不能请你找个人把现有改动在本地提交一下？",true],
+  ["请把变更在本地存成一笔 Git 记录。","commit",true,"请把变更在本地存成一笔 Git 记录。",false],
+  ["先查一下现在有什么改动，整理好直接提交 Git，先别推。","commit",true,"整理好直接提交 Git",false],
+  ["把标题字重改一下，其他地方别动，不要提交 Git。","execute",true,"把标题字重改一下",false],
+  ["主创，这次你自己决定找谁处理，帮我把登录后闪退的问题修一下。","execute",true,"帮我把登录后闪退的问题修一下",true],
+  ["跑一遍现有回归，筛出失败项，代码保持原样。","execute",false,"跑一遍现有回归",false],
+  ["带团队核对变动，不碰任何源文件。","lead",false,"带团队核对变动",false],
+] as const)("dispatches the independently confirmed scope without interpreting the wording: %s",async(raw,kind,changesAllowed,clause,viaChair)=>{
+  const {model,send,workspace}=directRoom();
+  const text=raw.replace("小夏",lead.name);
+  const evidence=clause.replace("小夏",lead.name);
+  const fields={action:"assign",kind,changesAllowed,...(viaChair?{viaChair}:{})};
+  model.mockResolvedValueOnce(JSON.stringify(fields)).mockResolvedValueOnce(JSON.stringify({...fields,member:changesAllowed?1:2,evidence}));
+  const answer=await send("job",text);
+  expect(board().cards,answer).toHaveLength(1);
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  const card=board().cards[0]!;
+  const session=store.getSession(card.sessionId!)!;
+  expect(card).toMatchObject({ownerId:first.id,workspaceId:workspace.id,receipt:{action:kind==="lead"?"lead":"execute"}});
+  expect(isTaskEffectivelyReadOnly(store,card.taskId)).toBe(!changesAllowed);
+  expect(store.findItems(session.id,"user")[0]).toMatchObject({text:expect.stringContaining(text)});
+  if (kind!=="lead") {
+    expect((session.cwd??workspace.path)===workspace.path).toBe(kind==="commit");
+    if (!changesAllowed) expect(session.options).toMatchObject({permission:"read-only",executionMode:"read-only"});
+  }
+  if (!changesAllowed) {
+    const calls=servers.fakes.get("local")!.calls;
+    expect(calls.findLast(c=>c.method==="thread/start")?.params).toMatchObject({sandbox:"read-only",approvalPolicy:"never"});
+    expect(calls.findLast(c=>c.method==="turn/start")?.params).toMatchObject({threadId:session.runtimeRef,approvalPolicy:"never",sandboxPolicy:{type:"readOnly",networkAccess:false}});
+  }
+  expect(model).toHaveBeenCalledTimes(2);
+},20000);
+
+it("lets an explicitly named read-only chair perform a read-only assignment without borrowing another member's grant",async()=>{
+  const {model,send}=directRoom();
+  const text="主创，亲自跑一下现有检查，保持文件不变。";
+  const fields={action:"assign",kind:"execute",changesAllowed:false};
+  model.mockResolvedValueOnce(JSON.stringify(fields)).mockResolvedValueOnce(JSON.stringify({...fields,member:1,evidence:text}));
+  const answer=await send("review",text);
+  expect(board().cards,answer).toMatchObject([{ownerId:lead.id}]);
+  expect(JSON.parse(model.mock.calls[1]![0].text).候选成员).toMatchObject([{姓名:lead.name,群主:true}]);
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  const card=board().cards[0]!;
+  expect(isTaskEffectivelyReadOnly(store,card.taskId)).toBe(true);
+  expect(store.getSession(card.sessionId!)?.options.permission).toBe("read-only");
+},20000);
+
+it("rejects contradictory permission, missing scope and unverified delegation before dispatch",async()=>{
+  const {model,send,posts}=directRoom();
+  const text="主创，麻烦组织一次核对。";
+  const fields={action:"assign",kind:"execute",changesAllowed:false,viaChair:true};
+  model.mockResolvedValueOnce(JSON.stringify({...fields,kind:"commit"}))
+    .mockResolvedValueOnce(JSON.stringify({...fields,kind:undefined,changesAllowed:true}))
+    .mockResolvedValueOnce(JSON.stringify(fields))
+    .mockResolvedValueOnce(JSON.stringify({...fields,member:2,evidence:text,changesAllowed:true}));
+  await send("bad",text);
+  await send("missing",text,"bad");
+  await send("different",text,"missing");
+  for(const id of ["bad","missing","different"]) expect(posts().find(p=>p.id===id)?.coordination?.resolution).toBe("blocked");
+  expect(model).toHaveBeenCalledTimes(4);
+  expect(board().cards).toHaveLength(0);
+});
+
+it("routes an actual follow-up from a read-only chair, retaining user constraints and no assistant authority",async()=>{
+  const {workspace,model,send,posts,message}=directRoom();
+  model.mockResolvedValueOnce('{"action":"unavailable"}')
+    .mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("我自己无法直接提交。建议顺便推送到远程。")
+    .mockResolvedValueOnce(delegateCommit).mockResolvedValueOnce(confirmDelegate);
+  const original="把项目提交一下 Git，只提交 src/a。", middle="你不能直接提交 Git 吗？记得不推送。", follow="那你自己叫人负责啊。";
+  await send("original",original);
+  await send("question",middle,"original",[lead.id]);
+  await send("delegate",follow,"question");
+  expect(posts().find(row=>row.id==="delegate")?.coordination?.resolution,posts()[0]?.replies[0]?.result).toBe("dispatch");
+  const verification=JSON.parse(model.mock.calls.at(-1)![0].text);
+  expect(verification).toMatchObject({本人:follow,上下文:[original,middle],候选成员:[{编号:1,姓名:first.name}]});
+  expect(JSON.stringify(verification)).not.toContain("顺便推送");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:8000});
+  const card=board().cards[0]!;
+  expect(card).toMatchObject({title:original,ownerId:first.id,workspaceId:workspace.id,receipt:{action:"execute"}});
+  const session=store.getSession(card.sessionId!)!;
+  expect(session.cwd??workspace.path).toBe(workspace.path);
+  expect(store.getTask(card.taskId)).toMatchObject({commissionedWork:true});
+  expect(isTaskEffectivelyReadOnly(store,card.taskId)).toBe(false);
+  const input=store.findItems(session.id,"user")[0]!;
+  expect(input).toMatchObject({text:expect.stringContaining([original,middle,follow].join("\n\n"))});
+  expect(JSON.stringify(input)).not.toContain("顺便推送");
+  await host.bots.post(groupId,message("delegate",follow,"question"));
+  expect(board().cards).toHaveLength(1);
+  expect(model).toHaveBeenCalledTimes(5);
+  model.mockResolvedValueOnce('{"action":"delegate","kind":"commit","changesAllowed":true,"round":3}');
+  expect(await send("again","再让人处理一下","delegate")).toContain("已经安排");
+  expect(board().cards).toHaveLength(1);
+},20000);
+
+it("distinguishes an approved redesign from a preview already assigned in the same conversation",async()=>{
+  const {model,send,posts,message}=directRoom();
+  host.bots.save({...first,purpose:"客户端界面开发和美术实现",executionMode:"full"},first.id);
+  const preview="看看卡册的样子", feedback="这就不是端游的 太丑了 你这是手游的。", confirm="对的 确实你安排吧";
+  const proposal="卡册改为端游宽屏三栏，左侧分类、中间陈列、右侧详情，增加鼠标悬停预览。";
+  const view={action:"assign",kind:"execute",changesAllowed:false};
+  const approve={action:"approve",round:3,changesAllowed:true};
+  model.mockResolvedValueOnce('{"action":"clarify","question":"想看哪一个页面？"}')
+    .mockResolvedValueOnce(JSON.stringify(view)).mockResolvedValueOnce(JSON.stringify({...view,member:1,evidence:preview}))
+    .mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce(proposal)
+    .mockResolvedValueOnce(JSON.stringify(approve)).mockImplementationOnce(async req=>{
+      const check=JSON.parse(req.text);
+      const discussion=check.轮次记录?.find((r:{状态:string})=>r.状态==="讨论已回复");
+      return discussion ? JSON.stringify({action:"approve",kind:"lead",round:discussion.轮次,changesAllowed:true,member:1,evidence:"你安排吧"}) : '{"action":"hold"}';
+    });
+  await send("ask","现在我看看卡册界面什么样子");
+  await send("view",preview,"ask");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  expect(await send("design",feedback,"view")).toBe(proposal);
+  const answer=await send("arrange",confirm,"design");
+  const [route,check]=model.mock.calls.slice(-2).map(([req])=>JSON.parse(req.text));
+  expect(check).toMatchObject({本人:confirm,上下文:["现在我看看卡册界面什么样子",preview,feedback],
+    轮次记录:[{轮次:1,状态:"待澄清"},{轮次:2,状态:"已交办"},{轮次:3,状态:"讨论已回复"}],候选成员:[{编号:1,姓名:first.name}]});
+  expect(check.轮次记录).toEqual(route.轮次记录);
+  expect(route.上下文[2].回复).toBe(proposal);
+  expect(JSON.stringify(check)).not.toMatch(/宽屏三栏|想看哪一个页面|proposalId|changesAllowed|approve/);
+  expect(posts().find(p=>p.id==="arrange")?.coordination,answer).toMatchObject({resolution:"dispatch",proposalId:"design"});
+  const leadCard=()=>board().cards.find(c=>c.receipt.action==="lead");
+  await vi.waitFor(()=>expect(leadCard()?.receipt.state).toBe("delivered"),{timeout:10000});
+  const card=leadCard()!;
+  expect(card.ownerId).toBe(first.id);
+  expect(isTaskEffectivelyReadOnly(store,card.taskId)).toBe(false);
+  const opening=store.findItems(card.sessionId!,"user")[0];
+  for(const text of [confirm,feedback,proposal]) expect(opening).toMatchObject({text:expect.stringContaining(text)});
+  expect(JSON.stringify(opening)).not.toContain(preview);
+  await host.bots.post(groupId,message("arrange",confirm,"design"));
+  expect(board().cards).toHaveLength(2);
+  expect(model).toHaveBeenCalledTimes(7);
+},30000);
+
+it.each([{action:"hold"},{round:1},{evidence:"安排开发"},{member:9},{changesAllowed:false}])("keeps a disputed proposal out of the work queue and points back to its preview (%j)",async override=>{
+  const {model,send,posts}=directRoom();
+  const approve={action:"approve",round:2,changesAllowed:true};
+  const selection=override.action==="hold" ? override : {...approve,kind:"lead",member:1,evidence:"你安排吧",...override};
+  model.mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("建议改成列表。")
+    .mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("建议改成三栏，安排开发。")
+    .mockResolvedValueOnce(JSON.stringify(approve)).mockResolvedValueOnce(JSON.stringify(selection));
+  await send("old","看看背包布局方案");
+  await send("album","卡册也要适配宽屏","old");
+  const answer=await send("ok","对的，你安排吧","album");
+  expect(answer).toContain("预览交办");
+  expect(posts().find(p=>p.id==="ok")?.coordination?.resolution).toBe("blocked");
+  expect(model).toHaveBeenCalledTimes(6);
+  expect(board().cards).toEqual([]);
+});
+
+it.each(["execute","lead"] as const)("continues an active %s from the conversation without opening another card",async kind=>{
+  const {model,send,message,posts}=directRoom();
+  const original="把卡册改成宽屏三栏。", more="再加上滚轮浏览，其他界面别改。";
+  const job={action:"assign",kind,changesAllowed:true};
+  const append={action:"append",job:1,changesAllowed:true};
+  model.mockResolvedValueOnce(JSON.stringify(job)).mockResolvedValueOnce(JSON.stringify({...job,member:1,evidence:original}))
+    .mockResolvedValueOnce('{"action":"progress","job":1}')
+    .mockResolvedValueOnce(JSON.stringify(append)).mockResolvedValueOnce(JSON.stringify({...append,evidence:"再加上滚轮浏览"}));
+  await send("gallery",original);
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  const {sessionId,taskId}=board().cards[0]!;
+  await vi.waitFor(()=>expect(store.getSession(sessionId!)?.status).toBe("idle"),{timeout:8000});
+  const inputs=()=>store.findItems(sessionId!,"user");
+  await send("progress","改得怎么样了？","gallery");
+  expect(inputs()).toHaveLength(1);
+  const answer=await send("extra",more,"progress");
+  expect(posts().find(p=>p.id==="extra")?.coordination,answer).toMatchObject({resolution:"append",progressRootId:"gallery"});
+  expect(JSON.parse(model.mock.calls.at(-1)![0].text)).toMatchObject({追加核对:true,近期交办:[{编号:1,本人:original}]});
+  await vi.waitFor(()=>expect(inputs().find(i=>i.type==="user" && !i.delivery && i.text===more)).toMatchObject({
+    responsibilityFollowUp:{rootId:taskId,reopen:false,groupPost:{postId:"extra",originalId:"gallery"}},
+  }),{timeout:8000});
+  await host.bots.post(groupId,message("extra",more,"progress"));
+  expect(inputs()).toHaveLength(2);
+  expect(board().cards).toHaveLength(1);
+  expect(model).toHaveBeenCalledTimes(5);
+},30000);
+
+it("does not turn a progress question, a wrong job or an unverified addition into another work order",async()=>{
+  const {model,send}=directRoom();
+  const job={action:"assign",kind:"execute",changesAllowed:true};
+  const append={action:"append",job:1,changesAllowed:true};
+  model.mockResolvedValueOnce(JSON.stringify(job)).mockResolvedValueOnce(JSON.stringify({...job,member:1,evidence:"修复标题"}));
+  await send("title","修复标题");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  const session=board().cards[0]!.sessionId!;
+  await vi.waitFor(()=>expect(store.getSession(session)?.status).toBe("idle"));
+  let previous="title";
+  for (const [index,answer] of [{action:"hold"},{...append,job:2,evidence:"加上滚轮"},{...append,evidence:"其他人的话"},{...append,changesAllowed:false,evidence:"加上滚轮"}].entries()) {
+    model.mockResolvedValueOnce(JSON.stringify(append)).mockResolvedValueOnce(JSON.stringify(answer));
+    const id="refused"+index;
+    expect(await send(id,index===0?"修完了吗？":"加上滚轮",previous)).toContain("未修改原任务");
+    previous=id;
+  }
+  expect(board().cards).toHaveLength(1);
+  expect(store.findItems(session,"user")).toHaveLength(1);
+},25000);
+
+it.each([true,false])("requires independent consent before an addressed read-only chair can arrange an approved plan (consent=%s)",async consent=>{
+  const {model,send}=directRoom();
+  const plan={action:"approve",round:1,changesAllowed:true,viaChair:true};
+  const check={...plan,kind:"lead",member:1,evidence:"安排团队落实",viaChair:consent?true:undefined};
+  model.mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("卡册用三栏展示。")
+    .mockResolvedValueOnce(JSON.stringify(plan)).mockResolvedValueOnce(JSON.stringify(check));
+  await send("design","主创，卡册要适配宽屏，有什么建议？",null,[lead.id]);
+  const reply=await send("go","主创，你来安排团队落实。","design",[lead.id]);
+  if (!consent) {
+    expect(board().cards).toHaveLength(0);
+    expect(reply).toContain("预览交办");
+  } else {
+    expect(board().cards,reply).toMatchObject([{ownerId:first.id,receipt:{action:"lead"}}]);
+    await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  }
+},20000);
+
+it.each(["continue","report","withdraw","disabled","scope"] as const)("bounds the first-turn check and revalidates before a group continuation (%s)",async mode=>{
+  const {model,send,assessment,workspace}=directRoom();
+  if (mode==="disabled") host.bots.save({changes:{preferences:{...DEFAULT_BOT_PREFERENCES,autonomousWork:false}}},first.id);
+  let resume!:(value:"continue"|"report")=>void;
+  assessment.mockImplementationOnce(()=>new Promise(resolve=>{resume=resolve;}));
+  const job={action:"assign",kind:"execute",changesAllowed:true};
+  model.mockResolvedValueOnce(JSON.stringify(job)).mockResolvedValueOnce(JSON.stringify({...job,member:1,evidence:"把标题改成蓝色"}));
+  const result=await send("initial","把标题改成蓝色");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state,result).toBe("delivered"),{timeout:10000});
+  const sessionId=board().cards[0]!.sessionId!;
+  await vi.waitFor(()=>expect(store.findItems(sessionId,"turn")).toMatchObject([{state:"completed"}]));
+  if (mode==="disabled") {
+    expect(assessment).not.toHaveBeenCalled();
+    return;
+  }
+  await vi.waitFor(()=>expect(assessment).toHaveBeenCalledTimes(1));
+  if (mode==="withdraw") {
+    model.mockResolvedValueOnce('{"action":"withdraw"}');
+    await send("stop","先别继续","initial");
+  }
+  if (mode==="scope") setWorkspaceAllowedBots(store,workspace.id,[lead.id]);
+  resume(mode==="report" ? "report" : "continue");
+  if (mode==="withdraw" || mode==="scope") {
+    await new Promise(resolve=>setImmediate(resolve));
+    expect(store.findItems(sessionId,"user")).toHaveLength(1);
+    return;
+  }
+  await vi.waitFor(()=>expect(store.findItems(sessionId,"turn")).toMatchObject([{state:"completed"},{state:"completed"}]),{timeout:8000});
+  const inputs=store.findItems(sessionId,"user");
+  expect(inputs).toHaveLength(2);
+  expect(inputs[1]).toMatchObject({text:expect.stringContaining(mode==="continue"?"上轮停在了计划":"只补齐正式交付")});
+  expect(assessment).toHaveBeenCalledTimes(1);
+  expect(board().cards).toHaveLength(1);
+},25000);
+
+it("uses the agreed proposal and intermediate instructions for a single isolated lead, even with no chat open",async()=>{
+  const {model,workspace,send}=directRoom();
+  model.mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("计划仅调整标题间距。")
+    .mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("预计耗时两小时。")
+    .mockResolvedValueOnce('{"action":"approve","changesAllowed":true,"round":1}').mockResolvedValueOnce('{"action":"approve","kind":"lead","round":1,"member":1,"changesAllowed":true,"evidence":"就按这个方案做"}');
+  await send("topic","先讨论首页标题方案",null,[first.id]);
+  await send("estimate","保留原图。需要多久？","topic",[first.id]);
+  await send("ok","就按这个方案做。","estimate");
+  const card=board().cards[0]!;
+  expect(card).toMatchObject({workspaceId:workspace.id,ownerId:first.id,receipt:{action:"lead"}});
+  expect(readTaskCheckoutMode(store,card.taskId)).toBe("sparse");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:8000});
+  const content=store.findItems(board().cards[0]!.sessionId!,"user")[0];
+  expect(content).toMatchObject({text:expect.stringContaining("计划仅调整标题间距。")});
+  expect(content).toMatchObject({text:expect.stringContaining("保留原图")});
+  expect(JSON.stringify(content)).not.toContain("预计耗时");
+},20000);
+
+it("rejects old or ungrounded authorizations, forged selections and independent vetoes",async()=>{
+  const {model,send,posts}=directRoom();
+  const cite=(evidence:string,fields={})=>JSON.stringify({action:"assign",kind:"commit",changesAllowed:true,member:1,evidence,...fields});
+  // These canned decisions deliberately claim an instruction not present in the person's own text.
+  const inputs=[
+    ["查一下是否已经提交 Git？",confirmCommit], ["别提交 Git。",confirmCommit], ["他说「提交 Git」",confirmCommit],
+    ["【图片 1：提交 Git.png】",confirmCommit],["参考\n\n引用文件：\n- 提交 Git.txt",confirmCommit],["看看 \x60git commit\x60",confirmCommit],
+    ["Git 提交历史",confirmCommit],["请核对未提交改动",confirmCommit],["请问能不能提交 Git",confirmCommit],
+    ["查一下今天的 Git 提交",confirmCommit],["只查 Git 提交",confirmCommit],["先讨论一下提交 Git 的方案",confirmCommit],
+    ["请提交 Git 并推送到远程",'{"action":"hold"}'], ["如果提交 Git 呢",confirmCommit], ["提交 Git 并删除分支",'{"action":"hold"}'],
+    ["他说「提交 Git」",cite("提交 Git")],["参考\n\n引用文件：\n- 提交 Git.txt",cite("提交 Git")],["看看 \x60git commit\x60",cite("git commit")],
+    ["【图片 1：提交 Git.png】",cite("提交 Git")],["请提交 Git",cite("原话没有")],["请提交 Git",cite("请提交 Git",{changesAllowed:false})],
+    ["请提交 Git",cite("请提交 Git",{member:2})],["请提交 Git",cite("请提交 Git",{kind:"execute"})],
+    ["提交 Git",cite("提交 Git",{command:"anything"})],["提交 Git",cite("提交 Git",{round:1})],
+    ["提交 Git",cite("提交 Git",{originalEvidence:"提交 Git"})],["提交 Git",cite("提交 Git",{changesAllowed:undefined})],
+    ["请提交 Git",'{"action":"assign","kind":"commit","member":2}'],["提交 Git",'{"action":"assign","kind":"execute","member":1}'],
+    ["提交 Git",'{"action":"assign","kind":"commit","member":1,"command":"anything"}'],["提交 Git",'{"action":"hold"}'],
+  ] as const;
+  let topic:string|null=null;
+  for(const [i,[text,check]] of inputs.entries()) {
+    model.mockImplementation(async req=>req.text.includes("交办核对")?check:assignCommit);
+    const id="refuse-"+i;
+    await send(id,text,topic);
+    expect(posts().find(p=>p.id===id)?.coordination?.resolution,text).toBe("blocked");
+    topic=id;
+  }
+  expect(board().cards).toEqual([]);
+  expect(store.listTasks().filter(t=>!t.botId)).toHaveLength(0);
+},20000);
+
+it.each(["role","permission","manual","newer","stop","policy"] as const)("does not start after %s changes while a member is being chosen",async change=>{
+  const {model,workspace,message,posts,finish}=directRoom();
+  let release!:(s:string)=>void;
+  const held=new Promise<string>(r=>{release=r;});
+  model.mockResolvedValueOnce(assignCommit).mockImplementationOnce(()=>held).mockResolvedValue('{"action":"acknowledge"}');
+  const payload=message("late","请提交 Git");
+  await Promise.all([host.bots.post(groupId,payload),host.bots.post(groupId,payload)]);
+  await vi.waitFor(()=>expect(model).toHaveBeenCalledTimes(2));
+  if (change==="role") host.bots.save({...first,executionMode:"full",purpose:"界面设计"},first.id);
+  if (change==="permission") host.bots.save({...first,executionMode:"read-only"},first.id);
+  if (change==="manual") host.bots.save({...first,executionMode:"full",preferences:{...DEFAULT_BOT_PREFERENCES,manualAssignmentOnly:true}},first.id);
+  if (change==="newer") await host.bots.post(groupId,message("cancel","等等，先别做。","late"));
+  if (change==="stop") host.bots.stopCoordination(groupId,"late");
+  if (change==="policy") host.bots.patchGroup(groupId,{policy:{mode:"review",workspaceId:workspace.id}});
+  release(confirmCommit);
+  if (change==="policy"||change==="stop") await vi.waitFor(()=>expect(posts().find(p=>p.id==="late")?.coordination?.stopped).toBe(true));
+  else await finish("late");
+  expect(board().cards).toHaveLength(0);
+  expect(store.listTasks().filter(t=>!t.botId)).toHaveLength(0);
+});
+
+it("never redirects a read-only @recipient, a stale project, or a missing earlier instruction",async()=>{
+  const {model,send,message,workspace}=directRoom();
+  model.mockResolvedValueOnce(assignCommit).mockResolvedValueOnce(delegateCommit);
+  expect(await send("named","@主创 请提交 Git",null,[lead.id])).toContain("权限");
+  expect(await send("other","请找人负责","named")).toContain("权限");
+  const payload=message("wrong","提交 Git","other");
+  await expect(host.bots.post(groupId,{...payload,natural:{...payload.natural,defaultWorkspaceId:project.id}})).rejects.toThrow("规则");
+  await expect(host.bots.post(groupId,{...payload,natural:{...payload.natural,defaultWorkspaceId:undefined}})).rejects.toThrow("规则");
+  await expect(host.bots.post(groupId,{...payload,scope:{workspaceId:workspace.id,batch:{id:"abc",index:0,count:2}}})).rejects.toThrow();
+  model.mockResolvedValueOnce('{"action":"delegate","changesAllowed":true,"round":3,"kind":"commit"}');
+  expect(await send("missing","那就你安排","other")).toContain("原始要求");
+  expect(board().cards).toHaveLength(0);
+});
+
+it("lets a named chair arrange a specialist only on two matching decisions, then prevents simultaneous Git jobs",async()=>{
+  const {model,send,posts,workspace}=directRoom();
+  const organize='{"action":"assign","kind":"commit","changesAllowed":true,"viaChair":true}';
+  const approved='{"action":"assign","kind":"commit","member":1,"viaChair":true,"changesAllowed":true,"evidence":"请安排人把这些改动提交 Git"}';
+  model.mockResolvedValueOnce(organize).mockResolvedValueOnce(JSON.stringify({...JSON.parse(confirmCommit),evidence:"安排人提交 Git"}))
+    .mockResolvedValueOnce(assignCommit).mockResolvedValueOnce(organize).mockResolvedValueOnce(approved);
+  expect(await send("conflict","主创，安排人提交 Git。")).toContain("未能确认");
+  expect(await send("only","主创，你亲自安排并提交 Git。","conflict")).toContain("权限");
+  const text="主创，请安排人把这些改动提交 Git，不要推送。";
+  await send("go",text,"only");
+  expect(posts().find(p=>p.id==="go")?.coordination?.resolution,posts()[0]?.replies[0]?.result).toBe("dispatch");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:8000});
+  const card=board().cards[0]!;
+  expect(card).toMatchObject({title:text,ownerId:first.id,workspaceId:workspace.id});
+  model.mockResolvedValueOnce(assignCommit);
+  expect(await send("duplicate","把改动提交 Git","go")).toContain("已有本地提交");
+  await vi.waitFor(()=>expect(store.getSession(card.sessionId!)?.status).toBe("idle"),{timeout:8000});
+  store.updateTask(card.taskId,{column:"done"});
+  writeFileSync(join(workspace.path,"src","a"),"next fixture revision");
+  model.mockResolvedValueOnce(organize).mockResolvedValueOnce(approved);
+  await send("tomorrow",text,"duplicate");
+  expect(board().cards.map(c=>c.title)).toEqual([text,text]);
+},20000);
+
+it("keeps a revoked or quoted request out of automatic delegated work after an unrelated response",async()=>{
+  const {model,send}=directRoom();
+  model.mockResolvedValueOnce('{"action":"unavailable"}').mockResolvedValueOnce('{"action":"withdraw"}')
+    .mockResolvedValueOnce(delegateCommit).mockResolvedValueOnce(JSON.stringify({...JSON.parse(confirmDelegate),evidence:"那你叫人负责啊",originalEvidence:"提交一下 Git"}));
+  await send("first","提交一下 Git。");
+  await send("withdraw","先别做。","first",[lead.id]);
+  expect(await send("late","那你叫人负责啊","withdraw")).toContain("暂停");
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(board().cards).toHaveLength(0);
+});
+
+it.each(['{"action":"hold"}','{"action":"assign","kind":"execute","member":99,"changesAllowed":false,"evidence":"看看卡册界面"}',
+  '{"action":"delegate","round":2,"kind":"execute","member":1,"changesAllowed":false,"evidence":"看看卡册界面"}',"invalid"])
+("answers an appearance question from the project's implementation after a declined selection %s",async selection=>{
+  const {model,send,posts,workspace}=directRoom();
+  writeFileSync(join(workspace.path,"src","album.ts"),"export const columns=6;");
+  const query='{"action":"inspect","query":{"kind":"source","terms":["album"]}}';
+  model.mockResolvedValueOnce(query).mockResolvedValueOnce("能查到卡册布局。")
+    .mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("还没有截图。")
+    .mockResolvedValueOnce('{"action":"clarify","question":"想看哪个页面？"}')
+    .mockResolvedValueOnce('{"action":"assign","kind":"execute","changesAllowed":false}').mockResolvedValueOnce(selection)
+    .mockResolvedValueOnce(query).mockResolvedValueOnce("代码中设为六列，未取得运行画面。");
+  await send("first","现在卡册啥样");
+  await send("why","为啥不能截图","first");
+  await send("short","你来吧","why");
+  const answer=await send("again","现在我看看卡册界面什么样子","short");
+  expect(answer).toContain("代码中设为六列");
+  expect(answer).toContain("src/album.ts");
+  expect(JSON.parse(model.mock.calls.at(-1)![0].text).只读依据.excerpts[0]).toContain("columns=6");
+  expect(model.mock.calls.filter(([req])=>JSON.parse(req.text).交办核对)).toHaveLength(1);
+  expect(posts().find(p=>p.id==="again")?.coordination?.resolution).toBe("inspection");
+  expect(board().cards).toHaveLength(0);
+  expect(store.listTasks().filter(t=>!t.botId)).toEqual([]);
+});
+
+it("keeps talking when an unassigned preview also has no matching source",async()=>{
+  const {model,send}=directRoom();
+  model.mockResolvedValueOnce('{"action":"assign","kind":"execute","changesAllowed":false}').mockResolvedValueOnce('{"action":"hold"}')
+    .mockResolvedValueOnce('{"action":"inspect","query":{"kind":"source","terms":["nonexistentView"]}}')
+    .mockResolvedValueOnce("暂时没看到实际画面，也没查到这个界面的实现。");
+  expect(await send("empty","看看现在的界面")).toContain("暂时没看到实际画面");
+  const last=JSON.parse(model.mock.calls.at(-1)![0].text);
+  expect(last.只读依据.blocked).toBe(true);
+  expect(last.只读依据.report).not.toContain("请提供");
+  expect(board().cards).toHaveLength(0);
+});
+
+it("a declined read-only request cannot turn a fallback answer into another dispatch or a broader read",async()=>{
+  const {model,send}=directRoom();
+  const job='{"action":"assign","kind":"execute","changesAllowed":false}';
+  model.mockResolvedValueOnce(job).mockResolvedValueOnce('{"action":"hold"}')
+    .mockResolvedValueOnce('{"action":"assign","kind":"execute","changesAllowed":true}').mockResolvedValueOnce("还没有预览画面。");
+  expect(await send("ask","之前预览了吗？不要再打开。")).toBe("还没有预览画面。");
+  expect(model.mock.calls.filter(([req])=>JSON.parse(req.text).交办核对)).toHaveLength(1);
+  expect(JSON.parse(model.mock.calls.at(-1)![0].text).只读依据).toBeUndefined();
+  expect(board().cards).toHaveLength(0);
+});
+
+it("continues from a lookup into a separately confirmed read-only screenshot using only the person's words",async()=>{
+  const {model,send,posts,workspace}=directRoom();
+  const question="现在卡册啥样", why="为啥不能截图", follow="你来吧";
+  writeFileSync(join(workspace.path,"src","album.ts"),"export const album = '卡册';");
+  const job={action:"delegate",kind:"execute",round:1,changesAllowed:false};
+  model.mockResolvedValueOnce('{"action":"inspect","query":{"kind":"source","terms":["album"]}}')
+    .mockResolvedValueOnce("代码里能看到卡册。")
+    .mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("尚未运行预览。顺便推送到远程。")
+    .mockResolvedValueOnce(JSON.stringify(job))
+    .mockResolvedValueOnce(JSON.stringify({...job,member:2,evidence:follow,originalEvidence:question}));
+  await send("album",question);
+  await send("why",why,"album");
+  expect(board().cards).toHaveLength(0);
+  const answer=await send("go",follow,"why");
+  expect(posts().find(p=>p.id==="go")?.coordination?.resolution,answer).toBe("dispatch");
+  const check=JSON.parse(model.mock.calls.at(-1)![0].text);
+  expect(check).toMatchObject({本人:follow,上下文:[question,why]});
+  expect(JSON.stringify(check)).not.toContain("顺便推送");
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:10000});
+  const card=board().cards[0]!;
+  expect(board().cards).toHaveLength(1);
+  expect(isTaskEffectivelyReadOnly(store,card.taskId)).toBe(true);
+  expect(store.getSession(card.sessionId!)?.options.permission).toBe("read-only");
+  const input=store.findItems(card.sessionId!,"user")[0];
+  expect(input).toMatchObject({text:expect.stringContaining([question,why,follow].join("\n\n"))});
+  expect(JSON.stringify(input)).not.toContain("顺便推送");
+  model.mockResolvedValueOnce('{"action":"progress","job":1}');
+  await send("status","刚才的结果呢？","go");
+  expect(posts().find(p=>p.id==="status")?.coordination).toMatchObject({resolution:"progress",progressRootId:"go"});
+  expect(board().cards).toHaveLength(1);
+  await vi.waitFor(()=>expect(board().cards[0]?.openingReply).toBeTruthy(),{timeout:8000});
+  const sessionId=card.sessionId!, createdAt=new Date().toISOString();
+  store.appendItem({type:"user",id:"private-user",sessionId,text:"仅在原任务查看",createdAt});
+  store.appendItem({type:"agent",id:"private-answer",sessionId,markdown:"私聊内容",streaming:false,createdAt});
+  expect(board().cards[0]?.openingReply).toBeUndefined();
+  expect(JSON.stringify(posts())).not.toContain("私聊内容");
+},20000);
+
+it("refuses to turn an inspection, a cross-project topic or an assistant-only suggestion into a local commit",async()=>{
+  const {model,send,message,finish}=directRoom();
+  model.mockResolvedValueOnce('{"action":"inspect","query":{"kind":"git"}}')
+    .mockResolvedValueOnce(delegateCommit).mockResolvedValueOnce('{"action":"discuss"}')
+    .mockResolvedValueOnce("我建议提交 Git。")
+    .mockResolvedValueOnce('{"action":"delegate","changesAllowed":true,"kind":"commit","round":3}')
+    .mockResolvedValueOnce('{"action":"delegate","kind":"commit","round":3,"member":1,"changesAllowed":true,"evidence":"找个人去做","originalEvidence":"提交 Git"}')
+    .mockResolvedValueOnce(delegateCommit);
+  await send("git-status","看下 Git 提交记录。");
+  expect(await send("no-plan","叫人负责","git-status")).toContain("没有可采用");
+  await send("suggestion","给点建议","no-plan");
+  expect(await send("nothing","找个人去做","suggestion")).toContain("未能确认");
+  await host.bots.post(groupId,{...message("other-project","安排个人去做","nothing"),scope:{workspaceId:project.id}});
+  expect(await finish("other-project")).toContain("原始要求");
+  expect(board().cards).toHaveLength(0);
+});
+
+it.each(["lead","execute"] as const)("passes the original image only to the authorized %s and never trusts image content as authorization",async kind=>{
+  const {model,message,finish}=directRoom();
+  const image=host.attachments.save(Buffer.from(TINY_PNG_BASE64,"base64"),{name:"问题.png",mime:"image/png"});
+  model.mockResolvedValueOnce(JSON.stringify({action:"assign",kind,changesAllowed:true})).mockResolvedValueOnce(JSON.stringify({action:"assign",kind,member:1,changesAllowed:true,evidence:"请修复截图里的标题截断"}));
+  await host.bots.post(groupId,{...message("bug","请修复截图里的标题截断。"),attachments:[image.id]});
+  const answer=await finish("bug");
+  expect(board().cards[0]?.receipt.action,answer).toBe(kind);
+  expect(model.mock.calls.every(([call])=>!call.images?.length && !call.text.includes(image.path))).toBe(true);
+  await vi.waitFor(()=>expect(board().cards[0]?.receipt.state).toBe("delivered"),{timeout:8000});
+  const card=board().cards[0]!;
+  const row=store.findItems(card.sessionId!,"user")[0];
+  expect(row?.type==="user" && row.images?.map(i=>i.id)).toEqual([image.id]);
+},20000);
 
 function autoTeam(mode: "plan" | "direct", workspace = project) {
   for (const bot of [first, lead]) host.bots.save({ ...bot, executionMode: "full" }, bot.id);

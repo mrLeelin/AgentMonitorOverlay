@@ -1,4 +1,7 @@
 .bot-home-work-hint { display: block; margin: 4px 9px; color: var(--attention); font-size: 12px; }
+.bot-home-work-message details { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-dim); }
+.bot-home-work-message summary { cursor: pointer; color: var(--text); }
+.bot-home-context { margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; user-select: text; }
 body:has(> .bot-home-work-layer) { overflow: hidden; }
 .modal-backdrop.bot-home-work-layer { align-items: center; padding: 16px; }
 .modal.bot-action.bot-home-work-dialog {
@@ -33,6 +36,8 @@ body:has(> .bot-home-work-layer) { overflow: hidden; }
 }
 .bot-home-work-dialog.is-resized { container-type: size; }
 .bot-home-work-dialog.is-resized .bot-home-work-message { max-height: none; }
+.bot-home-work-message:has(details) { overflow: auto; scrollbar-width: thin; flex-shrink: 0; }
+.bot-home-work-message:has(details) blockquote { flex-shrink: 0; }
 .bot-home-work-message > span { color: var(--text-dim); font-size: var(--fs-cap); font-weight: 550; }
 .bot-home-work-message blockquote {
   overflow: auto; scrollbar-width: thin; white-space: pre-wrap; user-select: text;

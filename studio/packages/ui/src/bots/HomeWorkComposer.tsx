@@ -1,4 +1,4 @@
-import { type BotHomeWorkDraft, type BotHomeWorkPreview, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { NEW_BOT_CONVERSATION, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotWorkStartReceipt, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
 import { ChevronDown, ClipboardList, FilePenLine, FolderOpen, GitBranch, Maximize2, Minimize2, Repeat2, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { call, type HostLink } from "../host/client.js";
@@ -11,34 +11,40 @@ import { BotDialogResize } from "./BotDialogResize.js";
 import { useModelSummary } from "./BotSettingsSections.js";
 import "./HomeWorkComposer.css";
 
-type Action = "execute" | "lead" | "append";
+type Action = "execute" | "lead" | "append" | "reply";
 type Attempt = { request: BotHomeWorkDraft; preview: BotHomeWorkPreview; override?: BotHomeWorkDraft };
 
-export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, eligible, disabled, profiles, onError, onOriginal, onSent }: {
+export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, attachments, eligible, disabled, profiles, onError, onOriginal, onSent }: {
   link: HostLink;
   bot?: StudioBot;
   sessionId: string | null;
   text: string;
   visibleText: string;
+  attachments?: string[];
   eligible: boolean;
   disabled: boolean;
   profiles: readonly ModelProfile[];
   onError?(message: string): void;
   onOriginal?(taskId: string): void;
-  onSent(): void;
+  onSent(receipt:BotWorkStartReceipt): void;
 }) {
-  const active = !!bot && !!sessionId && bot.homeSessionId === sessionId && !disabled;
-  const storageKey = "amo.botHomeWork." + sessionId;
+  const active = !!bot && !!sessionId && !disabled;
+  const main=bot?.homeSessionId===sessionId;
+  const images=JSON.stringify(attachments??[]);
+  const storageKey = "amo.botHomeWork." + sessionId + (sessionId===NEW_BOT_CONVERSATION ? "."+bot?.id : "");
   const request = useMemo((): BotHomeWorkDraft | undefined => {
     if (!active || !eligible || !sessionId || !text.trim() || text.length > 20_000) return;
-    const draft = { sessionId, text: text.trim() };
+    const draft = { sessionId, text: text.trim(),...(attachments?.length ? {attachments} : {}) };
     const saved = readStoredJson(storageKey) as BotHomeWorkDraft | undefined;
-    const operationId = saved?.sessionId === sessionId && saved.text === draft.text && !saved.workspaceId ? saved.operationId : crypto.randomUUID();
+    const operationId = saved?.sessionId === sessionId && saved.text === draft.text && !saved.workspaceId && JSON.stringify(saved.attachments??[])===images ? saved.operationId : crypto.randomUUID();
     return { ...draft, operationId, ...(saved?.operationId === operationId && typeof saved.useWorktree === "boolean" && { useWorktree: saved.useWorktree }) };
-  }, [active, eligible, sessionId, storageKey, text]);
+  }, [active, eligible, sessionId, storageKey, text, images, bot?.id]);
   const [latest, setLatest] = useState<Attempt>();
   const [pending, setPending] = useState<Attempt>();
   const [busy, setBusy] = useState(false);
+  const [checking,setChecking]=useState<string>();
+  const attemptId=useRef<string>(undefined);
+  const cancellable=useRef(false);
   const [error, setError] = useState("");
   const locked = useRef(false);
   const current = useRef(request);
@@ -46,8 +52,16 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const botId = bot?.id;
+  const cancelCheck=(requestId:string)=>{
+    if (!botId || attemptId.current!==requestId || !cancellable.current) return;
+    attemptId.current=undefined;
+    locked.current=false;
+    setBusy(false); setChecking(undefined);
+    // This key cancels inference only. No work request can have been sent at this point.
+    void call(link,"POST /api/bots/:id/home-work/cancel",{id:botId},{requestId}).catch(()=>{});
+  };
   useEffect(() => {
-    if (!request || !botId) return;
+    if (!request || !botId || !main || request.attachments) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       void call(link, "POST /api/bots/:id/home-work/preview", { id: botId }, request).then(preview => {
@@ -55,14 +69,13 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
       }).catch(() => { if (!cancelled) setLatest(undefined); });
     }, 220);
     return () => { clearTimeout(timer); cancelled = true; };
-  }, [botId, link, request, bot?.preferences, bot?.workspaceId, bot?.assignmentPolicy, bot?.profileId, bot?.permission]);
+  }, [botId, main, link, request, bot?.preferences, bot?.workspaceId, bot?.assignmentPolicy, bot?.profileId, bot?.permission]);
 
   function finish(attempt: Attempt, receipt: NonNullable<BotHomeWorkPreview["receipt"]>) {
-    const key = "amo.botHomeWork." + attempt.request.sessionId;
-    if ((readStoredJson(key) as BotHomeWorkDraft | undefined)?.operationId === attempt.request.operationId) writeStored(key, null);
+    if ((readStoredJson(storageKey) as BotHomeWorkDraft | undefined)?.operationId === attempt.request.operationId) writeStored(storageKey, null);
     if (!mounted.current || current.current !== attempt.request) return;
     setPending(undefined);
-    onSent();
+    onSent(receipt);
     if (receipt.status) showToast({ text: receipt.status, error: receipt.state === "failed" || receipt.state === "unknown" });
   }
 
@@ -81,7 +94,7 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
       if (fresh.revision !== attempt.preview.revision || chain?.outcome?.id !== selected.reopenResultId || !chain.followUp?.reopen ||
           !mounted.current || current.current !== attempt.request) throw new Error("原任务已变化或暂不能重开，草稿已保留。请核对原任务。");
       const response = await call(link, "POST /api/responsibility/:kind/:id/follow-up", scope, {
-        rootId: selected.taskId, revision: chain.followUp.revision, reopen: true, operationId: payload.operationId, text: payload.text,
+        rootId: selected.taskId, revision: chain.followUp.revision, reopen: true, operationId: payload.operationId, text: fresh.context??payload.text,
       });
       finish(attempt, { taskId: selected.taskId, repeated: false, state: "started", status: response.queued ? "追加要求已排队" : "已发给原任务负责人" });
       return;
@@ -90,7 +103,7 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
       ...payload, revision: attempt.preview.revision, action, ...(taskId ? { taskId } : {}),
       ...(attempt.preview.confirmation ? { confirm: true } : {}),
     });
-    if (action === "append" && !receipt.status && mounted.current && current.current === attempt.request) {
+    if (action === "append" && !receipt.status && !attempt.preview.conversationId && mounted.current && current.current === attempt.request) {
       const title = attempt.preview.candidates?.find(row => row.taskId === receipt.taskId)?.title;
       showToast({ key: "bot-append:" + attempt.request.sessionId, text: (receipt.state === "started" ? "已在原任务排队" : "已发送到原任务") + (title ? " · " + title : "") });
     }
@@ -101,7 +114,7 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
     if (!botId || locked.current || attempt.request !== current.current || !attempt.preview.execution) return;
     locked.current = true;
     setBusy(true); setError("");
-    const override = { ...attempt.request, useWorktree };
+    const override = { ...(attempt.override??attempt.request), useWorktree };
     // Show the choice immediately, but never send it with the previous location's revision.
     setPending({ ...attempt, preview: { ...attempt.preview, revision: undefined, execution: { ...attempt.preview.execution, useWorktree } } });
     try {
@@ -123,19 +136,28 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
     if (locked.current) return true;
     if (!request || !botId) return false;
     locked.current = true;
+    const requestId=crypto.randomUUID();
+    attemptId.current=requestId;
+    cancellable.current=true;
+    setChecking(requestId);
     setBusy(true); setError("");
     writeStoredJson(storageKey, request);
     try {
-      const preview = await call(link, "POST /api/bots/:id/home-work/preview", { id: botId }, request);
-      if (!mounted.current || current.current !== request) return true;
-      const attempt = { request, preview };
+      const preview = await call(link, "POST /api/bots/:id/home-work/resolve", { id: botId }, {...request,requestId});
+      if (!mounted.current || current.current !== request || attemptId.current!==requestId) return true;
+      cancellable.current=false;
+      setChecking(undefined);
+      const attempt = { request, preview, ...(preview.conversationId ? {override:{...request,conversationId:preview.conversationId}} : {}) };
       setLatest(attempt);
       if (preview.receipt) { finish(attempt, preview.receipt); return true; }
       // A stale destination must never turn a follow-up into a newly authorised task.
-      if (latest?.request === request && latest.preview.kind === "existing" && preview.kind !== "existing")
+      if (latest?.request === request && latest.preview.kind === "existing" && (preview.kind==="lead" || preview.kind==="execute"))
         throw new Error("原任务状态已变化，消息尚未发送。请核对原任务后再发送。");
       if (preview.kind === "chat") { writeStored(storageKey, null); return false; }
-      if (preview.kind === "existing" && preview.appendTaskId && latest?.request === request && latest.preview.revision === preview.revision)
+      if (preview.kind==="reply") await dispatch(attempt,"reply");
+      else if (preview.kind === "existing" && preview.appendTaskId && (preview.conversationId ?
+        (!latest?.preview.appendTaskId || latest.request!==request || latest.preview.appendTaskId===preview.appendTaskId) :
+        latest?.request === request && latest.preview.revision === preview.revision))
         await dispatch(attempt, "append", preview.appendTaskId);
       else if (!preview.confirmation && (preview.kind === "execute" || preview.kind === "lead")) await dispatch(attempt, preview.kind);
       else {
@@ -143,8 +165,14 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
         setPending(attempt);
       }
     } catch (err) {
-      if (mounted.current && current.current === request) onError?.(err instanceof Error ? err.message : String(err));
-    } finally { locked.current = false; if (mounted.current) setBusy(false); }
+      if (mounted.current && current.current === request && attemptId.current===requestId) onError?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (attemptId.current===requestId) {
+        attemptId.current=undefined;
+        locked.current=false;
+        if (mounted.current) { setBusy(false); setChecking(undefined); }
+      }
+    }
     return true;
   }
 
@@ -159,7 +187,7 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
       setError(message);
       if (!botId || action !== "append") return;
       try {
-        const preview = await call(link, "POST /api/bots/:id/home-work/preview", { id: botId }, attempt.request);
+        const preview = await call(link, "POST /api/bots/:id/home-work/preview", { id: botId }, attempt.override??attempt.request);
         if (!mounted.current || current.current !== attempt.request || preview.receipt || preview.revision === attempt.preview.revision) return;
         const refreshed = { request: attempt.request, preview: preview.kind === "existing" ? { ...preview, appendTaskId: undefined } : { kind: "existing" as const, candidates: [] } };
         setPending(refreshed);
@@ -173,7 +201,8 @@ export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, e
   const prepared = pending && pending.request === request ? pending : undefined;
   const preview = latest && latest.request === request ? latest.preview : undefined;
   const original = preview?.candidates?.find(row => row.taskId === preview.appendTaskId);
-  const hint = original ? <small className="bot-home-work-hint" role="status">{original.project} · 发送到原任务「{original.title}」</small>
+  const hint = busy && !pending ? <small className="bot-home-work-hint" role="status">{checking ? <>正在核对这条消息和前面的工作… <button type="button" className="link-btn" onClick={()=>cancelCheck(checking)}>取消发送</button></> : "正在发送…"}</small>
+    : original ? <small className="bot-home-work-hint" role="status">{original.project} · 发送到原任务「{original.title}」</small>
     : preview?.project && !preview.receipt && !preview.confirmation && (preview.kind === "execute" || preview.kind === "lead")
     ? <small className="bot-home-work-hint" role="status"><b>{preview.project.name}</b> · 发送后创建任务，{preview.kind === "lead" ? "由它带队分工" : "由它独立执行"}{preview.execution && (preview.execution.useWorktree ? " · 按当前提交开工作树（Git 项目）" : " · 原目录，含未提交改动")}{preview.fileAccess && " · " + preview.fileAccess}
       <button type="button" className="link-btn" disabled={busy} onClick={() => { setError(""); setPending(latest); }}>更改工作目录</button></small>
@@ -211,7 +240,7 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
   // 等 Modal 记住打开前的焦点，再把回车留给安全的取消操作。
   useEffect(() => { cancel.current?.focus({ preventScroll: true }); }, []);
   const single = plan.candidates?.length===1 ? plan.candidates[0] : undefined;
-  const [original, setOriginal] = useState(plan.appendTaskId ?? (single && !error ? single.taskId : ""));
+  const [original, setOriginal] = useState(plan.appendTaskId ?? (single && !plan.duplicateTitle && !error ? single.taskId : ""));
   const [query, setQuery] = useState("");
   const choices = (plan.candidates ?? []).filter(row => [row.title, row.project, row.taskId].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const groups = [...new Set(choices.map(row => row.workspaceId))];
@@ -247,6 +276,7 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
       <div className="bot-home-work-message">
         <span>{plan.kind === "existing" ? "追加内容" : "任务内容"}</span>
         <blockquote>{visibleText.trim()}</blockquote>
+        {plan.context && <details open><summary>这次沿用的要求</summary><p className="bot-home-context">{plan.context}</p></details>}
       </div>
       {plan.project && <HomeWorkDetails base={base} plan={plan} busy={busy} changeLocation={changeLocation} />}
       {plan.kind === "project" && <p>项目不明确或超出工作范围，尚未开工。请核对项目名单，并在消息里写明已授权项目的完整名称或编号。</p>}
@@ -308,7 +338,7 @@ function HomeWorkDetails({ base, plan, busy, changeLocation }: { base?: { label:
       </div>
       <div>
         <dt><Repeat2 size={16} aria-hidden="true" />后续授权</dt>
-        <dd>{plan.confirmation ? "确认后，若权限和执行位置不变，本项目的同类任务将直接开工。" : "此权限和执行位置已获授权。"}<span>可在「工作范围」撤销授权。</span></dd>
+        <dd>{plan.once ? "只授权本次工作，不改变后续开工设置。" : <>{plan.confirmation ? "确认后，若权限和执行位置不变，本项目的同类任务将直接开工。" : "此权限和执行位置已获授权。"}<span>可在「工作范围」撤销授权。</span></>}</dd>
       </div>
     </>}
   </dl>;

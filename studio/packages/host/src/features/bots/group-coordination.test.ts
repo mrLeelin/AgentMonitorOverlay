@@ -84,6 +84,19 @@ function projectGroup() {
   return {...env,project,file,message,send};
 }
 
+it("answers casual project chat directly with its context, without inviting specialists or creating work",async()=>{
+  const {runtime,store,send,posts,project,a}=projectGroup();
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("你觉得哪一回合最慢？")
+    .mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("那就先聊开局的等待时间。");
+  await send("one","这战斗节奏有点慢");
+  expect(await send("two","第一回合吧","one")).toBe("那就先聊开局的等待时间。");
+  const input=JSON.parse(model.mock.calls.at(-1)![0].text);
+  expect(input.上下文).toEqual([{本人:"这战斗节奏有点慢",回复:"你觉得哪一回合最慢？"}]);
+  expect(input.候选成员).toBeUndefined();
+  expect(posts().every(p=>p.targetIds.length===1 && p.targetIds[0]===a.id)).toBe(true);
+  expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
+});
+
 it("answers a named read-only directory check from real paths and keeps the original scope through two natural follow-ups",async()=>{
   const {host,runtime,store,group,posts,project,file,message,send} = projectGroup();
   const before = readdirSync(project.path,{recursive:true});
@@ -220,6 +233,16 @@ it("keeps the inspection schema closed and never promotes evidence to an approve
   expect(await send("follow","继续","list")).toContain("没有可直接采用");
   expect(JSON.stringify(model.mock.calls)).not.toContain("不应进入模型的内容");
   expect(posts().find(p=>p.id==="follow")?.coordination?.resolution).toBe("blocked");
+  expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
+});
+
+it("rejects working-file names supplied only by the model or a previous reply",async()=>{
+  const {send,runtime,store,project}=projectGroup();
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("建议查看 Other.ts。")
+    .mockResolvedValueOnce('{"action":"inspect","query":{"kind":"git","workingFiles":["Other.ts"]}}');
+  await send("reply","小夏，你有什么建议？");
+  expect(await send("file","请查 Entry.ts 是否有改动","reply")).toContain("未能在本人消息中核对指定文件");
+  expect(model).toHaveBeenCalledTimes(3);
   expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
 });
 

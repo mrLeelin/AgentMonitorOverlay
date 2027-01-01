@@ -5,9 +5,10 @@ import type { BotGroup, BotGroupPost, GroupWorkBoard, StudioBot } from "@amo-stu
 import { project } from "../support/bot-lead-local.js";
 import { launchStudio } from "../support/studio.js";
 
-test("one-click handoff keeps the lead inside the explicitly addressed pair",async()=>{
+test("automatic handoff keeps the lead inside the explicitly addressed pair",async()=>{
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({
-    kind:"text",text:lastUserText.includes("意图判断")?'{"action":"assign","changesAllowed":true}':"仅模拟接单",
+    kind:"text",text:lastUserText.includes("意图判断")?'{"action":"assign","changesAllowed":true,"kind":"lead"}':
+      lastUserText.includes("交办核对")?'{"action":"assign","kind":"lead","member":1,"changesAllowed":true,"evidence":"只由你们两人更新首页文案"}':"仅模拟接单",
   })});
   try {
     const w=await project(studio,"TeamFixture");
@@ -19,14 +20,13 @@ test("one-click handoff keeps the lead inside the explicitly addressed pair",asy
     const input=room.getByRole("textbox",{name:"团队消息"});
     await input.fill("@甲方 @乙方 只由你们两人更新首页文案，任选一位负责，不要交给其他人。");
     await input.press("Enter");
-    await expect(room.getByTestId("bot-group-post").first()).toContainText("已回复");
+    await expect(room.getByTestId("bot-group-post").first().locator(".gw-card")).toBeVisible({timeout:15000});
     const API="/api/bot-groups/"+group.id;
     const posts=await studio.api<BotGroupPost[]>("GET",API+"/posts");
     expect(posts.find(p=>!p.rootPostId)?.targetIds.sort()).toEqual([a.id,b.id].sort());
     const start=room.getByRole("button",{name:/确认开工/});
     const cards=async()=>(await studio.api<GroupWorkBoard>("GET",API+"/work")).cards;
-    await expect(start).toBeEnabled();
-    await start.click();
+    await expect(start).toHaveCount(0);
     await expect.poll(async()=>(await cards()).length,{timeout:15000}).toBe(1);
     expect([a.id,b.id]).toContain((await cards())[0]?.ownerId);
   } finally {await studio.close();}
@@ -62,16 +62,16 @@ test("a new directory request after changing the group default reads the newly s
   } finally {await studio.close();}
 });
 
-test("a natural confirmation of pending work retains the request without opening another task",async()=>{
+test("a natural confirmation after automatic dispatch keeps the original task without another launch",async()=>{
   const topic="请为当前项目补齐新建界面的文案。";
   const follow="确认，就按刚才说的做。";
   const prompts:string[]=[];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
     if(lastUserText.includes("意图判断")) {
       prompts.push(lastUserText);
-      return {kind:"text",text:prompts.length===1?'{"action":"assign","changesAllowed":true}':'{"action":"approve","changesAllowed":true}'};
+      return {kind:"text",text:prompts.length===1?'{"action":"assign","changesAllowed":true,"kind":"lead"}':'{"action":"approve","changesAllowed":true}'};
     }
-    return {kind:"text",text:"模拟回复"};
+    return {kind:"text",text:lastUserText.includes("交办核对")?JSON.stringify({action:"assign",kind:"lead",member:1,changesAllowed:true,evidence:topic}):"模拟回复"};
   }});
   try {
     const w=await project(studio,"DraftFixture");
@@ -83,15 +83,15 @@ test("a natural confirmation of pending work retains the request without opening
     await input.fill(topic);
     await input.press("Enter");
     const start=room.getByRole("button",{name:/确认开工/});
-    await expect(start).toBeVisible();
+    await expect(room.locator(".bot-group-timeline .gw-card")).toHaveCount(1,{timeout:15000});
+    await expect(start).toHaveCount(0);
     await input.fill(follow);
     await input.press("Enter");
     await expect(room.getByTestId("bot-group-post").nth(1)).toContainText("已回复");
     expect.soft(prompts.at(-1)).toContain(topic);
     const board=await studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work");
-    expect(board.cards).toHaveLength(0);
-    await expect(start).toHaveCount(1);
-    await start.click();
+    expect(board.cards).toHaveLength(1);
+    await expect(start).toHaveCount(0);
     await expect.poll(async()=>(await studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work")).cards.map(card=>card.title),
       {timeout:15000}).toEqual([topic]);
   } finally {await studio.close();}

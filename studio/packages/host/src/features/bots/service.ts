@@ -1,10 +1,10 @@
 import { contactFromRequest, personalChatContact, rememberContact } from "../../store/responsibility.js";
 import { assignmentFingerprint, validateMaterials } from "./assignment.js";
 import { modelExecution, sessionExecutionMode, TASK_EXECUTION_CHOICES } from "@amo-studio/protocol";
-import { readExecutionPolicy } from "../../store/execution-policy.js";
+import { bumpTaskExecutionEpoch, readExecutionPolicy } from "../../store/execution-policy.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { BotLessonDecision } from "@amo-studio/protocol";
+import type { BotLessonDecision, BotRemovalPreview } from "@amo-studio/protocol";
 import { isDeepStrictEqual } from "node:util";
 import { supportsFast, acceptsBotMessages, activeWorkSession, botCanSeeProject, hasFormalReview, botWorkLoads, DEFAULT_BOT_PREFERENCES, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotLesson, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task, type TaskResult } from "@amo-studio/protocol";
 import { autoIntakeRules } from "./auto-intake.js";
@@ -13,6 +13,7 @@ import { boundedText, DISABLED_FEATURES_KEY, handoffReference, HostError, isRemo
 import { pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { botExcerpt, groupHistory, type GroupContext } from "./message-context.js";
 import { groupAskId, GroupCoordinations, parseCoordination } from "./group-coordination.js";
+import type { ContinueGroupWork, StartGroupWork } from "../botdata/group-dispatch.js";
 import { availableTeam, chooseChair } from "./group-organizer.js";
 import { latestGroupTopic, type GroupPostInput } from "@amo-studio/protocol";
 import { groupScope, parseGroupPolicy } from "./group-policy.js";
@@ -43,6 +44,7 @@ import { clearBotMemorySources, directMemoryText, organizeBotMemory } from "./me
 import { BotSuggestions, clue, patrolClues, patrolIndex } from "./suggestions.js";
 import { BotItems } from "./items.js";
 import { BotWork } from "./work.js";
+import { ChatCompletion } from "./chat-completion.js";
 import { appendLines, BotLessons, lessonConflicts, lessonKey, lessonLines, localDay, noteKeys, reviseNote } from "../botdata/lessons.js";
 import { BotDeliveryStats, deliveryMembers, deliveryTotals } from "./stats.js";
 import { BotTopicProposals } from "./proposals.js";
@@ -150,13 +152,19 @@ function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
 
 export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | "duty" | "data"> {
   private readonly coordinations = new GroupCoordinations(this.host, this);
+  readonly completion=new ChatCompletion(this.host,this);
+  startGroupWork?: StartGroupWork;
+  continueGroupWork?: ContinueGroupWork;
+  personalWorkRoute?: (botId:Id,sessionId:Id,taskId:Id)=>{sessionId:Id;revision:string}|undefined;
+  sendTaskReply?: (botId:Id,work:{rootId:Id;operationId:Id;revision:string;text:string},
+    source:{attachments:Id[];chatReply:{sessionId:Id;requestId:Id;stamp:string}})=>Promise<{queued:boolean}>;
   readonly chatRetention = new ChatRetention(this.host, this);
   currentWorkAccepted: (task: Task, result: TaskResult, tasks: Task[]) => boolean = () => false;
   readonly work = new BotWork(this, {
     workflow: this.host,
     notify: item => this.publish({ type: "item.appended", item }),
     profile: id => this.requireProfile(id),
-    append: (sessionId, input, beforeDispatch) => this.f.sessions.sendMessage(sessionId, input.text, input.attachments, [], { fromPerson: true, purpose: "work", beforeDispatch }),
+    append: (sessionId, input, beforeDispatch, responsibilityFollowUp) => this.f.sessions.sendMessage(sessionId, input.text, input.attachments, [], { fromPerson: true, purpose: "work", beforeDispatch, responsibilityFollowUp }),
     imageAvailable: id => this.imageAvailable(id),
     latest: id => this.f.tasks.latestDelivery(id),
     accepted: (task, result, tasks) => this.currentWorkAccepted(task, result, tasks),
@@ -1133,24 +1141,47 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     return this.bot(botId);
   }
 
-  remove(id: Id): Promise<{ ok: true }> {
+  removalPreview(id: Id): BotRemovalPreview {
+    const bot = this.bot(id), leads = new BotLeadStore(this.store);
+    const tasks = this.store.listTasks().filter(t => !t.remote && !t.archivedAt && !t.botId);
+    const held = tasks.filter(t => t.holderBot?.id === id);
+    const switching = tasks.some(t => t.holderSwitch && t.holderSwitch.state !== "failed" &&
+      (t.holderBot?.id === id || t.holderSwitch.to?.id === id)) ||
+      leads.upgrades().some(op => op.upgrade?.botId === id || held.some(t => t.id === op.taskId));
+    const busy = (taskId: Id) => this.f.tasks.hasStartingSession(taskId) || this.store.listSessions({ taskId }).some(s =>
+      !s.archivedAt && (this.chatHasWork(s) || this.runtime.hasPendingDispatch?.(s.id) || this.runtime.hasBackgroundWork?.(s.id, s.runtime)));
+    const cards = held.map(t => ({ id: t.id, title: t.title, lead: !!t.lead, column: t.column,
+      topic: t.topicId ? this.store.getTopic(t.topicId)?.title : undefined, busy: busy(t.id) }))
+      .filter(card => card.column !== "done" || card.busy);
+    const blocked = hasOpenBotOrders(this.store, id) ? "还有未归档的猩球工单。请先换任或归档工单。" :
+      switching ? "有任务正在交接，请等交接结束或先取消交接。" :
+      bot.taskId && busy(bot.taskId) ? "这个 Bot 还有运行或排队的消息，请处理完再删除。" :
+      cards.some(c => c.busy) ? "有任务正在运行或排队，请先暂停、转交或等待结束。" : undefined;
+    // Confirm exactly the assignments the person saw, including a replacement back to the same Bot.
+    const revision = createHash("sha256").update(JSON.stringify([id, bot.name, cards,
+      held.map(t => [t.id, t.holderGeneration, t.managerTaskId, t.topicId, t.workspaceId])])).digest("hex");
+    return { cards, revision, blocked };
+  }
+
+  remove(id: Id, revision?: unknown): Promise<{ ok: true }> {
     return this.serial(id, async () => {
       const bot = this.findBot(id);
       if (!bot) return { ok: true };
       const leads = new BotLeadStore(this.store);
-      const taskIds = new Set([
-        ...leads.currentTerms().filter((term) => term.botId === id).map((term) => term.taskId),
-        ...leads.upgrades().filter((entry) => entry.upgrade?.botId === id && entry.taskId).map((entry) => entry.taskId!),
-      ]);
-      const appointments = [...taskIds].map((taskId) => this.store.getTask(taskId)).filter((task): task is Task => !!task && !task.archivedAt && !(task.topicId && this.store.getTopic(task.topicId)?.archivedAt));
-      if (appointments.length) throw new HostError("conflict", `「${bot.name}」还负责 ${appointments.map((task) => `「${task.title}」`).join("、")}。请先到任务卡换任、取消交接或归档。`);
-      if (hasOpenBotOrders(this.store, id)) {
-        throw new HostError("conflict", `「${bot.name}」还有未归档的猩球工单。请先换任或归档工单。`);
+      const preview = this.removalPreview(id);
+      if (preview.blocked) throw new HostError("conflict", preview.blocked);
+      if (revision === undefined && preview.cards.length) throw new HostError("conflict", `「${bot.name}」还负责 ${preview.cards.length} 张任务卡，请先换任或确认保留任务。`);
+      if (revision !== undefined && revision !== preview.revision) throw new HostError("conflict", "任务归属或状态已变化，请重新核对后再删除。");
+      const affected = this.store.listTasks().filter(t => !t.remote && t.holderBot?.id === id);
+      const managers = new Map<Id, string[]>();
+      for (const t of affected) {
+        if (!t.managerTaskId || t.archivedAt || t.column === "done") continue;
+        const titles = managers.get(t.managerTaskId) ?? [];
+        titles.push(t.title);
+        managers.set(t.managerTaskId, titles);
       }
-      const sessions = bot.taskId ? this.store.listSessions({ taskId: bot.taskId }) : [];
-      if (sessions.some((session) => this.chatHasWork(session))) throw new HostError("conflict", "这个 Bot 还有运行或排队的消息，请处理完再删除。");
       const groups = this.groups().filter((group) => group.memberIds.includes(id));
-      removeBotFiles(this.store, id, () => this.store.transaction(() => {
+      removeBotFiles(this.store, id, () => this.host.transaction(() => {
         // Keep the identity required by persisted replies and the read-only ownership of its historical chats.
         this.store.db.prepare("UPDATE studio_bots SET name_key = ?, data = ?, home_session_id = NULL WHERE id = ?")
           .run(`\u0000${id}`, JSON.stringify({ name: bot.name, enabled: false, deletedAt: new Date().toISOString() }), id);
@@ -1163,6 +1194,19 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         this.lessons.clear(id);
         this.stats.clear(id);
         this.topicProposals.clear(id);
+        for (const task of affected) {
+          bumpTaskExecutionEpoch(this.store, task.id);
+          const term = task.lead && leads.currentTerm(task.id);
+          if (term && term.botId === id && task.column !== "done") leads.setRunState(term.termId, "paused", "原负责人已删除，请更换负责机器人。");
+          this.publish({ type: "task.upserted", task: this.store.getTask(task.id)! });
+        }
+        for (const [manager, titles] of managers) {
+          const sessionId = leads.currentTerm(manager)?.sessionId ?? this.store.listSessions({ taskId: manager })
+            .find(s => s.kind === "main" && !s.parentId && !s.archivedAt && !s.holderRetired)?.id;
+          if (!sessionId || this.store.getSession(sessionId)?.archivedAt) continue;
+          this.publish({ type: "item.appended", item: this.store.appendItem({ id: newId("i-holder"), sessionId, type: "notice",
+            level: "warning", message: `下属任务的原负责人已删除，交付记录已保留。请核对验收或安排接手：${titles.join("、")}。`, createdAt: new Date().toISOString() }) });
+        }
         const update = this.store.db.prepare("UPDATE studio_bot_groups SET data = ? WHERE id = ?");
         for (const group of groups) {
           const next: BotGroup = { ...group, memberIds: group.memberIds.filter((member) => member !== id) };
@@ -1381,7 +1425,11 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           mode !== "discuss" || (natural.topicId !== null && typeof natural.topicId !== "string") ||
           natural.defaultWorkspaceId !== undefined && natural.defaultWorkspaceId !== (group.policy.workspaceId ?? null)))
           throw new HostError("conflict","项目或开工规则已变化，请核对后重新发送。");
-        const autoRequest = { mode, targets: targetIds, ...(natural ? {natural:{mode:natural.mode,topicId:natural.topicId}} : {}) };
+        const automatic=natural?.autoDispatch===true;
+        if (automatic && (natural.mode!=="direct" || natural.defaultWorkspaceId===undefined))
+          throw new HostError("conflict","请核对本群的默认项目和自动开工规则。");
+        const autoRequest = { mode, targets: targetIds, ...(natural ? {natural:{mode:natural.mode,topicId:natural.topicId,
+          ...(automatic ? {autoDispatch:true as const,defaultWorkspaceId:natural.defaultWorkspaceId} : {})}} : {}) };
         if (previous) {
           if (old?.group_id !== groupId || previous.text !== text || !isDeepStrictEqual(previous.autoRequest, autoRequest))
             throw new HostError("conflict", "消息编号已用于另一条群消息。");
@@ -1402,7 +1450,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           ...(scope && group.policy ? {defaultWorkspaceId:group.policy.workspaceId ?? null} : {}),
           ...(natural ? {rule:natural.mode, priorId:natural.topicId} : {}) };
         const root = { ...record, coordination };
-        this.coordinations.start(groupId, root, images);
+        this.coordinations.start(groupId, root, images, automatic);
         return this.readPost(groupId, root, true);
       }
       if (previous?.autoRequest) throw new HostError("conflict", "消息编号已用于自动讨论。");
@@ -1626,7 +1674,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     this.coordinations.stop(groupId, post.coordination.rootId);
   }
 
-  stopCoordinations() { this.coordinations.shutdown(); }
+  stopCoordinations() { this.coordinations.shutdown(); this.work.stopResolutions(); this.completion.stop(); }
 
   stopGroupReply(groupId: Id, postId: Id, botId: Id): Promise<{ ok: true }> {
     return this.serial(botId, async () => {
@@ -1808,6 +1856,10 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     return { row, original, project, stamp };
   }
 
+  validateChatMaterials(project:Workspace, input:{text:string;attachments?:string[]}, session:Session) {
+    return validateMaterials(project,input,this.requireProfile(session.profileId),session.options.model,id=>this.imageAvailable(id));
+  }
+
   private checkChatReply(request: SavedRequest, session: Session) {
     if (!request.inReplyTo) return;
     const { stamp, project } = this.chatReplyOrigin(request.sourceSessionId!, request.inReplyTo);
@@ -1816,7 +1868,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         !acceptsBotMessages(bot) || !this.localPeerTask(session.taskId) || session.writer !== "workbench" || session.archivedAt || session.holderRetired ||
         (request.destination === "home" ? bot.homeSessionId !== session.id : request.destination === "new" || request.destination.sessionId !== session.id) ||
         !isCommon(project) && !botCanSeeProject(bot, project)) throw new HostError("conflict", "收件人或原聊天已变化，未发送。");
-    validateMaterials(project, request, this.requireProfile(session.profileId), session.options.model, id => this.imageAvailable(id));
+    this.validateChatMaterials(project,request,session);
   }
 
   /** A peer grant must still be valid when the durable inbox actually starts the receiving turn. */
@@ -2053,6 +2105,11 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
     const sent = await this.request(id, { id: raw.id, text: raw.text, attachments: raw.attachments, destination: "new" }, false, undefined, undefined, origin);
     if (sent.sessionId && this.store.getItem(chatMessageId(sent.id))) return this.requireSession(sent.sessionId);
     throw new HostError("conflict", sent.result ?? "这条消息未能开启聊天，请重试。");
+  }
+
+  // The first message goes to the worker only. Sending it to this session too would run the job twice.
+  startCommissionChat(id:Id,title:string) {
+    return this.serial(id,()=>this.startChat(this.bot(id),title.slice(0,50)));
   }
 
   async request(id: Id, raw: Record<string, unknown>, reportToSource = false, group?: GroupRequest, planningWorkspace?: Id, direct: false | DirectOrigin = false, peer?: BotPeerRequest, duty: boolean | PatrolRef = false, reply?: { requestId: Id; stamp: string; validate(): void }): Promise<BotRequest> {
@@ -2321,6 +2378,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
           event.type === "bots.changed" || event.type === "bot-lead.changed" || event.type === "settings.updated" || event.type === "data.purged") this.work.schedule();
       if (event.type === "item.appended" || event.type === "item.updated") {
         const item = event.item;
+        this.completion.settled(item);
         this.notifyForItem(item);
         if (item.type === "user" && !item.delivery && item.raw?.itemId && item.id.startsWith("bot-request:")) {
           const request = this.getRequest(item.id.slice("bot-request:".length));
@@ -2328,6 +2386,7 @@ export class BotsFeature extends Feature<"attachments" | "tasks" | "sessions" | 
         }
       }
       if (event.type !== "session.upserted") return;
+      this.completion.changed(event.session);
       const rows = this.store.db.prepare("SELECT * FROM studio_bot_requests WHERE session_id = ? AND json_extract(data, '$.status') = 'queued'").all(event.session.id) as unknown as RequestRow[];
       for (const row of rows) this.status(readRequest(row));
     });

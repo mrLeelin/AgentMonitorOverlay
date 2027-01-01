@@ -50,6 +50,28 @@ export function groupTopicHistory(posts: readonly BotGroupPost[], workspaceId: s
   return rounds.reverse();
 }
 
+/** Rebuild a clarified follow-up from contiguous personal messages. Do not forward the chair's question. */
+export function groupSupplement(posts:readonly BotGroupPost[],post:BotGroupPost) {
+  const {supplementStartId,priorId,defaultWorkspaceId}=post.coordination??{};
+  const workspaceId=post.scope?.workspaceId;
+  const index=posts.indexOf(post);
+  if (index<0 || !workspaceId) return;
+  let chain=[post];
+  if (supplementStartId) {
+    const rounds=groupTopicHistory(posts.slice(index+1),workspaceId);
+    const start=rounds.findIndex(r=>r.rootId===supplementStartId);
+    if (start<0 || rounds.at(-1)?.rootId!==priorId) return;
+    const prior=rounds.slice(start).map(r=>posts.find(p=>p.id===r.rootId)!);
+    if (prior.some(p=>!p.coordination?.clarification || p.coordination.resolution!=="blocked" || p.coordination.rule!=="direct" ||
+        p.coordination.defaultWorkspaceId!==defaultWorkspaceId)) return;
+    chain=[...prior,post];
+  }
+  const attachments=[...new Set(chain.flatMap(p=>p.images?.map(i=>i.id??"")??[]))];
+  const text=chain.map(p=>p.text).join("\n\n");
+  if (attachments.length>10 || attachments.includes("") || text.length>6000) return;
+  return {chain,text,attachments};
+}
+
 /** Reconstruct the same contiguous conversation at confirmation, including intervening user constraints. */
 export function groupApprovalRounds(posts:readonly BotGroupPost[],root:BotGroupPost,workspaceId:string) {
   const prior = groupTopicHistory(posts.slice(posts.indexOf(root)+1),workspaceId);

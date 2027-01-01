@@ -6,7 +6,8 @@ import { launchStudio, screenshot } from "../support/studio.js";
 test("group settings, isolated discussion and deletion without an independent library", async () => {
   test.setTimeout(120_000);
   const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => ({ kind:"text", text:lastUserText.includes("意图判断") ?
-    lastUserText.includes("生成测试报告文件")?'{"action":"assign","changesAllowed":true}':'{"action":"discuss"}' :
+    lastUserText.includes("生成测试报告文件")?'{"action":"assign","changesAllowed":true,"kind":"lead"}':'{"action":"discuss"}' :
+    lastUserText.includes("交办核对")?'{"action":"assign","kind":"lead","member":1,"changesAllowed":true,"evidence":"核对免费抽卡的重置逻辑并生成测试报告文件"}':
     lastUserText.includes("装备掉落")?"请核对掉落表和保底条件。":"需要同时核对跨天重连和重复领取。" }) });
   const { app, page } = studio;
   try {
@@ -132,20 +133,18 @@ test("group settings, isolated discussion and deletion without an independent li
     await message.fill("核对免费抽卡的重置逻辑并生成测试报告文件");
     await expect(room.getByRole("button",{name:"直接交办"})).toHaveCount(0);
     await send.click();
-    await room.getByRole("button",{name:/确认开工/}).click();
+    await expect(room.getByRole("button",{name:/确认开工/})).toHaveCount(0);
     await expect.poll(async()=>(await cards()).cards.length).toBe(1);
     expect((await cards()).cards[0]).toMatchObject({workspaceId:w.id,ownerId:p.id});
     await screenshot(app,"studio","bot-group-projects/direct",page);
+    const rows=(await posts()).length;
     await message.fill("核对免费抽卡的重置逻辑并生成测试报告文件");
     await send.click();
     const retry=room.getByRole("button",{name:/确认开工/});
-    await expect(retry).toBeVisible();
-    const rows=(await posts()).length;
-    await retry.click();
     await expect(page.getByText(/同名任务/)).toBeVisible();
-    expect((await posts()).length).toBe(rows);
+    expect((await posts()).length).toBe(rows+2);
     expect((await cards()).cards).toHaveLength(1);
-    await expect(retry).toBeEnabled();
+    await expect(retry).toHaveCount(0);
     await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click({button:"right"});
     await page.getByRole("menu",{name:"团队操作"}).getByRole("menuitem",{name:/删除团队/}).click();
     await deletion.getByRole("button",{name:"删除"}).click();

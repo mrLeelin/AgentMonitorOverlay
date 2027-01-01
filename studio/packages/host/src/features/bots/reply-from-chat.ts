@@ -1,12 +1,10 @@
 import { acceptsBotMessages, botCanSeeProject, isCommon, type BotReplyReceipt, type Id } from "@amo-studio/protocol";
 import { boundedText, HostError } from "../../core/shared.js";
-import type { HostService } from "../../service.js";
-import { followUp } from "../responsibility/follow-up.js";
-import { ResponsibilitySnapshot } from "../responsibility/service.js";
+import type { FeatureHost } from "../../core/feature.js";
 import { validateMaterials } from "./assignment.js";
 
 /** Resolve the quoted request and the recipient independently, from host records. No implicit new task or checkout. */
-export async function replyFromChat(host: HostService, botId: Id, raw: Record<string, unknown>): Promise<BotReplyReceipt> {
+export async function replyFromChat(host: FeatureHost<"bots">, botId: Id, raw: Record<string, unknown>): Promise<BotReplyReceipt> {
   const sessionId = boundedText(raw.sessionId, "发起会话", 200);
   const requestId = boundedText(raw.requestId, "引用来源", 200);
   const operationId = boundedText(raw.operationId, "发送编号", 64);
@@ -23,14 +21,13 @@ export async function replyFromChat(host: HostService, botId: Id, raw: Record<st
   const available = (id: Id) => host.bots.imageAvailable(id);
   if (target.kind === "task") {
     const taskId = boundedText(target.taskId, "任务编号", 200);
-    const chain = new ResponsibilitySnapshot(host).view("bot", botId).chains.find(c => c.rootId === taskId);
-    const route = chain?.followUp;
-    if (!chain || chain.contact.kind !== "bot" || chain.contact.sessionId !== sessionId || !route || route.reopen || route.revision !== target.revision) throw denied();
+    const route=host.bots.personalWorkRoute?.(botId,sessionId,taskId);
+    if (!route || route.revision!==target.revision || !host.bots.sendTaskReply) throw denied();
     const receiver = host.requireSession(route.sessionId);
     const workspace = host.requireLiveWorkspace(receiver.workspaceId);
     if (!isCommon(project) && workspace.id !== project.id && raw.quote) throw new HostError("read_only", "不能把项目内的回复跨项目转交。");
     validateMaterials(workspace, { text, attachments }, host.requireProfile(receiver.profileId), receiver.options.model, available);
-    const receipt = await followUp(host, "bot", botId, { rootId: taskId, operationId, revision: route.revision, reopen: false, text }, { attachments, chatReply: { sessionId, requestId, stamp } });
+    const receipt=await host.bots.sendTaskReply(botId,{rootId:taskId,operationId,revision:route.revision,text},{attachments,chatReply:{sessionId,requestId,stamp}});
     return { taskId, sessionId: receiver.id, queued: receipt.queued };
   }
   const id = target.kind === "original" ? row.botId : boundedText(target.botId, "收件机器人", 200);

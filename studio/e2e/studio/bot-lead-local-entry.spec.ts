@@ -305,7 +305,7 @@ test("a running ordinary task waits for its turn before upgrading the same forma
   expect(term.handoff).toContain(originalCwd);
   expect(term.handoff).toContain(initial.session.id);
   expect(readFileSync(join(originalCwd, "draft.txt"), "utf8")).toBe("uncommitted fixture");
-  await page.getByRole("button", { name: "在专题画布定位", exact: true }).click();
+  await page.getByTitle("在专题画布定位", { exact: true }).click();
   await expect(canvasCard(page, title)).toHaveClass(/selected/);
   const canvas = await own.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
   expect(canvas.nodes.filter((node) => node.kind === "task").map((node) => node.taskId)).toEqual([parent.taskId, upgraded.id]);

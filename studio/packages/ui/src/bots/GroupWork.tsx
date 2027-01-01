@@ -6,6 +6,9 @@ import type { BotGroupPost, GroupWorkBoard, GroupWorkCard, GroupWorkDraft, Group
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Mark } from "../chat/pickers.js";
+import { Markdown } from "../lib/markdown.js";
+import { FileLinks, viewFile } from "../files/FileLinks.js";
+import { showError } from "../lib/toast.js";
 import { effortLabel } from "../lib/choices.js";
 import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { useSettings } from "../settings/useSettings.js";
@@ -44,7 +47,9 @@ export function useGroupWork(link: HostLink, id: string, picker: boolean) {
       if (!picker && !cards?.length) return false;
       if (e.type === "item.updated" || e.type === "item.appended") {
         const item = e.item;
-        if (item.type === "user") return !!cards?.some(c => c.sessionId === item.sessionId);
+        if (item.type === "user" || item.type==="turn" || item.type==="agent" && !item.streaming && item.phase!=="commentary") {
+          if (cards?.some(c=>c.sessionId===item.sessionId)) return true;
+        }
         // Streamed command output doesn't change the card. Refresh at tool boundaries only.
         if (item.type !== "turn" && (item.type !== "tool" || e.type === "item.updated" && item.status === "running")) return false;
         return !!cards?.some(c => c.work.live?.sessionId === item.sessionId || c.steps?.some(s => s.live?.sessionId === item.sessionId));
@@ -81,6 +86,13 @@ export function GroupReview({ link, task, tasks, profiles, project, onOpen, onCl
     profiles={profiles} onOpenTask={onOpen} onClose={onClose}/>;
 }
 
+export function GroupOpeningReply({link,card}:{link:HostLink;card:GroupWorkCard}) {
+  return <div className="gw-answer"><FileLinks link={link} workspaceId={card.workspaceId} sessionId={card.sessionId} cwd={card.openingCwd}
+    onPreview={target=>viewFile(target,card.workspaceId,card.sessionId)} onError={showError}>
+    <Markdown source={card.openingReply!}/>
+  </FileLinks></div>;
+}
+
 export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, composing }: { card: GroupWorkCard; bots: readonly StudioBot[]; composing: boolean; link: HostLink; onReload(): void;
   onOpen(id: string, session?: string): void; onAppend?(card: GroupWorkCard): void }) {
   const { work, receipt } = card;
@@ -102,7 +114,7 @@ export function GroupCard({ card, bots, link, onReload, onOpen, onAppend, compos
         {shared && <>{card.ownerId && <span className="gw-meta-chip">主控</span>}<span className="gw-team-count">共 {count} 个机器人</span></>}
         {!card.steps?.length && (progressOf(work)?.total ?? 0) > 1 && <WorkProgress card={work}/>}
       </div>
-      {detail && <p>{detail}</p>}
+      {card.openingReply ? <GroupOpeningReply link={link} card={card}/> : detail && <p>{detail}</p>}
       {live && <ActivityLine live={live} current={live === work.live ? work.plan?.current : undefined}/>}
       {single ? <button className="gw-single-step" type="button" onClick={() => onOpen(single.taskId)}>
         {!card.ownerId && single.ownerId && <Person bots={bots} id={single.ownerId} name={single.owner}/>}

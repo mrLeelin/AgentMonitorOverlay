@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
-import { answer, type AmoTool, type McpCaller, type ToolContext } from "../../mcp/tool-kit.js";
+import { answer, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
+import type { InternalPluginManager } from "../../plugins/manager.js";
+import type { BotsFeature } from "./service.js";
 import { personalChatContact } from "../../store/responsibility.js";
 import type { Store } from "../../store/store.js";
 import { isBotHome } from "../botdata/data.js";
@@ -22,7 +24,7 @@ const receipts = new WeakMap<Store,Map<string,Receipt>>();
 const revision = (doc:MemoryDocument) => createHash("sha256").update(JSON.stringify(doc)).digest("hex");
 const pageSize = 600;
 
-export function memoryTools(service: ToolContext["service"], caller: McpCaller | null): AmoTool[] {
+export function memoryTools(service: {store:Store;bots:Pick<BotsFeature,"work"|"bot">;internalPlugins:Pick<InternalPluginManager,"enabled"|"guard">}, caller: McpCaller | null): AmoTool[] {
   const store = service.store;
   if (!service.internalPlugins.enabled("memory") || caller && !isBotHome(store,caller.sessionId)) return [];
   const valid = service.internalPlugins.guard(["memory"]);

@@ -195,6 +195,6 @@ it("ignores lessons of a delivery no live Bot submitted and drops a removed Bot'
   expect(host.bots.lessons.list(bot.id)).toEqual([]);
   host.bots.acceptedLessons(task, result(task.id, { general: "会随 Bot 删掉" }));
   expect(host.bots.lessons.list(bot.id)).toHaveLength(1);
-  await host.bots.remove(bot.id);
+  await host.bots.remove(bot.id, host.bots.removalPreview(bot.id).revision);
   expect(store.getKv(`bots.lessons:${bot.id}`)).toBeUndefined();
 });

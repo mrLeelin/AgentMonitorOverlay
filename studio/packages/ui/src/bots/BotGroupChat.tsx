@@ -1,4 +1,4 @@
-import { acceptsBotMessages, groupSendDecision, latestGroupTopic } from "@amo-studio/protocol";
+import { acceptsBotMessages, groupSendDecision, groupSupplement, latestGroupTopic } from "@amo-studio/protocol";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BotGroup, BotGroupPost, BotRequest, GroupPostInput, GroupWorkCard, GroupWorkDraft, GroupWorkReceipt, StateSnapshot, StudioBot } from "@amo-studio/protocol";
 import { mentionSpans, splitMentionRefs } from "../attach/mentions.js";
@@ -14,7 +14,7 @@ import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Markdown } from "../lib/markdown.js";
 import { READ_HERE_EVENT } from "../lib/scrollPin.js";
-import { GroupCard, GroupFollowUp, GroupWorkDialog, useGroupWork, type GroupSelection } from "./GroupWork.js";
+import { GroupCard, GroupFollowUp, GroupOpeningReply, GroupWorkDialog, useGroupWork, type GroupSelection } from "./GroupWork.js";
 import { showError, showToast } from "../lib/toast.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotGroupComposer, type BotGroupComposerHandle } from "./BotGroupComposer.js";
@@ -174,6 +174,8 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
       if (stickToBottom.current) area.scrollTop = area.scrollHeight;
     });
     observer.observe(area);
+    const timeline=area.querySelector(".bot-group-timeline");
+    if (timeline) observer.observe(timeline);
     const stay = () => { stickToBottom.current = false; };
     area.addEventListener(READ_HERE_EVENT, stay);
     return () => {
@@ -253,14 +255,27 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
                 const summary = stages.find(p => p.coordination?.stage === "summary");
                 const linked = cards.filter(card => card.sources.some(s => s.postId === summary?.id || s.postId === rootId));
                 const resolution = root?.coordination?.resolution;
+                const prior = (resolution==="progress" || resolution==="revision") && root?.coordination?.progressRootId;
+                const related = prior && cards.find(c=>c.workspaceId===root?.scope?.workspaceId && c.sources.some(s=>s.postId===prior));
+                const reviewed=resolution==="revision" && related && root && deliveries.rows.findLast(r=>r.taskId===related.taskId && r.createdAt<=root.createdAt);
+                const revision=reviewed && reviewed.latest && reviewed.pendingReview && reviewed;
+                const supplement=revision && root && groupSupplement(posts,root);
+                const localProgress = !prior ? undefined : !related ? "暂时看不到这项工作的进展，可能已归档或不在当前可见范围内。" :
+                  resolution==="revision" ? !reviewed || revision ? undefined : reviewed.state==="returned" ?
+                    `第 ${reviewed.version} 版已退回原负责人修改。` : `第 ${reviewed.version} 版已结束，请查看最新交付。` :
+                  related.openingReply ? <GroupOpeningReply link={link} card={related}/> :
+                  related.work.decision?.question || related.work.evidence?.summary || related.work.plan?.current ||
+                  related.work.latestNote?.text || groupCardStatus(related).status;
                 const assignment = resolution === "assign" || resolution === "approve";
                 return <article key={rootId} id={"gp-"+rootId} className="bot-group-message" data-testid="bot-group-post">
                   {root && <div className="bot-group-user"><GroupBubble link={link} post={root} members={root.scope?.invite?.direct ? bots.filter(bot => root.targetIds.includes(bot.id)) : members} />
                     <time dateTime={root.createdAt}>{hours.format(new Date(root.createdAt))}</time></div>}
-                  {!(assignment && linked.length) && <GroupCoordination link={link} groupId={group.id} root={root ?? post} members={root?.scope?.invite?bots:members} stages={stages} reload={reload}
+                  {!((assignment || resolution==="dispatch") && linked.length) && <GroupCoordination link={link} groupId={group.id} root={root ?? post} members={root?.scope?.invite?bots:members} stages={stages} reload={reload}
+                    localProgress={localProgress}
                     projectTools={root?.scope && !resolution ? {...postTools,root,original:posts.find(p=>p.id===root.scope?.invite?.postId)} : undefined}
                     onAdopt={root && !root.scope?.invite && !linked.length && workEnabled && !follow ? select : undefined}
                     onContinue={root && !root.scope?.invite && workEnabled && !follow ? (text, ids) => composer.current?.continueDiscussion(text, ids,root.scope?.workspaceId) : undefined}/>}
+                  {revision && supplement && workEnabled && deliveries.cards.find(c=>c.id===revision.id)?.returnDraft?.(supplement.text,supplement.attachments)}
                   {assignment && root === topic && !root?.coordination?.stopped && workEnabled && !linked.length && summary?.replies.some(r=>r.status==="completed") &&
                     (pending ? <button className="btn-primary small" type="button" disabled={starting} onClick={()=>void startWork(pending)}>
                       {starting ? "正在开工…" : "确认开工 · " + targetProject?.name}</button> :

@@ -74,6 +74,9 @@ export type GroupWorkStep = Pick<BotWorkCard, "taskId" | "title" | "ownerId" | "
 };
 
 export interface GroupWorkCard extends GroupWorkTarget {
+  /** Local display only. Never part of a post or model history. */
+  openingReply?: string;
+  openingCwd?: string;
   sources: GroupWorkSource[];
   receipt: GroupWorkReceipt;
   work: BotWorkCard;
