@@ -1,10 +1,11 @@
+import { launchFocusApproval } from "../support/focus-approval.js";
 import { expect, test, type Page } from "@playwright/test";
 import type { Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 2026-10-21: a Claude session that ended its turn while its background subagents still run is 进行中, not 完成待审核
 // (Focus had called it finished — and the robot come out — each time the session took a moment's turn); its running
-// subagents fold to「▸ N」 (方案 D). A task pinned in Focus stays on top in one line, its detail open only while it
+// subagents stay inside the task. A task pinned in Focus stays on top in one line, its detail open only while it
 // waits for the person (10-22). Opened to deal with it
 // (from Focus, or from the board), a long reply offers 「按 ↑ 回到本轮回复开始」.
 
@@ -50,12 +51,9 @@ test("Focus keeps nested duty sessions visible through idle starters", async () 
   await expect(running).toHaveText("运行中 1");
   await expect(working.locator(".focus-title")).toHaveText(task.title);
   await expect(working.getByTestId("focus-status-word")).toHaveText("等待");
-  await expect(toggle).toHaveText("▸ 1");
+  await expect(toggle).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
   await screenshot(app, "studio", "focus-duty-collapsed", focus, "focus");
-  await toggle.click();
-  await expect(rows.locator(".focus-sub-name")).toHaveText(["跟踪工单至验收结束"]);
-  await expect(rows.getByLabel("委派会话")).toHaveCount(1);
-  await screenshot(app, "studio", "focus-duty-expanded", focus, "focus");
   await working.getByTestId("focus-pin").click();
   const pinned = focus.getByTestId("focus-pinned");
   await expect(pinned).toContainText(task.title);
@@ -66,28 +64,27 @@ test("Focus keeps nested duty sessions visible through idle starters", async () 
   await expect(running).toHaveText("运行中 1");
   await expect(pinned.locator(".focus-title")).toHaveText(task.title);
   await expect(pinned.getByTestId("focus-status-word")).toHaveText("等待");
-  await expect(toggle).toHaveText("▾ 2");
-  await expect(rows.locator(".focus-sub-name")).toHaveText(["复查工单状态", "跟踪工单至验收结束"]);
-  await expect(rows.getByLabel("委派会话")).toHaveCount(2);
+  await expect(toggle).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
   await screenshot(app, "studio", "focus-duty-pinned", focus, "focus");
   const closed = focus.waitForEvent("close");
   await page.getByRole("button", { name: "更多工具", exact: true }).click();
   await page.getByRole("button", { name: /^Focus/ }).click();
   await closed;
   const reopened = await openFocus(studio);
-  await expect(reopened.getByTestId("focus-pinned").getByTestId("focus-subs-toggle")).toHaveText("▾ 2");
+  await expect(reopened.getByTestId("focus-pinned").getByTestId("focus-subs-toggle")).toHaveCount(0);
   await reopened.getByTestId("focus-pin").click();
   await expect(reopened.getByTestId("focus-working-entry")).toHaveCount(1);
-  await reopened.getByTestId("focus-sub-row").filter({ hasText: "跟踪工单至验收结束" }).click();
+  await reopened.getByTestId("focus-working-entry").locator(".focus-row").click();
   await expect(page.getByTestId("task-title")).toHaveText(task.title);
-  await expect(page.locator('[data-testid="session-row"][aria-current="true"]')).toContainText("跟踪工单至验收结束");
+  await expect(page.locator('[data-testid="session-row"][aria-current="true"]')).toContainText(task.title);
   state.sessions = state.sessions.map(s => s.taskId === task.id ? { ...s, status: "idle" } : s);
   await reopened.reload();
   await expect(reopened.getByTestId("focus-running")).toHaveText("· 运行中 0");
   await expect(reopened.getByTestId("focus-working-entry")).toHaveCount(0);
 });
 
-test("Focus: waiting for its subagents is 进行中 with ▸ N, finished once they end; a pinned task stays on top, open", async () => {
+test("Focus: waiting for its subagents is 进行中 at the top level, finished once they end; a pinned task stays on top, open", async () => {
   studio = await launchStudio();
   const { app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
@@ -100,7 +97,7 @@ test("Focus: waiting for its subagents is 进行中 with ▸ N, finished once th
     firstSession: { profileId: "claude-mock", text: "[[spawn-bg: watcher: [[shell: ping -n 20 127.0.0.1]]]]", options: { permission: "bypassPermissions" } },
   });
   const working = focus.getByTestId("focus-working-entry");
-  await expect(working).toHaveAttribute("data-waiting-subs", "true", { timeout: 60_000 });
+  await expect(working).toContainText("等子 agent", { timeout: 60_000 });
   await expect(working).toContainText("调查方案");
   await expect(working).toContainText("等子 agent");
   const running = focus.getByTestId("focus-running");
@@ -112,12 +109,8 @@ test("Focus: waiting for its subagents is 进行中 with ▸ N, finished once th
   await expect(focus.getByTestId("focus-bot")).toHaveCount(0);
 
   const toggle = working.getByTestId("focus-subs-toggle");
-  await expect(toggle).toHaveText("▸ 1");
-  await toggle.click();
-  await expect(toggle).toHaveText("▾ 1");
-  const sub = focus.getByTestId("focus-sub-row");
-  await expect(sub).toContainText("watcher");
-  await expect(sub).toContainText("已跑");
+  await expect(toggle).toHaveCount(0);
+  await expect(focus.getByTestId("focus-sub-row")).toHaveCount(0);
   await screenshot(app, "stage-18", "S18-focus-subagents", focus, "focus");
 
   // 置顶 while it works: on top in one line, no longer under 进行中 (10-22).
@@ -148,7 +141,7 @@ test("Focus: waiting for its subagents is 进行中 with ▸ N, finished once th
 });
 
 test("Focus: a pinned task opens its detail only while it waits for an approval (10-22)", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const focus = await openFocus(studio);
   const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", {

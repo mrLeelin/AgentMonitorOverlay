@@ -19,10 +19,10 @@ export function showResponsibilityMembers(ids: string[]) {
 }
 
 export const viewingResponsibility = (taskId: string) => Array.from(visible).some(members => members.has(taskId));
-let pending: { kind: string; id: Id; sessionId?: Id; root: Id; at: number } | undefined;
+let pending: { kind: string; id: Id; sessionId?: Id; root: Id; requestId?: Id; at: number } | undefined;
 
 /** Re-read the contact at click time. A long-lived notification may predate a transfer or a group deletion. */
-export async function openResponsibility(link: HostLink, taskId: Id, state: Pick<StateSnapshot, "sessions">, bots: readonly StudioBot[], setView: (view: View) => void) {
+export async function openResponsibility(link: HostLink, taskId: Id, state: Pick<StateSnapshot, "sessions">, bots: readonly StudioBot[], setView: (view: View) => void, requestId?: Id) {
   const { chains } = await call(link, "GET /api/responsibility/:kind/:id", { kind: "task", id: taskId });
   // An ordinary task can also be the contact for separate collaboration roots. Inbox priority must not retarget a click.
   const chain = chains.find(c => c.nodes.some(n => n.id === taskId)) ?? chains[0];
@@ -32,7 +32,7 @@ export async function openResponsibility(link: HostLink, taskId: Id, state: Pick
     // An already mounted chat can handle this click only when it is the intended conversation.
     // Group and order entries each have their own id, including when several orders share one bot.
     const sessionId = view.kind === "task" && (entry.kind === "bot" || entry.kind === "task") ? view.sessionId : undefined;
-    pending = { kind: entry.kind, id: entry.id, sessionId, root: rootId, at: Date.now() };
+    pending = { kind: entry.kind, id: entry.id, sessionId, root: rootId, requestId, at: Date.now() };
     window.dispatchEvent(new Event(event));
     if (pending) setView(view);
   };
@@ -48,12 +48,13 @@ export async function openResponsibility(link: HostLink, taskId: Id, state: Pick
   show({ kind: "task", id: rootId }, { kind: "task", taskId: rootId, sessionId: chain.nodes[0]?.sessionId, nav: Date.now() });
 }
 
-export function watchResponsibility(kind: string, id: string, show: (root: Id) => void, sessionId?: Id) {
+export function watchResponsibility(kind: string, id: string, show: (root: Id, requestId?: Id) => void, sessionId?: Id) {
   const receive = () => {
     if (!pending || pending.kind !== kind || pending.id !== id || pending.sessionId && pending.sessionId !== sessionId || Date.now() - pending.at > 15000) return;
-    const { root } = pending;
+    const { root, requestId } = pending;
     pending = undefined;
-    show(root);
+    if (requestId) show(root, requestId);
+    else show(root);
   };
   receive();
   window.addEventListener(event, receive);

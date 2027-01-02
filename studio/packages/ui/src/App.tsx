@@ -297,7 +297,7 @@ export function App() {
   const viewNow = useRef(view);
   viewNow.current = view;
   const [stationRequest, setStationRequest] = useState<string>();
-  const [responsibilityRequest, setResponsibilityRequest] = useState<string>();
+  const [responsibilityRequest, setResponsibilityRequest] = useState<{ taskId: string; requestId?: string }>();
   useEffect(() => {
     // 从独立窗口回来时，本机工位可能还在远程桌面或待处理列表后面，等 BotActions 挂载后再打开。
     if (!stationRequest || remote || computers.inbox || host.kind !== "ready") return;
@@ -309,14 +309,14 @@ export function App() {
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
-      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, botId, responsibility }) => {
+      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, botId, responsibility, requestId }) => {
         closeModalsForNavigation();
         // 设置和快速新任务使用独立的遮罩，不在 Modal 栈里。
         dismissSettings();
         setQuickOpen(false);
         if (taskId && responsibility) {
           computers.choose("");
-          setResponsibilityRequest(taskId);
+          setResponsibilityRequest({ taskId, requestId });
           return;
         }
         if (botId) {
@@ -361,9 +361,9 @@ export function App() {
   }, [ready, view, scope]);
 
   const readyTask = ready && view.kind === "task" ? ready.tasks.find((t) => t.id === view.taskId) : undefined;
-  const goToResponsibility = (taskId: string) => {
+  const goToResponsibility = (taskId: string, requestId?: string) => {
     if (host.kind !== "ready") return;
-    void openResponsibility(host.link, taskId, host.state, availableBots, setView).catch(() => {
+    void openResponsibility(host.link, taskId, host.state, availableBots, setView, requestId).catch(() => {
       setView({ kind: "task", taskId, nav: Date.now() });
       showToast({ text: "原交办入口暂不可用，已打开任务。", error: true });
     });
@@ -371,7 +371,7 @@ export function App() {
   useEffect(() => {
     if (!responsibilityRequest || remote || computers.inbox || host.kind !== "ready") return;
     setResponsibilityRequest(undefined);
-    goToResponsibility(responsibilityRequest);
+    goToResponsibility(responsibilityRequest.taskId, responsibilityRequest.requestId);
   }, [responsibilityRequest, remote, computers.inbox, host.kind]);
   const activeTaskBranch = useGitBranch(host.kind === "ready" ? host.link : NO_LINK, readyTask && !readyTask.remote ? readyTask.workspaceId : null);
   useSessionNotifications(

@@ -1,3 +1,4 @@
+import { chatScript } from "../support/chat-tools.js";
 import { test, expect } from "@playwright/test";
 import type { BotRequest, Session, StudioBot, ResponsibilityView, TaskResult } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
@@ -112,7 +113,7 @@ test("returns the reviewed independent version with one image to its original se
 test("a reply stays in its real conversation, can instead be quoted to the selected existing task and never opens a new job", async () => {
   test.setTimeout(110000);
   const studio = await launchStudio({ taskSidebar: false, mockScript: input => ({ kind: "text", text:
-    input.lastUserText.includes('"单聊意图":true') ? '{"action":"chat"}' : input.lastUserText.includes("请举一个布局例子") ? "例如，把筛选放在列表上方，右侧只留新建按钮。" :
+    input.lastUserText.includes("请举一个布局例子") ? "例如，把筛选放在列表上方，右侧只留新建按钮。" :
     input.lastUserText.includes("咨询入口布局") ? "建议把**搜索框**放在列表上方，右侧只保留常用操作。" : "已记录需要核对的入口。" }) });
   try {
     const { page, app } = studio, ws = await project(studio, "设计工作台");
@@ -259,14 +260,12 @@ test("explicit memory saves once through the selected bot's model tool and quote
 test("continuing a reviewed job remains a deliberate choice, with no fallback to the only unrelated candidate", async () => {
   const extra="再补充一下每个目录的用途", choice="资源仓库里的目录说明那张。";
   const question="你想补充目录说明，还是责任链界面？";
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const m=text.startsWith("{") ? JSON.parse(text) : undefined;
-    if (!m?.单聊意图) return {kind:"text",text:"已收到。"};
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(()=>true,m=>{
     const answer=m.本人===extra ? {action:"clarify",question} : m.本人===choice && m.上下文.at(-1)?.回复===question ?
       {action:"append",job:m.近期交办.find((job:{标题:string})=>job.标题.startsWith("核对项目目录")).编号,round:m.上下文.length,changesAllowed:true} :
-      {action:"assign",kind:"lead",changesAllowed:false,useWorktree:false};
-    return {kind:"text",text:JSON.stringify(answer)};
-  }});
+      {action:"assign",kind:"lead",changesAllowed:false,useWorktree:false,confirmFirst:true};
+    return answer;
+  })});
   try {
     const { page, app } = studio, ws = await project(studio, "资源仓库");
     const bot = await createBot(studio, ws, "松果");
@@ -285,7 +284,7 @@ test("continuing a reviewed job remains a deliberate choice, with no fallback to
     await input.fill(extra);
     await input.press("Enter");
     const modal=page.locator(".bot-home-work-dialog");
-    await expect(page.getByTestId("bot-conversation-reply")).toContainText(question);
+    await expect(page.getByTestId("msg-agent").filter({hasText:question})).toBeVisible();
     await expect(modal).toHaveCount(0);
     expect((await items(studio,worker.id)).some(i=>i.type==="user" && i.text.includes(extra))).toBe(false);
     await screenshot(app,"studio","rc-1230/continue",page);
@@ -301,6 +300,7 @@ test("continuing a reviewed job remains a deliberate choice, with no fallback to
     await expect(page.getByText(/已发送到原任务 · 核对项目目录/)).toHaveCount(0);
     await screenshot(app, "studio", "rc-1230/confirm-project", page);
     await modal.getByRole("button", { name: "取消" }).click();
-    await expect(input).toContainText("只读检查");
+    await expect(input).toHaveText("");
+    await expect(page.getByTestId("msg-user").filter({hasText:"只读检查"})).toHaveCount(1);
   } finally { await studio.close(); }
 });

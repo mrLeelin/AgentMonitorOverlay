@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ModelProfile, ResponsibilityAction, ResponsibilityNode, ResponsibilityReply } from "@amo-studio/protocol";
 import { modelBadge } from "../lib/task-models.js";
 import { TaskModelPill } from "../lib/TaskModels.js";
@@ -19,7 +19,8 @@ export function ResponsibilityActor({ node, profiles }: { node: ResponsibilityNo
   </span>;
 }
 
-export function ResponsibilityRequestCard({ link, scope, action, node, profiles, reload, onClose, onOpen, onOperation, autoFocus }: {
+export function ResponsibilityRequestCard({ link, scope, action, node, profiles, reload, onClose, onOpen, onOperation, autoFocus, highlighted }: {
+  highlighted?: boolean;
   autoFocus?: boolean;
   profiles: readonly ModelProfile[];
   link: HostLink; scope: { kind: string; id: string }; action: ResponsibilityAction; node: ResponsibilityNode;
@@ -27,6 +28,10 @@ export function ResponsibilityRequestCard({ link, scope, action, node, profiles,
   onOperation(id: string, state: "running" | "finished" | "failed", error?: string): void;
 }) {
   const { request, taskId, revision } = action;
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (highlighted) card.current?.scrollIntoView({ block: "center" });
+  }, [highlighted, revision]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -52,7 +57,7 @@ export function ResponsibilityRequestCard({ link, scope, action, node, profiles,
     } finally { reload(); }
   };
   const submit = (response: ResponsibilityReply) => { void send(response).catch(() => undefined); };
-  return <article className="rc-request">
+  return <article ref={card} className="rc-request" aria-current={highlighted || undefined} style={highlighted ? { outline: "2px solid var(--primary)", outlineOffset: 2 } : undefined}>
     <div className="rc-sender">
       <ResponsibilityActor node={action.model ? { ...node, model: action.model } : node} profiles={profiles}/>
       <span className="rc-request-source" title={node.title}>{node.project} / {node.title}</span>

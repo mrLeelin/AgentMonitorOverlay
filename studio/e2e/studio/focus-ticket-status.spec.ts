@@ -61,7 +61,7 @@ test("Focus 和工作台刷新同一工单的头像、验收提醒及开关状�
   }
 });
 
-test("猩球提问发出后 Focus 提醒一次，转回本人答复时重新提醒，恢复执行后清除", async () => {
+test("猩球提问只在需要本人答复时计入待办，等待发起人时保留工单状态", async () => {
   const studio = await launchStudio();
   try {
     const { page, app, api } = studio;
@@ -87,9 +87,10 @@ test("猩球提问发出后 Focus 提醒一次，转回本人答复时重新提�
       const image = row.locator(".bot-avatar img");
       await expect(image).toHaveAttribute("src", new RegExp(`/${avatar}-[^/]+[.]svg$`));
       await expect.poll(() => image.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-      await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
-      await expect.poll(badge).toBe(1);
-      await expect(focus.getByTestId("focus-panel")).toHaveClass(/alerting/);
+      const mine = !job.awaitingRequester;
+      await expect(focus.getByTestId("focus-needs")).toHaveText(mine ? "需要你 1" : "没有待处理");
+      await expect.poll(badge).toBe(mine ? 1 : 0);
+      await expect(focus.getByTestId("focus-panel")).toHaveClass(mine ? /alerting/ : /^(?!.*alerting)/);
     };
     await check("需求助手 · #28", "A1", "等发起人回复", "已发猩球，等发起人回复 · 确认范围");
     await screenshot(app, "studio", "focus-awaiting-requester", focus, "focus");
@@ -111,7 +112,7 @@ test("猩球提问发出后 Focus 提醒一次，转回本人答复时重新提�
     await check("验收助手 · #73", "B1", "等发起人回复", "已发猩球，等发起人回复 · 授权检查");
     job = { ...job, state: "executing", awaitingRequester: false };
     await api("POST", "/api/workspaces", { path: studio.workspace("Answered") });
-    await expect(focus.getByTestId("focus-plane-bot")).toHaveCount(0);
+    await expect(focus.getByTestId("focus-plane-bot")).toContainText("进行中");
     await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理");
     await expect.poll(badge).toBe(0);
   } finally {

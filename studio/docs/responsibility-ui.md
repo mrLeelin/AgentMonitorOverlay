@@ -20,6 +20,12 @@
 
 入口路由由 [App.tsx](../packages/ui/src/App.tsx) 和 [task/responsibilityNavigation.ts](../packages/ui/src/task/responsibilityNavigation.ts) 协调。任务页按工单、机器人、普通任务的顺序确定入口身份。**交办入口**保留最初来源，**目前联系**指现在接收提醒的位置，**直属主控**负责验收下级交付。三者可能不同。
 
+### Focus 浮窗
+
+普通任务和总主控按任务显示。机器人聊天、团队和工单各按当前联系入口合并，工单沿用自己的编号。持卡人、协作机器人和子会话不另占一行。转交后重新定位，入口失效时保留原任务入口。旧的下级置顶也跟随顶端显示。
+
+运行中按独立工作计数，同一次机器人接力的多个步骤只算一次。「需要你」和任务栏角标逐项统计本人请求，包括建卡前的团队确认和已交付版本的补验。等待外部发起人只显示状态。未读聊天和交付版本另计。点击多待办行仅展开请求，选中后打开对应会话或责任链。个人授权仍在原有权限范围内处理。
+
 ## 2. 责任链面板
 
 主组件 [task/ResponsibilityHub.tsx](../packages/ui/src/task/ResponsibilityHub.tsx)，窗口和分栏由 [task/ResponsibilityDialog.tsx](../packages/ui/src/task/ResponsibilityDialog.tsx) 管理。标题栏可切换「上方关系图」和「左侧分工树」，两种布局共用当前选中项和工作草稿。详情区较窄时改用「交付速览」「流转时间线」两个页签，各区块按当前工作状态出现。

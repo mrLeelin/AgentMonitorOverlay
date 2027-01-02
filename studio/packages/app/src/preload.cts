@@ -210,10 +210,10 @@ electron.contextBridge.exposeInMainWorld("amo", {
     return () => electron.ipcRenderer.removeListener("outside:available",listen);
   },
   dockBotDesktop: (action: "left" | "right" | "fold" | "expand"): Promise<void> => electron.ipcRenderer.invoke("amo:dock-bot-desktop", action),
-  openInWorkbench: (target: { taskId?: string; sessionId?: string; show?: boolean; passage?: Passage; topicId?: string; calloutId?: string; botId?: string; responsibility?: boolean }): Promise<void> =>
+  openInWorkbench: (target: { taskId?: string; sessionId?: string; show?: boolean; passage?: Passage; topicId?: string; calloutId?: string; botId?: string; responsibility?: boolean; requestId?: string }): Promise<void> =>
     electron.ipcRenderer.invoke("amo:open-in-workbench", target),
-  onNavigate: (cb: (target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; botId?: string; responsibility?: boolean }) => void): (() => void) => {
-    const listener = (_event: unknown, target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; botId?: string; responsibility?: boolean }) => cb(target);
+  onNavigate: (cb: (target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; botId?: string; responsibility?: boolean; requestId?: string }) => void): (() => void) => {
+    const listener = (_event: unknown, target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; botId?: string; responsibility?: boolean; requestId?: string }) => cb(target);
     electron.ipcRenderer.on("amo:navigate", listener);
     return () => electron.ipcRenderer.removeListener("amo:navigate", listener);
   },

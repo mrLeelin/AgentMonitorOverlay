@@ -41,10 +41,10 @@ export interface HistoryRow {
 }
 
 /** The records as rows, one per task (or per session outside tasks), newest first. */
-export function historyRows(list: readonly FocusRecord[], max = HISTORY_ROWS): HistoryRow[] {
+export function historyRows(list: readonly FocusRecord[], max = HISTORY_ROWS, owner?: (record: FocusRecord) => string): HistoryRow[] {
   const groups = new Map<string, FocusRecord[]>();
   for (const r of [...list].sort((x, y) => y.at.localeCompare(x.at))) {
-    const key = r.taskId ? `t:${r.taskId}` : `s:${r.sessionId}`;
+    const key = owner?.(r) ?? (r.taskId ? `t:${r.taskId}` : `s:${r.sessionId}`);
     const g = groups.get(key);
     if (g) g.push(r);
     else groups.set(key, [r]);

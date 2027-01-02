@@ -17,7 +17,7 @@ import { RESULTS_KEY } from "../../store/task-results.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
 import { ResponsibilitySnapshot, respondAtEntry } from "./service.js";
-import { requestHistory, responsibilitySignals } from "./requests.js";
+import { focusRequests, requestHistory, responsibilitySignals } from "./requests.js";
 import { followUp } from "./follow-up.js";
 
 const profiles: ModelProfile[] = [{ id: "local", label: "本机模拟", runtime: "codex", provider: null, model: "mock" }];
@@ -150,6 +150,13 @@ it("routes each pending item once, including nonblocking questions, excluding in
   issue("user", { sessionId: lead.id, taskId: root.id });
   const chain = view("bot", bot.id)[0]!;
   const signals = responsibilitySignals(store);
+  const focus = focusRequests(store);
+  expect(focus.map(r => r.kind)).toEqual(["approval","question"]);
+  expect(new Set(focus.map(r => r.version)).size).toBe(2);
+  expect(JSON.stringify(focus)).not.toContain("更新任务清单");
+  expect(new ResponsibilitySnapshot(host).focusContacts()).toContainEqual(expect.objectContaining({
+    rootId:root.id, contact:expect.objectContaining({kind:"bot",id:bot.id}),
+  }));
   expect(signals).toEqual(expect.arrayContaining([{ taskId: worker.id, sessionId: session.id, kind: "approval" }, { taskId: worker.id, sessionId: session.id, kind: "question" }]));
   expect(JSON.stringify(signals)).not.toContain("更新任务清单");
   expect(chain.nodes.map(n => n.title)).toEqual(["大厅总控", "入场主控", "图集"]);
@@ -237,6 +244,26 @@ it("uses the existing operation handler, skips retired patch requests and keeps 
 
 const checks = [{ criterion: "原始要求", status: "verified" as const, detail: "通过" }];
 
+it("pins a version page to the original task and refuses stale offsets when a delivery changes", async () => {
+  const chat=await host.bots.home(bot.id);
+  rememberContact(store,root.id,{kind:"bot",id:bot.id,sessionId:chat.id});
+  const lead=await host.tasks.addSession(root.id,{profileId:"local"});
+  store.appendItem({type:"user",id:"pages",sessionId:chat.id,fromPerson:true,text:"核对各版",createdAt:now()});
+  const reports=Array.from({length:21},(_,i)=>({taskId:root.id,managerTaskId:null,id:"v"+(i+1),sessionId:lead.id,summary:"方案"+i,
+    verification:"已复查",state:"returned",createdAt:now(),submittedByBotId:bot.id,withdrawn:i===20,deliveryBody:"![原图](original.png)"}));
+  store.setKv(RESULTS_KEY+root.id,JSON.stringify(reports));
+  const tool=amoToolsFor(host,{sessionId:chat.id}).find(t=>t.name==="bot_work_find")!;
+  const read=(args={})=>tool.run({taskId:root.id,versions:true,...args});
+  const page=JSON.parse((await read()).content[0]!.text);
+  expect(page.versions).toHaveLength(20);
+  expect(page.versions[0]).toMatchObject({resultId:"v21",withdrawn:true,imagesAvailable:false});
+  const next={revision:page.revision,offset:page.nextOffset};
+  expect(JSON.parse((await read(next)).content[0]!.text).versions).toMatchObject([{resultId:"v1",latest:false}]);
+  expect((await read({offset:20})).isError).toBe(true);
+  store.setKv(RESULTS_KEY+root.id,JSON.stringify(reports.slice(1)));
+  expect((await read(next)).isError).toBe(true);
+});
+
 it("projects only the root's dated deliveries to the live chat and counts its review separately from approvals", async () => {
   const chat = await host.bots.home(bot.id);
   rememberContact(store, root.id, { kind: "bot", id: bot.id, sessionId: chat.id });
@@ -254,6 +281,17 @@ it("projects only the root's dated deliveries to the live chat and counts its re
   pending();
   const snapshot = () => new ResponsibilitySnapshot(host);
   const rows = snapshot().deliveries("bot", bot.id);
+  store.appendItem({type:"user",id:"list-versions",sessionId:chat.id,fromPerson:true,text:"查上版",createdAt:now()});
+  const versions = async (extra={}) => {
+    const tool=amoToolsFor(host,{sessionId:chat.id}).find(t=>t.name==="bot_work_find")!;
+    const reply=await tool.run({versions:true,taskId:root.id,...extra});
+    expect(reply.isError,reply.content[0]!.text).toBeFalsy();
+    return JSON.parse(reply.content[0]!.text);
+  };
+  const page=await versions();
+  expect(page.versions).toMatchObject([{resultId:"current",version:2,imagesAvailable:true},{resultId:"past",version:1,imagesAvailable:false}]);
+  expect(JSON.stringify(page)).not.toMatch(/仅详情可见|其他工作树|不应返回|cwd|sessionId|old.png|card \(1\)/);
+  expect((await versions({resultId:"past"})).versions).toEqual([page.versions[1]]);
   expect(rows).toMatchObject([
     { id: "past", latest: false, state: "returned", version: 1 },
     { id: "current", latest: true, version: 2, workspaceId: ws.id, cwd: folder, turnItemId: "turn-2", sessionId: lead.id, pendingReview: true,
@@ -269,6 +307,7 @@ it("projects only the root's dated deliveries to the live chat and counts its re
   const transfer = view("task", root.id)[0]!.transfer!;
   snapshot().transfer(root.id, transfer.revision, { kind: "task", id: root.id }, "本人处理");
   expect(snapshot().deliveries("bot", bot.id)).toEqual([]);
+  expect((await versions()).versions).toEqual([]);
   expect(snapshot().deliveryImages("bot", bot.id, "current")).toEqual([]);
   expect(snapshot().deliveryImages("task", root.id, "current")).toHaveLength(1);
   expect(snapshot().deliveries("task", root.id)).toHaveLength(2);

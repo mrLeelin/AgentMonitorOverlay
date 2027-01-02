@@ -244,7 +244,7 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
           id:p.id,text:p.text.slice(0,6000),createdAt:p.createdAt,author:p.author?.botName,
           replies:(p.coordination ? history.filter(s=>s.coordination?.rootId===p.id).reverse() : [p]).flatMap(stage=>stage.replies.map(r=>({
             postId:stage.id,botId:r.botId,botName:r.botName,status:r.status,
-            result:!can("source") && (p.coordination?.resolution==="inspection" || p.coordination?.resolution==="directories")
+            result:!can("source") && (p.coordination?.resolution==="inspection" || p.coordination?.resolution==="directories" || !!p.coordination?.operation || !!p.coordination?.projectEvidence)
               ? "项目资料请在授权设备上查看。" : r.result?.slice(0,3000),
           }))),
         }));

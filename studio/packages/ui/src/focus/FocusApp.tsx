@@ -1,44 +1,39 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { type DecisionRequest, type ResourceQueueEntry, type Session, type Task } from "@amo-studio/protocol";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { type DecisionRequest, type Session } from "@amo-studio/protocol";
 import { BotAvatar, BotGroupAvatar } from "../bots/BotAvatar.js";
-import { botChatName, groupMembers, unreadBotHomes, useBots } from "../bots/roster.js";
+import { botChatName, groupMembers } from "../bots/roster.js";
 import { openGroupFromFocus, useGroupInbox } from "../bots/groupInbox.js";
 import { useHostState } from "../host/useHostState.js";
 import { useBotReminders } from "./botReminders.js";
-import { useGorillaAttention } from "./gorillaAttention.js";
+import { useFocusInbox } from "./useFocusInbox.js";
+import { focusOwners, type Owner } from "./owners.js";
+import { OwnerRow, type OwnerRowData, type FocusItem } from "./OwnerRow.js";
 import { jumpToGorilla } from "../platforms/gorilla/navigation.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
-import { endedOf, hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
-import { decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
+import { endedOf, hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent } from "../lib/sessionSeen.js";
+import { decisionAudienceLabel } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 import { planeBotArchiveReason, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
-import { usePendingProposals } from "../planning/ProposalsPanel.js";
-import { useTaskPlans } from "../taskplans/TaskPlans.js";
-import { RelayCard, useRelays } from "../relays/Relays.js";
-import { useWaitingQuestionList } from "../canvas/useCallouts.js";
-import { workflowRoots } from "../canvas/useTaskFlow.js";
+import { RelayCard } from "../relays/Relays.js";
 import { useSettings } from "../settings/useSettings.js";
-import { automationAccess } from "../bots/automationAccess.js";
-import { workbenchEntries } from "../shell/entries.js";
-import { ANGRY_AFTER_MS, attentionKeys, longestWait, PASSTHROUGH_INTERACTIVE, pruneSeen, trackFirstSeen, readFocusLocked, readFocusPassthrough, shouldAlert, writeFocusLocked, writeFocusPassthrough } from "./attention.js";
+import { ANGRY_AFTER_MS, longestWait, PASSTHROUGH_INTERACTIVE, pruneSeen, trackFirstSeen, readFocusLocked, readFocusPassthrough, shouldAlert, writeFocusLocked, writeFocusPassthrough } from "./attention.js";
 import { PixelBot, type BotMood } from "./PixelBot.js";
 import { usePetSkin } from "./petSkin.js";
-import { FocusEntry, isToReview, summary, TO_REVIEW } from "./FocusEntry.js";
-import { LeadCard, PinButton, PinnedEntry, WAITING_SUBS, WorkingEntry } from "./FocusWorking.js";
-import { groupWorkingTasks, type WorkingItem, type WorkingLead } from "./workingTasks.js";
-import { sessionWord, StatusAnchor, StatusWord, type Tone } from "./StatusWord.js";
-import { ALSO_MINE_KEY, PINNED_KEY, pinnedSession, SUBS_OPEN_KEY } from "./pins.js";
+import { FocusEntry, isToReview, summary, FocusDetail } from "./FocusEntry.js";
+import { PinButton } from "./FocusWorking.js";
+import { StatusAnchor, StatusWord, type Tone } from "./StatusWord.js";
+import { PINNED_KEY, pinnedSession } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { historyRows, readHistory, updateHistory, writeHistory, type Attention, type FocusRecord } from "./history.js";
 import { relativeTime, SESSION_LOOK } from "../lib/status.js";
 import { FocusSettings, ICON, type SettingItem } from "./FocusSettings.js";
 import { useWindowShape } from "./windowShape.js";
-import { QueueChip, useResourceQueues } from "../resources/ResourceQueue.js";
-import { focusTicketTarget, focusTicketWord, pendingPrompts, replyNeedsPerson } from "./managedAttention.js";
+import { QueueChip } from "../resources/ResourceQueue.js";
+import { focusTicketTarget, focusTicketWord } from "./managedAttention.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { useLeadAttention } from "./leadAttention.js";
-import { CheckInfo, checkCategory, useCheckAttention, waitLabel } from "./checkAttention.js";
+import { CheckInfo, checkCategory, waitLabel } from "./checkAttention.js";
 import "./focus.css";
 
 export { isToReview, latestSnippet, summary } from "./FocusEntry.js";
@@ -59,39 +54,6 @@ export { isToReview, latestSnippet, summary } from "./FocusEntry.js";
 export { needsMe } from "./managedAttention.js";
 
 const NO_LINK = { url: "", token: "" };
-const BOT_REPLY = { label: "有新回复", dot: "var(--primary)", text: "var(--primary)" };
-
-type ChatRow = { tone: Tone; render: (nested: boolean) => ReactNode };
-type BotRows = { items: ReactNode[]; chats: ChatRow[]; chatIndex: number; name: string };
-
-function BotChatGroup({ name, avatar, chats }: { name: string; avatar: ReactNode; chats: ChatRow[] }) {
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
-  const tone = (["bad", "att", "done", "reply"] as const).find(t => chats.some(chat => chat.tone === t)) ?? "run";
-  const label = { bad: "异常", att: "待决定", done: "待验收", reply: BOT_REPLY.label, run: "" }[tone];
-  return (
-    <div className="focus-entry focus-chat-group" data-testid="focus-chat-group">
-      <div className="focus-row focus-chat-head">
-        <span className="focus-avatar-wrap">
-          {avatar}
-          <span className={`focus-avatar-badge ${tone}`} aria-hidden="true" />
-        </span>
-        <button type="button" className="focus-chat-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
-          <span className="focus-title">{name}</span>
-          {label && <StatusWord tone={tone} word={label} />}
-          <span className="focus-chat-count">{chats.length} 个对话</span>
-          <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m4.5 3 3 3-3 3" />
-          </svg>
-        </button>
-      </div>
-      <div id={id} className="focus-chat-rows" hidden={!expanded}>
-        {expanded && chats.map(chat => chat.render(true))}
-      </div>
-    </div>
-  );
-}
-
 /** Compact summary for a pending decision row in Focus (2026-12-25: no expanded decision form in Focus). */
 export function focusDecisionSummary(decision: Pick<DecisionRequest, "question" | "audience" | "planeDelivery">): {
   sub: string;
@@ -115,27 +77,15 @@ export function FocusApp() {
   const dragPointer = useRef<number | null>(null);
   const runningClick = useRef<{ key: string; at: number } | null>(null);
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
-  const decisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
-  const pending = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
-  const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
-  const queues = useResourceQueues(host.kind === "ready" ? host.link : null, workbenchEntries(settings).unity);
-  const botsEnabled = settings?.botsEnabled !== false;
-  const { unread: teamReplies, clear: clearTeam, botDeliveries } = useGroupInbox(host.kind === "ready" && botsEnabled ? host.link : NO_LINK);
-  const bots = useBots(host.kind === "ready" ? host.link : NO_LINK);
+  const live = host.kind === "ready" ? host.state : null;
+  const source = host.kind === "ready" ? host.link : NO_LINK;
+  const settings = useSettings(source);
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);
-  const gorilla = useGorillaAttention(host.kind === "ready" ? host.link : null, settings);
-  // Scheduler proposals belong to the planning feature (设置 → 功能).
-  const proposals = settings?.disabledFeatures.includes("planning") ? [] : pending;
-  // 拆任务提案 (stage 16): a 主控 waits for the person to accept or dismiss them.
-  const plans = useTaskPlans(host.kind === "ready" ? host.link : NO_LINK).filter((p) => p.state === "open");
-  // 传话 (stage 16): answered here in place, like an approval.
-  const relays = useRelays(host.kind === "ready" ? host.link : NO_LINK).filter((r) => r.state === "pending");
-  // 画布审阅 (2026-10-27): topics whose canvas has questions waiting for the person, oldest question first.
-  const questionsByTopic = useWaitingQuestionList(host.kind === "ready" ? host.link : null);
-  const canvasAsks = Object.entries(questionsByTopic)
-    .filter(([topicId]) => host.kind !== "ready" || host.state.topics.some((t) => t.id === topicId && !t.archivedAt))
-    .map(([topicId, w]) => ({ topicId, ...w }))
-    .sort((a, b) => a.first.createdAt.localeCompare(b.first.createdAt));
+  const reviews = useLeadAttention(source, live);
+  const inbox = useFocusInbox(host, planeJobs, reviews);
+  const { bots, botsEnabled, waiting, asks, finished, list, chatReplies, seenData, planeNeeds, leadReviews, keys, needs, reviewKeys } = inbox;
+  const chats = useGroupInbox(botsEnabled ? source : NO_LINK);
+  const reminders = useBotReminders(host.kind === "ready" && botsEnabled ? host.link : null, live, bots);
 
   useWindowShape();
   const skin = usePetSkin();
@@ -195,40 +145,11 @@ export function FocusApp() {
   };
   const headDrag = locked || passthrough || moving ? {} : dragHandle;
 
-  const seenHere = useSessionSeen();
-  const live = host.kind === "ready" ? host.state : null;
-  const reviews = useLeadAttention(host.kind === "ready" ? host.link : NO_LINK, live);
-  const { waiting, asks, planeNeeds, planeWorkers } = pendingPrompts(live, decisions, planeJobs);
-  const leadReviews = reviews.filter((item) => !planeWorkers.has(item.task.id));
-  const reminders = useBotReminders(host.kind === "ready" && botsEnabled ? host.link : null, live, bots);
-  const checks = useCheckAttention(host.kind === "ready" && botsEnabled && automationAccess(settings).checks ? host.link : null, live, leadReviews, planeWorkers);
-  // A granted task's sessions: what they had before the grant is not to review here (lib/sessionSeen.ts withGrants).
-  const seenData = live ? withGrants(seenHere, live.tasks, live.sessions) : seenHere;
-  // 置顶 and which sessions show their subagents (2026-10-21); forgotten once their task or session is gone.
   const pins = useStoredIds(PINNED_KEY);
-  const subsOpen = useStoredIds(SUBS_OPEN_KEY);
   const liveTasksId = live ? live.tasks.filter((t) => !t.archivedAt).map((t) => t.id).join("|") : null;
-  const liveSessionsId = live ? live.sessions.filter((s) => !s.archivedAt).map((s) => s.id).join("|") : null;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
-  useEffect(() => void (liveTasksId !== null && pins.keepOnly(new Set(liveTasksId.split("|")))), [liveTasksId]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
-  useEffect(() => void (liveSessionsId !== null && subsOpen.keepOnly(new Set(liveSessionsId.split("|")))), [liveSessionsId]);
-  const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
-  const unseen = live ? unseenSessions(live.sessions, seenData).filter((s) => !planeWorkers.has(s.taskId ?? "")) : [];
-  const finished = live ? unseen.filter((s) => !queues.sessions.has(s.id) && !waiting.includes(s) && !checks.duplicates(s) && replyNeedsPerson(s, live.tasks, live.sessions, botsEnabled ? bots : undefined)) : [];
-  // Seen means reviewed (我知道了, 在工作台打开, or looked at in the workbench) and it leaves at once, open or not
-  // (2026-10-26: an entry kept while open looked unreviewed for half an hour after 在工作台打开, then vanished when its
-  // title folded it). Opening it here no longer counts as seeing it.
-  const list = [...waiting, ...finished];
-  const leadKeys = leadReviews.map((item) => `result:${item.resultId}`);
-  const planeReviews = planeNeeds.filter((job) => job.state === "review" || !!planeBotArchiveReason(job));
-  const gorillaKeys = gorilla.map(({ target }) => `gorilla:${target.kind}:${target.id}`);
-  const checkKeys = checks.extra.filter(rows => rows.some(e => !e.seen)).map(rows => rows[0]!.key);
-  // 本人待答复和等发起人回复共用 awaiting-user，切换时要重新提醒。
-  const planeKeys = planeNeeds.map((job) => `plane:${job.id}:${job.pendingOperation ? "operation" : job.awaitingRequester ? "awaiting-requester" : job.state}`);
-  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...canvasAsks.map((q) => q.first.id), ...planeKeys, ...leadKeys, ...gorillaKeys, ...checkKeys]);
-  keys.push(...queues.failures.map((e) => "resource:" + e.failure!.id));
+  useEffect(() => { if (liveTasksId !== null) pins.keepOnly(new Set(liveTasksId.split("|"))); }, [liveTasksId]);
+  const subs = subsByParent(live?.sessions ?? []);
+  const planeReviews = planeNeeds.filter(job => job.state === "review" || !!planeBotArchiveReason(job));
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the keys by content
@@ -246,6 +167,7 @@ export function FocusApp() {
         taskId: s.taskId ?? null,
         label: isToReview(s, waiting) ? "完成待审核" : SESSION_LOOK[s.status].label,
       })),
+      ...inbox.requests.map(r => ({ key: "item:" + r.itemId, sessionId: r.sessionId, taskId: r.taskId, label: r.kind === "question" ? "待回答" : "待批准" })),
       ...asks.map((d) => ({ key: `d:${d.id}`, sessionId: d.sessionId, taskId: d.taskId ?? null, label: "等你决定" })),
       ...leadReviews.map((item) => ({ key: `result:${item.resultId}`, sessionId: item.sessionId, taskId: item.task.id, label: "待你验收" })),
       ...planeReviews.flatMap((job) => job.botSessionId ? [{ key: `plane:${job.id}:${job.state}`, sessionId: job.botSessionId, taskId: job.botTaskId, label: planeBotStatus(job) }] : []),
@@ -257,12 +179,8 @@ export function FocusApp() {
     });
   }, [keysId, !!live]); // eslint-disable-line react-hooks/exhaustive-deps -- follows the keys by content
   const alerting = shouldAlert(keys, seen);
-  const toReview = [...waiting, ...finished].filter((s) => isToReview(s, waiting));
-  const reviewKeys = new Set(attentionKeys(toReview, [], [...leadKeys, ...planeReviews.map((job) => `plane:${job.id}:${job.state}`)]));
-  // Green when everything new is finished work to look at.
-  const calm = alerting && keys.every((k) => seen.has(k) || reviewKeys.has(k));
-  const needs = checks.extra.length + waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + canvasAsks.length + planeNeeds.length + leadReviews.length + gorilla.length + queues.failures.length;
-  const reviewCount = checks.extra.filter(rows => checkCategory(rows) === "待验收").length + toReview.length + leadReviews.length + planeReviews.length;
+  const calm = alerting && keys.every(k => seen.has(k) || reviewKeys.has(k));
+  const reviewCount = reviewKeys.size;
   const things = needs - reviewCount;
 
   // How long the oldest unacknowledged thing has waited; the clock ticks while something does.
@@ -334,509 +252,271 @@ export function FocusApp() {
   }
 
   const { state, link } = host;
-  const tasks = new Map(state.tasks.map((task) => [task.id, task]));
-  const taskOf = (s: Session) => s.taskId ? tasks.get(s.taskId) : undefined;
-  const roots = workflowRoots(state.tasks);
-  const planeByRoot = new Map(planeJobs.flatMap((job) => job.rootTaskId ? [[job.rootTaskId, job] as const] : []));
-  const botsById = new Map(bots.map((bot) => [bot.id, bot]));
-  const botIdsByTask = new Map(bots.map((bot) => [bot.taskId, bot.id]));
-  const planeBotId = (job: (typeof planeJobs)[number]) => tasks.get(job.botTaskId)?.botId ?? botIdsByTask.get(job.botTaskId) ?? job.botTaskId;
-  const leadTerm = (task: Task | undefined) => task?.botLead?.kind === "appointed" ? task.botLead.term : undefined;
-  const botRoot = (taskId: string | null | undefined) => {
-    const rootId = taskId ? roots.get(taskId) : null;
-    const root = rootId ? tasks.get(rootId) : undefined;
-    return botsEnabled && root && (root.botLead?.kind === "appointed" || planeByRoot.has(root.id)) ? root : undefined;
+  const { index, team, requests, deliveries, checks, queues, plans, relays, canvasAsks, proposals, gorilla } = inbox;
+  const tasks = new Map(state.tasks.map(t => [t.id, t]));
+  const sessions = new Map(state.sessions.filter(s => !s.archivedAt).map(s => [s.id, s]));
+  const botsById = new Map(bots.map(bot => [bot.id, bot]));
+  const groupById = new Map(chats.groups.map(g => [g.id, g]));
+  const ownerOf = focusOwners(state.tasks, index, planeJobs);
+  const rows = new Map<string, OwnerRowData>();
+  const getRow = (owner: Owner): OwnerRowData => {
+    const existing = rows.get(owner.key);
+    if (existing) return existing;
+    const { root, kind, id, job } = owner;
+    const task = kind === "task" ? tasks.get(id) ?? root : root;
+    const bot = kind === "bot" ? botsById.get(id) : undefined;
+    const group = kind === "group" ? groupById.get(id) : undefined;
+    const term = root?.botLead?.kind === "appointed" ? root.botLead.term : undefined;
+    const title = kind === "group" ? group?.name ?? "团队" :
+      kind === "bot" ? bot?.name ?? term?.name ?? "机器人" :
+      kind === "order" ? job ? job.botName + " · " + job.item.number : "团队工单" :
+      task?.title || sessions.get(id)?.title || "未命名任务";
+    const avatar = group ? <BotGroupAvatar members={groupMembers(group, bots)} size={21}/> :
+      kind === "bot" ? <BotAvatar botId={id} name={title} avatar={bot?.avatar ?? term?.avatar} size={28}/> :
+      job ? <BotAvatar botId={tasks.get(job.botTaskId)?.botId} name={job.botName} avatar={job.botAvatar} size={28}/> : undefined;
+    const row: OwnerRowData = { owner, title, avatar, pin: kind === "task" ? task?.id : bot?.taskId ?? undefined,
+      pinned: [], actions: [], running: new Map(), messages: [], info: [] };
+    rows.set(owner.key, row);
+    return row;
   };
-  const botIdForTask = (taskId: string | null | undefined) => {
-    if (!taskId) return;
-    const task = tasks.get(taskId);
-    const root = botRoot(taskId);
-    const job = root && planeByRoot.get(root.id);
-    return task?.botId ?? task?.holderBot?.id ?? leadTerm(root)?.botId ?? (job && planeBotId(job));
-  };
-  const localSessions = state.sessions.filter((s) => {
-    if (s.archivedAt) return false;
-    const task = taskOf(s);
-    // The originating task can be running while it handles a Bot reply. replyNeedsPerson still skips the completed relay.
-    return !task?.botId || (botsEnabled && !task.archivedAt);
-  });
-  // Resource queue entries stay as subtle inline chips on their existing cards; only failures surface as attention.
-  const queueRank = { acquired: 0, offered: 1, queued: 2, failed: 3 } as const;
-  const activeQueues = [...queues.entries]
-    .filter((e) => e.state !== "failed")
-    .sort((a, b) => queueRank[a.state] - queueRank[b.state] || (a.position ?? 0) - (b.position ?? 0));
-  const queueBySession = new Map<string, ResourceQueueEntry>();
-  const queueByRoot = new Map<string, ResourceQueueEntry>();
-  for (const entry of activeQueues) {
-    if (!queueBySession.has(entry.sessionId)) queueBySession.set(entry.sessionId, entry);
-    const root = botRoot(entry.taskId);
-    if (root && !queueByRoot.has(root.id)) queueByRoot.set(root.id, entry);
-  }
-  const workingRoots = new Map<string, Task>();
-  for (const session of localSessions) {
-    const root = botRoot(session.taskId);
-    if (root && (session.status === "running" || queueBySession.has(session.id))) workingRoots.set(root.id, root);
-  }
-  for (const [rootId, job] of planeByRoot) {
-    const root = botRoot(rootId);
-    if (root && (job.state === "planning" || job.state === "starting" || job.state === "executing" || job.state === "sending")) workingRoots.set(rootId, root);
-  }
-  // A child can still be running while its lead is asking the person. Show the action on the topic.
-  for (const prompt of [...waiting, ...asks]) {
-    const root = botRoot(prompt.taskId);
-    if (root) workingRoots.delete(root.id);
-  }
-  const under = hangsUnderOf(state.sessions);
-  const progressSessions = localSessions.filter((s) => !botRoot(s.taskId) && s.kind !== "sub" && !under(s));
-  const workingSubs = subsByParent(state.sessions.filter((s) => !botRoot(s.taskId)));
-  const runningSessions = progressSessions.filter((s) => !needsPerson(s.status) && (s.status === "running" || runningSubs(s.id, workingSubs).length > 0 || queueBySession.has(s.id)));
-  const running = runningSessions.length + workingRoots.size;
-  // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
-  // show under 进行中 either (10-22).
-  const pinned = pins.ids.flatMap((id) => {
-    const task = state.tasks.find((t) => t.id === id && !t.archivedAt);
-    const session = task && !botRoot(task.id) && pinnedSession(task, state.sessions);
-    return session ? [session] : [];
-  });
-  const isPinned = (s: Session) => pinned.includes(s);
-  const pinnedTask = (s: Session) => !!s.taskId && pinned.some((p) => p.taskId === s.taskId);
-  const botReplies = botsEnabled ? unreadBotHomes(bots, tasks, unseen).map(row => ({ ...row, at: endedOf(row.session), delivery:false })) : [];
-  for (const receipt of botDeliveries) {
-    const bot = botsById.get(receipt.id);
-    if (!bot?.taskId || tasks.get(bot.taskId)?.archivedAt) continue;
-    const session = state.sessions.find(s => s.id === (receipt.sessionId ?? bot.homeSessionId) && s.taskId === bot.taskId && !s.archivedAt && s.writer === "workbench");
-    if (!session) continue;
-    const existing = botReplies.find(r => r.session.id === session.id);
-    if (!existing) botReplies.push({ bot, session, at:receipt.createdAt, delivery:true });
-    else if (existing.at < receipt.createdAt) { existing.at = receipt.createdAt; existing.delivery = true; }
-  }
-  botReplies.sort((a,b) => b.at.localeCompare(a.at));
-  const unreadBotSessions = new Set(botReplies.map(({ session }) => session.id));
-  const latestBotReply = botReplies[0];
-  const latestTeam = teamReplies[0];
-  const replyCount = teamReplies.length + botReplies.length;
-  const openTeam = (team: (typeof teamReplies)[number]) => {
-    openGroupFromFocus(link.url, team.id);
-    clearTeam(team);
-  };
-  const openLatestReply = () => {
-    if (latestTeam && (!latestBotReply || latestTeam.activityAt > latestBotReply.at)) openTeam(latestTeam);
-    else if (latestBotReply) goTo(latestBotReply.session.id, latestBotReply.session.taskId);
-  };
-  // 进行中 (2026-10-20): what is working now, so the open panel tells what goes on, not only what waits. Also a session
-  // waiting for subagents of its own (2026-10-21).
-  const working = runningSessions
-    .filter((s) => !pinnedTask(s))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const shown = list.filter((s) => !isPinned(s));
-  const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
-  const pinOf = (s: Session) => (s.taskId ? () => pins.toggle(s.taskId!) : undefined);
-  const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
-  const title = (s: Session) => taskOf(s)?.title || "未命名任务";
-  /** A line on what the task is about: its 说明, else the session's name. */
-  const brief = (s: Session) => taskOf(s)?.description?.split("\n").find((l) => l.trim())?.trim() || s.title || "会话";
-  const botChat = (s: Session) => {
-    const botId = taskOf(s)?.botId;
-    if (!botId) return;
-    const bot = botsById.get(botId);
-    const name = bot?.name || title(s);
-    const chat = bot ? botChatName(s, bot.homeSessionId) : s.title || "未命名聊天";
-    return { title: `${name} · ${chat}`, shortTitle: chat, avatar: <BotAvatar botId={botId} name={name} avatar={bot?.avatar} size={28} /> };
-  };
-  const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
-  /** To deal with it there: the workbench offers 「按 ↑ 回到本轮回复开始」 (lib/focusJump.ts). */
-  const goToDeal = (sessionId: string, taskId: string | null | undefined) => {
+  const groupOwner = (id: string): Owner => ({ key: "group:" + id, kind: "group", id, work: "" });
+  const goTo = (sessionId: string, taskId?: string | null) => void window.amo?.openInWorkbench?.({ taskId: taskId ?? "", sessionId });
+  const goToDeal = (sessionId: string, taskId?: string | null) => {
     reminders.seen(taskId ?? sessionId);
     noteFocusJump(sessionId);
     goTo(sessionId, taskId);
   };
-  const goToBot = (job: (typeof planeNeeds)[number]) => void window.amo?.openInWorkbench?.(focusTicketTarget(job));
-  const goToLead = (item: (typeof leadReviews)[number]) => {
-    reminders.seen(item.task.id);
-    if (item.task.commissionedReview || !item.task.topicId) goTo(item.sessionId, item.task.id);
-    else void window.amo?.openInWorkbench?.(focusCanvasTarget(item.task.topicId, item.task.id, { resultId: item.resultId }));
-  };
-  const goToDecision = (decision: (typeof asks)[number]) => {
-    const taskId = decision.taskId ?? state.sessions.find((item) => item.id === decision.sessionId)?.taskId;
-    const task = taskId ? state.tasks.find((item) => item.id === taskId) : undefined;
-    if (task?.botLead?.kind === "appointed" && task.topicId) {
-      reminders.seen(task.id);
-      void window.amo?.openInWorkbench?.(focusCanvasTarget(task.topicId, task.id, { decisionId: decision.id }));
-    }
-    else goToDeal(decision.sessionId, taskId);
-  };
-
-  // These rows have different actions and status labels, but share the same Bot identity across sources.
-  const botRows = new Map<string, BotRows>();
-  const rowsFor = (botId: string) => {
-    let rows = botRows.get(botId);
-    if (!rows) {
-      rows = { items: [], chats: [], chatIndex: 0, name: "" };
-      botRows.set(botId, rows);
-    }
-    return rows;
-  };
-  const addBotRow = (botId: string, row: ReactNode) => rowsFor(botId).items.push(row);
-  // Only direct conversations share a disclosure. Keep topics, tickets and decisions independently actionable.
-  const addChat = (botId: string, session: Session, tone: Tone, render: ChatRow["render"]) => {
-    const rows = rowsFor(botId);
-    if (!rows.chats.length) {
-      rows.chatIndex = rows.items.length;
-      rows.name = botsById.get(botId)?.name || title(session);
-    }
-    rows.chats.push({ tone, render });
-  };
-  for (const { bot, session, delivery } of botReplies) {
-    if (isPinned(session)) continue;
-    const chat = botChatName(session, bot.homeSessionId);
-    addChat(bot.id, session, "reply", nested => <div key={session.id} className="focus-entry" data-tone="reply" data-testid="focus-bot-reply">
-      <button type="button" className="focus-row" title={"在工作台打开机器人" + chat} onClick={() => goTo(session.id, session.taskId)}>
-        {nested ? <StatusAnchor tone="reply" /> : <span className="focus-avatar-wrap">
-          <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
-          <span className="focus-avatar-badge reply" aria-hidden="true" />
-        </span>}
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{nested ? chat : `${bot.name} · ${chat}`}</span>
-            <span className="focus-row-right">
-              <span className="focus-reply-label">{ICON.reply}{delivery ? "有新交付" : BOT_REPLY.label}</span>
-            </span>
-          </span>
-        </span>
-      </button>
-    </div>);
-  }
-  // A reminder is informational. Don't increase the approval/decision count or repeat an existing row.
-  const coveredTasks = new Set([...list.map(s => s.taskId), ...leadReviews.map(r => r.task.id), ...asks.map(d => d.taskId),
-    ...planeWorkers, ...checks.extra.flatMap(rows => rows.map(e => e.taskId))]);
-  for (const row of reminders.rows) {
-    if (row.taskId && coveredTasks.has(row.taskId) || row.sessionId && list.some(s => s.id === row.sessionId)) continue;
-    addBotRow("reminder:" + row.key, <div key={row.key} className="focus-entry" data-tone="reply" data-testid="focus-bot-reminder">
-      <button type="button" className="focus-row" title="查看原任务或会话并标记提醒已读" onClick={() => reminders.open(row)}>
-        <StatusAnchor tone="reply" />
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{row.title}</span>
-            <span className="focus-row-right"><span className="focus-st reply">查看</span></span>
-          </span>
-          <span className="focus-sub">提醒我 · {row.label}</span>
-        </span>
-      </button>
-    </div>);
-  }
-  const openWorkingRoot = (root: Task) => {
-    const term = leadTerm(root);
-    const job = planeByRoot.get(root.id);
-    const topic = state.topics.find((item) => item.id === root.topicId && !item.archivedAt);
-    if (topic) void window.amo?.openInWorkbench?.(focusCanvasTarget(topic.id, root.id));
-    else if (job) goToBot(job);
-    else void window.amo?.openInWorkbench?.({ taskId: root.id, ...(term?.sessionId ? { sessionId: term.sessionId } : {}) });
-  };
-  for (const root of workingRoots.values()) {
-    const term = leadTerm(root);
-    const job = planeByRoot.get(root.id);
-    const botId = term?.botId ?? (job && planeBotId(job)) ?? root.id;
-    const bot = botsById.get(botId);
-    const name = bot?.name ?? job?.botName ?? term?.name ?? "机器人";
-    const topic = state.topics.find((item) => item.id === root.topicId && !item.archivedAt);
-    const queue = queueByRoot.get(root.id);
-    addBotRow(botId, <div key={root.id} className="focus-entry" data-tone="run" data-testid="focus-bot-topic">
-      <div className="focus-row-line">
-        <button type="button" className="focus-row" title={topic ? "在工作台打开专题" : "在工作台打开主控"} onClick={() => openWorkingRoot(root)}>
-          <span className="focus-avatar-wrap">
-            <BotAvatar botId={bot?.id} name={name} avatar={bot?.avatar ?? job?.botAvatar ?? term?.avatar} size={28} />
-            <span className="focus-avatar-badge run" aria-hidden="true" />
-          </span>
-          <span className="focus-row-text">
-            <span className="focus-row-head">
-              <span className="focus-title">{name}</span>
-              {!queue && <span className="focus-row-right"><StatusWord tone="run" word="工作中" /></span>}
-            </span>
-            <span className="focus-sub">{topic?.title ?? root.title}</span>
-          </span>
-        </button>
-        {queue && <span className="focus-row-controls"><QueueChip entry={queue} /></span>}
-      </div>
-    </div>);
-  }
-  const workingRow = (s: Session, { managed, leadRole, managedToggle, nested }: { managed?: boolean; leadRole?: string; managedToggle?: ReactNode; nested?: boolean } = {}) => {
-    const chat = botChat(s);
-    const holder = managed ? taskOf(s)?.holderBot : undefined;
-    const queue = queueBySession.get(s.id);
-    return <WorkingEntry
-      key={s.id}
-      session={s}
-      title={(nested ? chat?.shortTitle : chat?.title) ?? title(s)}
-      leadRole={leadRole}
-      managed={managed}
-      managedToggle={managedToggle}
-      avatar={nested ? undefined : chat?.avatar ?? (holder && <BotAvatar botId={holder.id} name={holder.name} avatar={holder.avatar} size={24} />)}
-      brief={chat ? undefined : holder?.name ?? brief(s)}
-      subs={runningSubs(s.id, workingSubs)}
-      subsOpen={subsOpen.has(s.id)}
-      onToggleSubs={toggleSubs(s)}
-      onPin={pinOf(s)}
-      badge={queue && <QueueChip entry={queue} />}
-      goTo={goTo}
-    />;
-  };
-  // Fold first so a Bot holding a step cannot pull it out of an idle lead's tree.
-  const pinnedTaskIds = new Set(pinned.flatMap((s) => s.taskId ? [s.taskId] : []));
-  const workingTasks = groupWorkingTasks(working, tasks, pinnedTaskIds, (task) =>
-    task.managerTaskId && roots.get(task.id) ? tasks.get(task.managerTaskId) : undefined);
-  const leadOrigin = (task: Task) => {
-    const origin = task.originBrief;
-    if (!origin || origin.workspaceId !== task.workspaceId || origin.taskId === task.id) return;
-    const source = tasks.get(origin.taskId);
-    if (!source || source.archivedAt || source.remote) return;
-    const session = state.sessions.find(s => s.id === origin.sessionId && s.taskId === source.id && !s.archivedAt);
-    if (!session || session.workspaceId !== origin.workspaceId) return;
-    const chat = botChat(session);
-    const label = chat?.title ?? title(session);
-    return (
-      <button type="button" className="focus-row focus-origin" title={`打开发起会话 · ${label}`} onClick={() => goTo(session.id, source.id)}>
-        <span>发起任务</span>{chat?.avatar}<span className="focus-sub">{label}</span>
-      </button>
-    );
-  };
-  const leadRole = (task: Task) => task.managerTaskId ? "主控" : "总主控";
-  const renderLead = (task: Task, branch?: WorkingLead, header?: (toggle: ReactNode) => ReactNode, tone: Tone = "run") => {
-    const managed = branch?.managed ?? [];
-    const managedCount = new Set(managed.map((item) => "task" in item ? item.task.id : item.taskId)).size;
-    const [main, ...otherSessions] = branch?.sessions ?? [];
-    return (
-      <LeadCard key={task.id} task={task} origin={leadOrigin(task)} managedCount={managedCount} tone={tone} header={header ?? (main && ((toggle) => <>
-        {workingRow(main, { leadRole: leadRole(task), managedToggle: toggle })}
-        {otherSessions.map((s) => workingRow(s, { managed: true }))}
-      </>))}>
-        {managed.map((item) => renderWorking(item, true))}
-      </LeadCard>
-    );
-  };
-  const renderWorking = (item: WorkingItem, managed = false) => "task" in item ? renderLead(item.task, item) : workingRow(item, { managed });
-  const regularWorking: ReactNode[] = [];
-  for (const item of workingTasks.items) {
-    const botId = botIdForTask("task" in item ? item.task.id : item.taskId);
-    if (botId && !("task" in item) && taskOf(item)?.botId) addChat(botId, item, "run", nested => workingRow(item, { nested }));
-    else if (botId) addBotRow(botId, renderWorking(item));
-    else regularWorking.push(renderWorking(item));
-  }
-  const groups: Record<"异常" | "待决定" | "待验收", ReactNode[]> = { 异常: [], 待决定: [], 待验收: [] };
-  const GROUP_TONE: Record<keyof typeof groups, Tone> = { 异常: "bad", 待决定: "att", 待验收: "done" };
-  const metaOf = (key: string, task: Task | undefined, at?: string, nested = false) => {
-    const botId = task && botIdForTask(task.id);
-    const project = state.workspaces.find(w => w.id === task?.workspaceId);
-    const owner = nested ? undefined : task?.holderBot?.name ?? (botId && botsById.get(botId)?.name);
-    return [project?.name, owner, waitLabel(at, now), reminders.byKey.get(task?.id ?? key)?.label].filter(Boolean).join(" · ");
-  };
-  const grouped = (key: string, task: Task | undefined, category: keyof typeof groups, row: ReactNode) => {
-    const botId = task && botIdForTask(task.id);
-    if (botId) addBotRow(botId, row);
-    else groups[category].push(row);
-  };
-  const openCheck = (taskId: string) => {
+  const chain = (taskId: string, requestId?: string) => {
     reminders.seen(taskId);
-    void window.amo?.openInWorkbench?.({ taskId });
+    void window.amo?.openInWorkbench?.({ taskId, responsibility: true, requestId });
   };
-  const reminderLabel = (taskId: string) => {
-    const row = reminders.byKey.get(taskId);
-    return row && <span className="focus-reminder-chip" data-testid="focus-merged-reminder">提醒我 · {row.label}</span>;
+  const openOwner = (owner: Owner, session?: Session) => {
+    if (owner.kind === "group" && !owner.root) return openGroupFromFocus(link.url, owner.id);
+    if (owner.job) return void window.amo?.openInWorkbench?.(focusTicketTarget(owner.job));
+    if (owner.root && (owner.contact || owner.root.responsibilityLinked)) return chain(owner.root.id);
+    if (owner.kind === "group") return openGroupFromFocus(link.url, owner.id);
+    if (owner.kind === "bot" && owner.root && !owner.root.botId) {
+      const topic = state.topics.find(t => t.id === owner.root?.topicId && !t.archivedAt);
+      return topic ? void window.amo?.openInWorkbench?.(focusCanvasTarget(topic.id,owner.root.id)) : chain(owner.root.id);
+    }
+    if (owner.root && owner.root.id !== session?.taskId) return chain(owner.root.id);
+    if (session) return goTo(session.id, session.taskId);
+    void window.amo?.openInWorkbench?.({ taskId: owner.root?.id });
   };
-  for (const e of queues.failures) {
-    const task = tasks.get(e.taskId);
-    const botId = botIdForTask(e.taskId);
-    const bot = botId ? botsById.get(botId) : undefined;
-    const row = <div key={"resource:" + e.failure!.id} className="focus-entry" data-tone="bad" data-testid="focus-queue-failure">
-      <button type="button" className="focus-row" onClick={() => goTo(e.sessionId, e.taskId)} title={`${e.projectName} · ${e.failure!.reason}，在工作台打开任务`}>
-        {bot ? (
-          <span className="focus-avatar-wrap">
-            <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={28} />
-            <span className="focus-avatar-badge bad" aria-hidden="true" />
-          </span>
-        ) : (
-          <StatusAnchor tone="bad" />
-        )}
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{e.taskTitle}</span>
-            <span className="focus-row-right"><StatusWord tone="bad" word="排队异常" /></span>
-          </span>
-          <span className="focus-sub">{[e.projectName, e.failure!.reason].filter(Boolean).join(" · ")}</span>
-        </span>
-      </button>
-    </div>;
-    grouped("resource:" + e.failure!.id, task, "异常", row);
+  const openTeam = (id: string) => {
+    openGroupFromFocus(link.url, id);
+    const group = chats.unread.find(g => g.id === id);
+    if (group) chats.clear(group);
+  };
+  const title = (s: Session) => {
+    const o = sessionOwner(s);
+    return rows.get(o.key)?.title ?? (o.kind === "bot" ? botsById.get(o.id)?.name : o.kind === "group" ? groupById.get(o.id)?.name : tasks.get(o.id)?.title) ?? "历史工作";
+  };
+  const botReplies = chatReplies.map(session => ({ session, at: endedOf(session), delivery: false }));
+  const unreadVersions = new Set<string>();
+  for (const receipt of chats.botDeliveries) {
+    const bot = botsById.get(receipt.id);
+    if (!bot?.taskId || tasks.get(bot.taskId)?.archivedAt) continue;
+    const session = sessions.get(receipt.sessionId ?? bot.homeSessionId ?? "");
+    if (!session || session.taskId !== bot.taskId || session.writer !== "workbench") continue;
+    unreadVersions.add(receipt.resultId);
+    const existing = botReplies.find(r => r.session.id === session.id);
+    if (!existing) botReplies.push({ session, at: receipt.createdAt, delivery: true });
+    else if (existing.at < receipt.createdAt) { existing.at = receipt.createdAt; existing.delivery = true; }
   }
-  for (const rows of checks.extra) {
-    const e = rows[0]!;
-    const category = checkCategory(rows);
-    const tone: Tone = category === "异常" ? "bad" : category === "待验收" ? "done" : "att";
-    groups[category].push(<div key={e.key} className="focus-entry" data-tone={tone} data-testid="focus-check">
-      <button type="button" className="focus-row" onClick={() => openCheck(e.taskId)}>
-        <StatusAnchor tone={tone} />
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{e.title}</span>
-            <span className="focus-row-right"><StatusWord tone={tone} word={category} /></span>
-          </span>
-          <CheckInfo rows={rows} now={now} />
-          {reminderLabel(e.taskId)}
-        </span>
-      </button>
-    </div>);
+  botReplies.sort((a,b) => b.at.localeCompare(a.at));
+  for (const group of chats.unread) {
+    getRow(groupOwner(group.id)).messages.push({ id: group.id, word: group.deliveryAt ? "有新交付" : "有新回复", tone: "reply", open: () => openTeam(group.id) });
   }
-  for (const item of leadReviews) {
-    const term = leadTerm(item.task);
-    const ownerId = term?.botId ?? item.task.holderBot?.id;
-    const bot = ownerId ? botsById.get(ownerId) : undefined;
-    const records = checks.groups.get("result:" + item.resultId);
-    const category = records ? checkCategory(records) : "待验收";
-    const tone: Tone = category === "异常" ? "bad" : category === "待验收" ? "done" : "att";
-    groups[category].push(<div key={item.resultId} className="focus-entry" data-tone={tone} data-testid="focus-lead-review">
-      <button type="button" className="focus-row" onClick={() => goToLead(item)}>
-        <span className="focus-avatar-wrap">
-          <BotAvatar botId={ownerId} name={term?.name ?? item.task.holderBot?.name ?? "Bot"} avatar={bot?.avatar ?? term?.avatar ?? item.task.holderBot?.avatar} size={28} />
-          <span className={`focus-avatar-badge ${tone}`} aria-hidden="true" />
-        </span>
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{item.task.title || "未命名目标"}</span>
-            <span className="focus-row-right"><StatusWord tone={tone} word={category} /></span>
-          </span>
-          {records ? <CheckInfo rows={records} now={now} /> : <>
-            <span className="focus-sub">{item.task.commissionedReview ? "在原任务查看交付证据" : "在专题画布查看交付证据"}</span>
-            <span className="focus-meta">{[state.workspaces.find(w => w.id === item.task.workspaceId)?.name, bot?.name ?? item.task.holderBot?.name, waitLabel(item.task.reviewEnteredAt ?? undefined, now)].filter(Boolean).join(" · ")}</span>
-          </>}
-          {reminderLabel(item.task.id)}
-        </span>
-      </button>
-    </div>);
+  for (const { session, delivery } of botReplies) {
+    getRow(ownerOf(session.taskId,session)).messages.push({ id: session.id, word: delivery ? "有新交付" : "有新回复", tone: "reply",
+      test: "focus-bot-reply", open: () => goTo(session.id,session.taskId) });
   }
-  for (const job of planeNeeds) {
-    const questions = job.state === "awaiting-user" ? decisions.filter((d) => d.taskId === (job.rootTaskId ?? job.taskId) && !d.routedToTaskId
-      && state.sessions.some((s) => s.id === d.sessionId && !s.archivedAt)) : [];
-    const question = questions.find((d) => d.audience !== "plane-requester") ?? questions.find((d) => d.planeDelivery?.state === "failed") ?? questions[0];
-    const word = focusTicketWord(job);
-    const tone: Tone = job.state === "failed" && !planeBotArchiveReason(job) ? "bad" : "att";
-    addBotRow(planeBotId(job), <div key={job.id} className="focus-entry" data-tone={tone} data-testid="focus-plane-bot">
-      <button type="button" className="focus-row" onClick={() => goToBot(job)}>
-        <span className="focus-avatar-wrap">
-          <BotAvatar botId={tasks.get(job.botTaskId)?.botId ?? botIdsByTask.get(job.botTaskId)} name={job.botName} avatar={job.botAvatar} size={28} />
-          <span className={`focus-avatar-badge ${tone}`} aria-hidden="true" />
-        </span>
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{job.botName} · {job.item.number}</span>
-            <span className="focus-row-right"><StatusWord tone={tone} word={word} /></span>
-          </span>
-          <span className="focus-sub">{job.pendingOperation ? "等待你批准操作" : question ? decisionAudienceLabel(question) : planeBotStatus(job)} · {job.item.title}</span>
-        </span>
-      </button>
-    </div>);
+  for (const receipt of chats.deliveries) if (receipt.kind === "group" && groupById.has(receipt.id)) unreadVersions.add(receipt.resultId);
+  const replyCount = unreadVersions.size + chats.unread.filter(g => g.unreadChat).length + chatReplies.length;
+  const openLatestReply = () => {
+    const group = chats.unread[0], bot = botReplies[0];
+    if (group && (!bot || group.activityAt > bot.at)) openTeam(group.id);
+    else if (bot) goTo(bot.session.id, bot.session.taskId);
+  };
+
+  const active = new Map<string, FocusItem>();
+  const bySession = new Map(queues.entries.filter(q => !q.failure).map(q => [q.sessionId,q]));
+  const under = hangsUnderOf(state.sessions);
+  const conversations = new Map(index?.conversations?.map(c => [c.sessionId,c]));
+  const topSession = (s: Session) => {
+    const path = new Set<string>();
+    while (!path.has(s.id)) {
+      path.add(s.id);
+      const redirect = conversations.get(s.id);
+      if (redirect?.groupId) break;
+      const parent = sessions.get(redirect?.source ?? under(s) ?? "");
+      if (!parent) break;
+      s = parent;
+    }
+    return s;
+  };
+  const sessionOwner = (s: Session) => {
+    const route = conversations.get(s.id);
+    return route?.groupId && groupById.has(route.groupId) ? { ...groupOwner(route.groupId), work: "discussion:" + route.groupId + ":" + route.postId } : ownerOf(s.taskId,s);
+  };
+  const rowForSession = (s: Session) => getRow(sessionOwner(topSession(s)));
+  const run = (owner: Owner, item: FocusItem) => {
+    const row = getRow(owner);
+    if (!row.running.has(owner.work) || item.meta) row.running.set(owner.work, item);
+    active.set(owner.work, row.running.get(owner.work)!);
+  };
+  for (const s of [...sessions.values()].sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))) {
+    const queue = bySession.get(s.id);
+    if (s.status !== "running" && !queue || needsPerson(s.status)) continue;
+    const top = topSession(s);
+    const task = tasks.get(top.taskId ?? "");
+    if (task?.archivedAt || task?.botId && !botsEnabled) continue;
+    const owner = sessionOwner(top);
+    const waitingForSub = top !== s && !conversations.has(s.id) && top.status !== "running";
+    const botTopic = owner.kind === "bot" && !owner.root?.botId;
+    let detail = owner.job?.item.title;
+    if (waitingForSub) detail = "等子 agent";
+    else if (botTopic) detail = state.topics.find(t => t.id === owner.root?.topicId)?.title ?? owner.root?.title;
+    else if (owner.kind === "task" && owner.id === top.taskId && !task?.lead) detail = task?.description?.split("\n")[0] || undefined;
+    run(owner, { id: top.id, session: top, word: waitingForSub ? "等待" : "进行中", tone: "run", open: () => openOwner(owner, top),
+      test: botTopic ? "focus-bot-topic" : undefined, detail,
+      meta: queue && <QueueChip entry={queue}/> });
   }
+  for (const job of planeJobs) {
+    const owner = ownerOf(job.rootTaskId ?? job.taskId, undefined, job);
+    const show = () => void window.amo?.openInWorkbench?.(focusTicketTarget(job));
+    if (["planning","starting","executing","sending"].includes(job.state)) run(owner, {
+      id: job.id, word: "进行中", tone: "run", detail: job.item.title, open: show });
+    if (job.state === "awaiting-user" && job.awaitingRequester) getRow(owner).info.push({
+      id: job.id, word: "等发起人回复", tone: "wait", detail: planeBotStatus(job) + " · " + job.item.title, open: show });
+    if (planeNeeds.includes(job)) getRow(owner).actions.push({ id: job.id, word: focusTicketWord(job)!, tone: job.state === "failed" ? "bad" : "att",
+      detail: (job.pendingOperation ? "等待你批准操作" : planeBotStatus(job)) + " · " + job.item.title, open: show });
+  }
+  const running = active.size;
+  const detail = (row: OwnerRowData, taskId?: string | null, session?: Session) => {
+    const name = taskId && tasks.get(taskId)?.title;
+    if (session && tasks.get(taskId ?? "")?.botId) return botChatName(session, botsById.get(row.owner.id)?.homeSessionId ?? null);
+    return name && name !== row.title ? name : session?.title;
+  };
+  const addSession = (s: Session, request?: (typeof requests)[number]) => {
+    const row = rowForSession(s);
+    const owner = ownerOf(s.taskId,s);
+    const review = !request && isToReview(s,waiting);
+    const tone = review ? "done" : s.status === "error" || s.status === "interrupted" ? "bad" : "att";
+    const word = request ? request.kind === "question" ? "待回答" : "待批准" : review ? "完成待审核" : SESSION_LOOK[s.status].label;
+    const viaChain = !!s.taskId && !owner.root?.botId && (owner.contact || owner.job || owner.root?.id !== s.taskId || request?.kind === "operation" || owner.root?.lead && request);
+    row.actions.push({ id: request?.itemId ?? s.id, session: s, word, tone, test: "focus-entry", detail: detail(row,s.taskId,s),
+      open: () => viaChain || request && row.actions.length > 1 && !owner.root?.botId ? chain(s.taskId!,request?.itemId) : goToDeal(s.id,s.taskId) });
+  };
+  for (const s of list) addSession(s);
+  for (const request of requests) addSession(sessions.get(request.sessionId)!,request);
   for (const d of asks) {
-    const s = state.sessions.find((x) => x.id === d.sessionId)!;
-    const task = tasks.get(d.taskId ?? s.taskId ?? "");
-    const chat = botChat(s);
-    const botId = task && botIdForTask(task.id);
-    const bot = botId ? botsById.get(botId) : undefined;
-    const botName = bot?.name ?? leadTerm(botRoot(task?.id))?.name ?? task?.holderBot?.name;
-    const botAvatar = bot?.avatar ?? leadTerm(botRoot(task?.id))?.avatar ?? task?.holderBot?.avatar;
-    const avatar = chat?.avatar ?? (botId ? <BotAvatar botId={botId} name={botName ?? "Bot"} avatar={botAvatar} size={28} /> : undefined);
-    const rowTitle = chat?.title ?? title(s);
-    const { sub, tooltip } = focusDecisionSummary(d);
-    const meta = metaOf(d.id, task, undefined);
-    // 2026-12-25: Focus keeps pending decisions compact like other rows and opens the workbench to answer.
-    const row = (
-      <div key={d.id} className="focus-entry" data-tone="att" data-testid="focus-decision">
-        <button type="button" className="focus-row" title={tooltip} onClick={() => goToDecision(d)}>
-          {avatar ? (
-            <span className="focus-avatar-wrap">
-              {avatar}
-              <span className="focus-avatar-badge att" aria-hidden="true" />
-            </span>
-          ) : (
-            <StatusAnchor tone="att" />
-          )}
-          <span className="focus-row-text">
-            <span className="focus-row-head">
-              <span className="focus-title">{rowTitle}</span>
-              <span className="focus-row-right">
-                <StatusWord tone="att" word="决定" />
-                <span className="focus-time">{relativeTime(d.createdAt)}</span>
-              </span>
-            </span>
-            <span className="focus-sub">{sub}</span>
-            {meta && <span className="focus-meta" title={meta}>{meta}</span>}
-          </span>
-        </button>
-      </div>
-    );
-    grouped(d.id, task, "待决定", row);
+    const s = sessions.get(d.sessionId)!;
+    const taskId = d.taskId ?? s.taskId;
+    const owner = sessionOwner(topSession(s));
+    const row = getRow(owner);
+    const { sub } = focusDecisionSummary(d);
+    row.actions.push({ id: d.id, word: "待决定", tone: "att", test: "focus-decision", detail: sub,
+      open: () => taskId && !owner.root?.botId && (owner.contact || owner.job || owner.root?.id !== taskId || owner.root?.lead) ? chain(taskId,d.id) : goToDeal(s.id,taskId) });
   }
-  for (const s of shown) {
-    const task = taskOf(s);
-    const chat = botChat(s);
-    const row = (nested: boolean) => <FocusEntry
-      key={s.id}
-      link={link}
-      session={s}
-      title={(nested ? chat?.shortTitle : chat?.title) ?? title(s)}
-      avatar={nested ? undefined : chat?.avatar}
-      leadRole={task?.lead ? leadRole(task) : undefined}
-      meta={metaOf(s.id, task, waiting.includes(s) ? undefined : s.endedAt ?? undefined, nested) || undefined}
-      open={s.id === openId}
-      finished={!waiting.includes(s)}
-      toReview={isToReview(s, waiting)}
-      onOpen={() => goToDeal(s.id, s.taskId)}
-      // Only 我知道了 and 在工作台打开 count as reviewed (2026-10-26).
-      onToggle={() => {
-        setOpen(s.id === openId ? null : s.id);
-        setFolded(s.id === openId ? s.id : null);
-      }}
-      onDone={() => {
-        reminders.seen(s.taskId ?? s.id);
-        noteSeen([s.id]);
-        setOpen(null);
-      }}
-      pin={s.taskId ? <PinButton pinned={false} onToggle={() => pins.toggle(s.taskId!)} /> : undefined}
-      cut={interruptedSince(s, state.sessions, seenData).length}
-    />;
-    const category = s.status === "error" || s.status === "interrupted" ? "异常" : isToReview(s, waiting) ? "待验收" : "待决定";
-    if (task?.botId) addChat(task.botId, s, GROUP_TONE[category], row);
-    else grouped(s.id, task, category, row(false));
+  for (const prompt of team) getRow(groupOwner(prompt.groupId)).actions.push({
+    id: prompt.version, word: prompt.kind === "start" ? "确认开工" : "待批准", tone: "att",
+    detail: prompt.device ? "需在原发送设备处理" : "在团队聊天中确认", open: () => openTeam(prompt.groupId) });
+  for (const d of deliveries) getRow(ownerOf(d.task.id)).actions.push({
+    id: d.key, word: d.supplement ? "待补验" : "待验收", tone: "done", detail: d.task.title, open: () => chain(d.task.id) });
+  for (const item of leadReviews) {
+    const owner = ownerOf(item.task.id);
+    const records = checks.groups.get("result:" + item.resultId);
+    getRow(owner).actions.push({ id: item.resultId, word: records ? checkCategory(records) : "待验收", tone: "done", test: "focus-lead-review",
+      detail: item.task.title, meta: records && <CheckInfo rows={records} now={now}/>,
+      open: () => {
+        reminders.seen(item.task.id);
+        if (owner.contact) return chain(item.task.id);
+        if (item.task.commissionedReview || !item.task.topicId) return goTo(item.sessionId, item.task.id);
+        void window.amo?.openInWorkbench?.(focusCanvasTarget(item.task.topicId,item.task.id,{ resultId: item.resultId }));
+      } });
   }
-
-  const botEntries = [...botRows].flatMap(([botId, { items, chats, chatIndex, name }]) => {
-    if (!chats.length) return items;
-    const entry = chats.length === 1 ? chats[0]!.render(false) : (
-      <BotChatGroup key={botId} name={name} avatar={<BotAvatar botId={botId} name={name} avatar={botsById.get(botId)?.avatar} size={28} />} chats={chats} />
-    );
-    return [...items.slice(0, chatIndex), entry, ...items.slice(chatIndex)];
+  for (const e of queues.failures) getRow(ownerOf(e.taskId)).actions.push({
+    id: e.failure!.id, word: "排队异常", tone: "bad", test: "focus-queue-failure", detail: e.projectName + " · " + e.failure!.reason, open: () => goTo(e.sessionId,e.taskId) });
+  for (const records of checks.extra) {
+    const e = records[0]!, word = checkCategory(records);
+    getRow(ownerOf(e.taskId)).actions.push({ id: e.key, word, tone: word === "异常" ? "bad" : word === "待验收" ? "done" : "att",
+      test: "focus-check", detail: e.title, meta: <CheckInfo rows={records} now={now}/>, open: () => { reminders.seen(e.taskId); void window.amo?.openInWorkbench?.({ taskId: e.taskId }); } });
+  }
+  for (const p of plans) getRow(ownerOf(p.fromTaskId, sessions.get(p.fromSessionId))).actions.push({
+    id: p.id, word: "拆分", tone: "att", test: "focus-plan", detail: "拆任务提案 · " + p.tasks.length + " 个任务 · " + p.summary.split("\n")[0],
+    open: () => goTo(p.fromSessionId,p.fromTaskId) });
+  for (const r of relays) getRow(ownerOf(r.fromTaskId, sessions.get(r.fromSessionId))).actions.push({
+    id: r.id, word: "传话", tone: "att", test: "focus-relay", detail: r.text, open: () => goTo(r.fromSessionId,r.fromTaskId),
+    inline: <RelayCard link={link} relay={r} tasks={state.tasks} className="focus-detail focus-relay"/> });
+  for (const reminder of reminders.rows) {
+    const row = getRow(ownerOf(reminder.taskId, sessions.get(reminder.sessionId ?? "")));
+    row.info.push({ id: reminder.key, word: "提醒我", tone: "reply", detail: reminder.label, reminder: true, test: "focus-bot-reminder", open: () => reminders.open(reminder) });
+  }
+  for (const id of pins.ids) {
+    const task = tasks.get(id);
+    if (!task || task.archivedAt) continue;
+    const s = pinnedSession(task,state.sessions);
+    const owner = ownerOf(id);
+    if ((!s && !rows.has(owner.key)) || (task.botId && !botsEnabled)) continue;
+    const row = getRow(owner);
+    row.pinned.push(id);
+    row.pin ??= id;
+    if (s && !row.running.size && !row.actions.length && !row.messages.length && !row.info.length)
+      row.info.push({ id, word: SESSION_LOOK[s.status].label, tone: "wait", session: s, open: () => openOwner(owner,s) });
+  }
+  const recent = historyRows(history, undefined, record => {
+    const session = sessions.get(record.sessionId);
+    return (session ? sessionOwner(topSession(session)) : ownerOf(record.taskId)).key;
   });
+  const all = [...rows.values()];
+  const firstSingle = all.find(r => r.actions.length === 1 && r.actions[0]?.session && !r.pinned.length)?.actions[0]?.session?.id;
+  const openId = open && all.some(r => r.actions.some(a => a.session?.id === open)) ? open : firstSingle !== folded ? firstSingle : null;
+  const buckets: Record<string, ReactNode[]> = { 置顶: [], 异常: [], 待决定: [], 待验收: [], 团队: [], 机器人: [], 工单: [], 进行中: [] };
+  const testIds: Record<string,string> = { 置顶: "focus-pinned-group", 团队: "focus-teams", 机器人: "focus-bots", 工单: "focus-orders", 进行中: "focus-working" };
+  for (const row of all) {
+    const { owner, actions, pinned, pin } = row;
+    const first = actions[0];
+    const s = first?.session;
+    const label = pinned.length ? "置顶" : owner.kind === "group" ? "团队" : owner.kind === "bot" ? "机器人" : owner.kind === "order" ? "工单" :
+      !first ? "进行中" : first.tone === "bad" ? "异常" : first.tone === "done" ? "待验收" : "待决定";
+    const toggle = () => pinned.length ? pinned.forEach(id => pins.toggle(id)) : pin && pins.toggle(pin);
+    // Keep inline responses on the original conversation. A managed request belongs in its authorized workbench view.
+    const direct = s && owner.kind === "task" && !owner.contact && !owner.job && s.taskId === owner.root?.id && !under(s) && !s.botConversation &&
+      !inbox.requests.some(r => r.sessionId === s.id && r.kind === "operation");
+    const single = actions.length === 1 && !row.running.size && !row.messages.length;
+    if (single && direct && s && !pinned.length) {
+      const review = finished.includes(s);
+      buckets[label]!.push(<FocusEntry key={owner.key} link={link} session={s} title={row.title} avatar={row.avatar}
+        leadRole={owner.root?.lead ? "总主控" : undefined}
+        meta={[state.workspaces.find(w => w.id === owner.root?.workspaceId)?.name, waitLabel(s.endedAt ?? undefined, now), reminders.byKey.get(s.taskId ?? s.id)?.label].filter(Boolean).join(" · ")}
+        open={s.id === openId} finished={review} toReview={review && isToReview(s,waiting) || s.status === "awaiting-review"}
+        onOpen={() => goToDeal(s.id,s.taskId)} onToggle={() => { setOpen(s.id === openId ? null : s.id); setFolded(s.id === openId ? s.id : null); }}
+        onDone={() => { reminders.seen(s.taskId ?? s.id); noteSeen([s.id]); setOpen(null); }}
+        pin={pin ? <PinButton pinned={false} onToggle={toggle}/> : undefined}
+        cut={interruptedSince(s,state.sessions,seenData).length}/>);
+    } else {
+      if (single && direct && s && !finished.includes(s)) first!.inline = <FocusDetail link={link} session={s} onOpen={first!.open}/>;
+      buckets[label]!.push(<OwnerRow key={owner.key} row={row} toggle={toggle}/>);
+    }
+  }
+  const sections = Object.entries(buckets).map(([label, entries]) => entries.length > 0 && <div className="focus-group" key={label} data-testid={testIds[label] ?? "focus-check-group"}>
+    <div className="focus-group-head"><span>{label}</span> <span className="focus-group-count">{entries.length}</span></div>
+    {entries}
+  </div>);
 
-  /** The robot and header count open the first thing that needs the person in the workbench. */
   const openGorilla = ({ target }: (typeof gorilla)[number]) => jumpToGorilla(link.url, target);
   const openFirst = () => {
     acknowledge();
-    const s = list[0];
-    const d = asks[0];
-    if (s) goToDeal(s.id, s.taskId);
-    else if (queues.failures.length) goTo(queues.failures[0]!.sessionId, queues.failures[0]!.taskId);
-    else if (d) goToDecision(d);
-    else if (leadReviews[0]) goToLead(leadReviews[0]);
-    else if (checks.extra[0]) openCheck(checks.extra[0][0]!.taskId);
-    else if (planeNeeds[0]) goToBot(planeNeeds[0]);
+    const action = all.find(r => r.actions.length)?.actions[0];
+    if (action) action.open();
     else if (gorilla[0]) openGorilla(gorilla[0]);
+    else if (canvasAsks[0]) void window.amo?.openInWorkbench?.({ topicId: canvasAsks[0].topicId, calloutId: canvasAsks[0].first.id });
     else void window.amo?.openInWorkbench?.({ taskId: "" });
   };
   const openNextRunning = () => {
-    const targets = new Map<string, () => void>();
-    for (const root of workingRoots.values()) targets.set("root:" + root.id, () => openWorkingRoot(root));
-    for (const s of [...pinned, ...working, ...runningSessions]) {
-      if (!runningSessions.includes(s)) continue;
-      targets.set(s.id, () => goTo(s.id, s.taskId));
-    }
+    const targets = new Map([...active].map(([id, item]) => [id, item.open]));
     if (!targets.size) return;
     // 会话更新可能改变排序，用上一次打开的 ID 定位下一项。
     const keys = [...targets.keys()];
@@ -852,7 +532,7 @@ export function FocusApp() {
   const slotSay = demo === "alert" ? "1 件事（测试）" : demo === "calm" ? "1 个完成待审核（测试）" : summary(things, reviewCount);
   const rootCalm = demo ? demo === "calm" : calm;
 
-  const hasListContent = needs > 0 || teamReplies.length > 0 || botRows.size > 0 || regularWorking.length > 0 || pinned.length > 0;
+  const hasListContent = needs > 0 || all.length > 0;
   const hasBody = !compact && (hasListContent || history.length > 0);
   const denseHead = replyCount > 0 && (locked || passthrough);
   const panelClass = ["focus-panel", compact ? "compact" : "", !hasBody ? "no-body" : "", locked ? "locked" : "", moving ? "moving" : "", alerting ? "alerting" : "", passthrough ? "passthrough" : ""].filter(Boolean).join(" ");
@@ -944,68 +624,7 @@ export function FocusApp() {
                 grow, which moved the buttons between press and release and lost the click (2026-10-20). */}
             {/* On top: Focus grows upwards from the bottom of the screen, so what starts and stops working here does not
                 move the buttons below it (2026-10-20: a decision's buttons jumped as a session finished). */}
-            {pinned.length > 0 && (
-              <div className="focus-group" data-testid="focus-pinned-group">
-                <div className="focus-group-head"><span>置顶</span> <span className="focus-group-count">{pinned.length}</span></div>
-                {pinned.map((s) => {
-                  const chat = botChat(s);
-                  const running = runningSubs(s.id, workingSubs);
-                  const review = !waiting.includes(s) && finished.includes(s);
-                  const waitsSubs = s.status !== "running" && running.length > 0 && !needsPerson(s.status);
-                  const look = unreadBotSessions.has(s.id) ? BOT_REPLY : review && isToReview(s, waiting) ? TO_REVIEW : waitsSubs ? WAITING_SUBS : SESSION_LOOK[s.status];
-                  const task = taskOf(s);
-                  const queue = !needsPerson(s.status) ? queueBySession.get(s.id) : undefined;
-                  const row = (managedToggle?: ReactNode) => (
-                    <PinnedEntry
-                      key={s.id}
-                      link={link}
-                      session={s}
-                      title={chat?.title ?? title(s)}
-                      leadRole={task?.lead ? leadRole(task) : undefined}
-                      managedToggle={managedToggle}
-                      avatar={chat?.avatar}
-                      brief={chat ? undefined : brief(s)}
-                      look={look}
-                      ring={waitsSubs}
-                      subs={running}
-                      subsOpen={subsOpen.has(s.id)}
-                      onToggleSubs={toggleSubs(s)}
-                      onUnpin={() => s.taskId && pins.toggle(s.taskId)}
-                      badge={queue && <QueueChip entry={queue} />}
-                      detail={waiting.includes(s)}
-                      goTo={review || waiting.includes(s) ? goToDeal : goTo}
-                    />
-                  );
-                  const leadBranch = task?.lead ? workingTasks.leads.get(task.id) : undefined;
-                  const ownTone = sessionWord(s.status, { toReview: look === TO_REVIEW, waitsSubs }).tone;
-                  const pinTone: Tone = ownTone === "wait" && (leadBranch?.managed.length ?? 0) > 0 ? "run" : ownTone;
-                  return task?.lead ? renderLead(task, leadBranch, row, pinTone) : row();
-                })}
-              </div>
-            )}
-            {(Object.entries(groups) as Array<[keyof typeof groups, ReactNode[]]>).map(([label, rows]) => rows.length > 0 && <div className="focus-group" key={label} data-testid="focus-check-group">
-              <div className={`focus-group-head tone-${GROUP_TONE[label]}`}><span>{label}</span> <span className="focus-group-count">{rows.length}</span></div>{rows}
-            </div>)}
-            {teamReplies.length > 0 && (
-              <div className="focus-group" data-testid="focus-teams">
-                <div className="focus-group-head"><span>团队</span> <span className="focus-group-count">{teamReplies.length}</span></div>
-                {teamReplies.map(group => <div key={group.id} className="focus-entry" data-tone="reply" data-testid="focus-team-reply">
-                  <button type="button" className="focus-row" title={`打开团队聊天 · ${group.name}`} onClick={() => openTeam(group)}>
-                    <span className="focus-avatar-wrap"><BotGroupAvatar members={groupMembers(group, bots)} size={21} /></span>
-                    <span className="focus-row-text"><span className="focus-row-head">
-                      <span className="focus-title">{group.name}</span>
-                      <span className="focus-reply-label">{ICON.reply}{group.deliveryAt ? "有新交付" : BOT_REPLY.label}</span>
-                    </span></span>
-                  </button>
-                </div>)}
-              </div>
-            )}
-            {botRows.size > 0 && (
-              <div className="focus-group" data-testid="focus-bots">
-                <div className="focus-group-head"><span>机器人</span> <span className="focus-group-count">{botEntries.length}</span></div>
-                {botEntries}
-              </div>
-            )}
+            {sections}
             {gorilla.length > 0 && (
               <div className="focus-group" data-testid="focus-gorilla">
                 <div className="focus-group-head"><span>猩球办公</span> <span className="focus-group-count">{gorilla.length}</span></div>
@@ -1026,12 +645,6 @@ export function FocusApp() {
                     </div>
                   );
                 })}
-              </div>
-            )}
-            {regularWorking.length > 0 && (
-              <div className="focus-group" data-testid="focus-working">
-                <div className="focus-group-head"><span>进行中</span> <span className="focus-group-count">{regularWorking.length}</span></div>
-                {regularWorking}
               </div>
             )}
             {proposals.length > 0 && (
@@ -1067,26 +680,6 @@ export function FocusApp() {
                 </button>
               </div>
             ))}
-            {relays.map((r) => (
-              <div key={r.id} className="focus-entry open" data-tone="att" data-testid="focus-relay">
-                <RelayCard link={link} relay={r} tasks={state.tasks} className="focus-detail focus-relay" />
-              </div>
-            ))}
-            {plans.map((p) => (
-              // Read and changed on the 主控's task page (or its topic's canvas): here only that it waits.
-              <div key={p.id} className="focus-entry" data-tone="att" data-testid="focus-plan">
-                <button type="button" className="focus-row" onClick={() => void window.amo?.openInWorkbench?.({ ...(p.fromTaskId ? { taskId: p.fromTaskId } : {}), sessionId: p.fromSessionId })}>
-                  <StatusAnchor tone="att" />
-                  <span className="focus-row-text">
-                    <span className="focus-row-head">
-                      <span className="focus-title">拆任务提案 · {p.tasks.length} 个任务</span>
-                      <span className="focus-row-right"><StatusWord tone="att" word="拆分" /></span>
-                    </span>
-                    <span className="focus-sub">{state.tasks.find((t) => t.id === p.fromTaskId)?.title || "主控"} · {p.summary.split("\n")[0]}</span>
-                  </span>
-                </button>
-              </div>
-            ))}
           </div>
         )}
         {!compact && history.length > 0 && (
@@ -1095,21 +688,27 @@ export function FocusApp() {
               <span className="focus-history-label">
                 {ICON.history}
                 <span>历史</span>
-                <span className="focus-history-count">{historyRows(history).length}</span>
+                <span className="focus-history-count">{recent.length}</span>
               </span>
               <span className="focus-history-chevron" aria-hidden="true">{ICON.collapse}</span>
             </button>
             {showHistory &&
-              historyRows(history).map(({ record: r, count, handled, at }) => {
+              recent.map(({ record: r, count, handled, at }) => {
                 const s = state.sessions.find((x) => x.id === r.sessionId);
-                const name = s ? title(s) : "（会话已不在）";
+                const owner = s && sessionOwner(topSession(s));
+                const name = s ? title(topSession(s)) : "（会话已不在）";
+                const current = owner && rows.get(owner.key);
+                const openRecord = () => {
+                  if (s && owner && (owner.contact || owner.job || owner.root?.id !== s.taskId)) openOwner(owner, topSession(s));
+                  else goToDeal(r.sessionId,r.taskId);
+                };
                 // 置顶 from here too (10-22), while the task is there.
                 const task = s?.taskId ? state.tasks.find((t) => t.id === s.taskId && !t.archivedAt) : undefined;
                 return (
                   <div key={`${r.key}@${r.at}`} className="focus-entry" data-tone={handled ? "wait" : "att"} data-testid="focus-history-entry" data-handled={handled ? "" : undefined}>
                     <div className="focus-row-line">
-                      <button type="button" className="focus-row" disabled={!s} onClick={() => goToDeal(r.sessionId, r.taskId)} title={s ? "在工作台打开" : undefined}>
-                        <StatusAnchor tone={handled ? "wait" : "att"} />
+                      <button type="button" className="focus-row" disabled={!s} onClick={openRecord} title={s ? "在工作台打开" : undefined}>
+                        {current?.avatar ?? <StatusAnchor tone={handled ? "wait" : "att"} />}
                         <span className="focus-row-text">
                           <span className="focus-row-head">
                             <span className="focus-title">{name}</span>
@@ -1121,7 +720,7 @@ export function FocusApp() {
                           <span className="focus-sub">
                             {r.label} · {handled ? "已处理" : "未处理"}
                             {count > 1 ? ` · ${count} 次` : ""}
-                            {s?.title ? ` · ${s.title}` : ""}
+                            {s?.title && !owner?.contact && owner?.id === s.taskId ? ` · ${s.title}` : ""}
                           </span>
                         </span>
                       </button>

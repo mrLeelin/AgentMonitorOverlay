@@ -649,7 +649,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
   });
   // "在工作台打开" from Focus: the workbench shows that task and session (and comes forward, except in tests).
   ipcMain.handle("amo:open-in-workbench", (_event, target: unknown) => {
-    const t = target as { taskId?: unknown; sessionId?: unknown; show?: unknown; passage?: unknown; topicId?: unknown; calloutId?: unknown; settings?: unknown; botId?: unknown; responsibility?: unknown } | null;
+    const t = target as { taskId?: unknown; sessionId?: unknown; show?: unknown; passage?: unknown; topicId?: unknown; calloutId?: unknown; settings?: unknown; botId?: unknown; responsibility?: unknown; requestId?: unknown } | null;
     // No (or an empty) taskId opens the board: scheduler proposals, and topic sessions from Focus. `show`: only bring
     // the window forward, where it is (Focus's icon, 2026-10-15).
     if (!mainWindow) return;
@@ -659,7 +659,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
       // 画布审阅 (2026-10-27): a topic's canvas, with a question there to open.
       const topic = !taskId && typeof t?.topicId === "string" && t.topicId ? { topicId: t.topicId, ...(typeof t.calloutId === "string" && t.calloutId ? { calloutId: t.calloutId } : {}) } : {};
       const station = !taskId && !t?.topicId && typeof t?.botId === "string" && t.botId ? { botId: t.botId } : {};
-      mainWindow.webContents.send("amo:navigate", { taskId, ...(taskId && t?.responsibility === true ? { responsibility: true } : {}), ...(taskId && typeof t?.sessionId === "string" ? { sessionId: t.sessionId } : {}), ...(passage ? { passage } : {}), ...topic, ...station });
+      mainWindow.webContents.send("amo:navigate", { taskId, ...(taskId && t?.responsibility === true ? { responsibility: true, ...(typeof t.requestId === "string" ? { requestId: t.requestId } : {}) } : {}), ...(taskId && typeof t?.sessionId === "string" ? { sessionId: t.sessionId } : {}), ...(passage ? { passage } : {}), ...topic, ...station });
     }
     if (testMode) {
       const g = globalThis as { __amoMainShown?: number };

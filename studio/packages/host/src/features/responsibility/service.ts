@@ -101,13 +101,15 @@ export class ResponsibilitySnapshot {
       ...(unavailable ? { unavailable: "原任务已归档、转移项目或不可用。" } : {}) };
   }
 
-  private resolve(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id) {
+  private resolve(root: Task, order: ResponsibilityEntry | undefined, scope: string, id: Id, pendingTasks?: ReadonlySet<Id>) {
     const { store } = this.host;
     const tasks = this.forest.tree(root.id);
     const broken = this.forest.invalid.get(root.id) ?? leadScopeIssue(store, root, false);
     const active = tasks.filter(t => !t.archivedAt);
     const projectIds = new Set(active.map(t => t.workspaceId));
-    const live = store.sessionsForTasks(active.map(t => t.id))
+    // The Focus index needs session scope only for pending requests that may predate a project move.
+    const selected = pendingTasks ? active.filter(t => pendingTasks.has(t.id)) : active;
+    const live = (selected.length ? store.sessionsForTasks(selected.map(t => t.id)) : [])
       .filter(s => !s.holderRetired && s.runtime !== "remote" && s.writer !== "archived");
     const pending = pendingRequests(store, live, this.decisions);
     const priorWorkspaceSession = new Map<Id, Id>();
@@ -265,6 +267,18 @@ export class ResponsibilitySnapshot {
       }
       yield { task, order };
     }
+  }
+
+  focusContacts(requests?: readonly {taskId:Id}[]) {
+    const pendingTasks = requests && new Set([...requests.map(r => r.taskId), ...this.decisions.flatMap(d => d.taskId ? [d.taskId] : [])]);
+    const rows: { rootId: Id; contact: ResponsibilityEntry }[] = [];
+    for (const rootId of new Set([...this.records.keys(), ...this.orders.keys()])) {
+      const root = this.forest.byId.get(rootId);
+      if (!root || root.archivedAt || this.forest.roots.get(rootId) !== rootId) continue;
+      const route = this.resolve(root, this.orders.get(rootId), "task", rootId, pendingTasks);
+      if (route) rows.push({ rootId, contact: plain(route.contact) });
+    }
+    return rows;
   }
 
   deliveredChats() {

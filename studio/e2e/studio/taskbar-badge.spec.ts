@@ -1,3 +1,4 @@
+import { launchFocusApproval } from "../support/focus-approval.js";
 import { expect, test } from "@playwright/test";
 import type { Session, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
@@ -7,7 +8,7 @@ type BadgeWindow = { amo?: { setTaskbarBadge(count: number, image: string | null
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
 test("taskbar badge follows pending work with Focus closed and clears when handled", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const { page, app } = studio;
   const badge = () => app.evaluate(() => (globalThis as { __amoTaskbarBadge?: { count: number; image: string | null } }).__amoTaskbarBadge);
   await expect.poll(badge).toEqual({ count: 0, image: null });
@@ -55,7 +56,7 @@ test("taskbar badge follows pending work with Focus closed and clears when handl
   // Reload must restore the count without opening Focus.
   await page.reload();
   await expect.poll(async () => (await badge())?.count).toBe(1);
-  await page.getByText("任务栏角标验证", { exact: true }).first().click();
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
   await page.getByRole("button", { name: "批准", exact: true }).first().click();
   await expect.poll(async () => (await badge())?.count, { timeout: 30_000 }).toBe(0);
   expect(await badge()).toEqual({ count: 0, image: null });

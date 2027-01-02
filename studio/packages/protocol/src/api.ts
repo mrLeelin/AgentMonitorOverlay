@@ -1075,6 +1075,7 @@ export type HostErrorDetails =
 /** Events on `ws://127.0.0.1:<port>/api/events?since=<eventSeq>`. `seq` is global and monotonic. */
 export type HostEvent = { seq: number } & (
   | { type: "bots.changed" }
+  | { type: "bot-chat-approval.changed"; sessionId: Id }
   | { type: "bot-lead.changed"; taskId: Id; topicId: Id | null; state: BotLeadTaskState | null }
   | { type: "gorilla.intake.changed" }
   | { type: "gorilla.card.read"; requestId: string }

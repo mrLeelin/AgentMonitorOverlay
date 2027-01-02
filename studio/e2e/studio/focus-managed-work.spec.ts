@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Session, StateSnapshot, Task, Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("Focus folds working tasks under their direct lead, including an idle lead", async () => {
+test("Focus shows one owner for the full chain, including an idle lead", async () => {
   const studio = await launchStudio();
   try {
     const { page, app, api } = studio;
@@ -28,43 +28,33 @@ test("Focus folds working tasks under their direct lead, including an idle lead"
     const focus = await opened;
     const working = focus.getByTestId("focus-working");
     const card = working.getByTestId("focus-working-lead");
-    const toggle = card.getByRole("button", { name: "2 项进行中", exact: true });
-    await expect(working).toContainText("进行中 2");
-    await expect(working.getByText(independent.task.title)).toBeVisible();
-    await expect(card.getByText("总主控", { exact: true })).toBeVisible();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(working.getByText(first.task.title)).toHaveCount(0);
-    await expect(working.getByText(second.task.title)).toHaveCount(0);
-
-    const theme = focus.locator("html");
+    const verifyTop = async () => {
+      await expect(focus.getByTestId("focus-running")).toHaveText("运行中 2");
+      await expect(working).toContainText("进行中 2");
+      await expect(working.getByText(independent.task.title)).toBeVisible();
+      await expect(card.getByText("总主控", { exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: /项进行中/ })).toHaveCount(0);
+      await expect(working.getByText(first.task.title)).toHaveCount(0);
+      await expect(working.getByText(second.task.title)).toHaveCount(0);
+    };
+    await verifyTop();
     await focus.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await expect(theme).toHaveAttribute("data-theme", "dark");
-    await screenshot(app, "studio", "focus-managed-collapsed", focus, "focus");
-    await toggle.focus();
-    await toggle.press("Enter");
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(card.getByTestId("focus-working-entry")).toHaveCount(3);
-    await screenshot(app, "studio", "focus-managed-expanded", focus, "focus");
-    await focus.evaluate(() => { document.documentElement.dataset.theme = "light"; });
-    await expect(theme).toHaveAttribute("data-theme", "light");
-    await screenshot(app, "studio", "focus-managed-light", focus, "focus");
-
-    const secondRow = card.getByTestId("focus-working-entry").filter({ hasText: second.task.title });
-    await secondRow.getByRole("button", { name: "置顶", exact: true }).click();
-    const pinned = focus.getByTestId("focus-pinned");
-    await expect(pinned).toContainText(second.task.title);
-    await expect(secondRow).toHaveCount(0);
-    await expect(card.getByRole("button", { name: "1 项进行中", exact: true })).toBeVisible();
-    await pinned.getByRole("button", { name: "取消置顶", exact: true }).click();
-    await expect(secondRow).toBeVisible();
-
-    state.sessions = state.sessions.map((session) => session.id === lead.session.id ? { ...session, status: "idle" } : session);
+    await screenshot(app, "studio", "focus-owners-after", focus, "focus");
+    await focus.evaluate(id => localStorage.setItem("amo.focusPinned",JSON.stringify([id])), second.task.id);
     await focus.reload();
-    await expect(card.getByRole("button", { name: /先读取一下案子.*总主控/ })).toBeVisible();
-    await expect(card.getByTestId("focus-status-word")).toHaveCount(0);
-    await toggle.click();
-    await card.getByRole("button", { name: new RegExp(second.task.title) }).click();
-    await expect(page.getByTestId("task-title")).toHaveText(second.task.title);
+    const pinned = focus.getByTestId("focus-pinned");
+    await expect(pinned).toContainText(lead.task.title);
+    await expect(pinned).not.toContainText(second.task.title);
+    await expect(card).toHaveCount(0);
+    await pinned.getByRole("button", { name: "取消置顶", exact: true }).click();
+    await verifyTop();
+    state.sessions = state.sessions.map(session => session.id === lead.session.id ? { ...session, status: "idle" } : session);
+    await focus.reload();
+    await verifyTop();
+    await focus.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await screenshot(app, "studio", "focus-managed-light", focus, "focus");
+    await card.locator(".focus-row").click();
+    await expect(page.getByTestId("task-title")).toHaveText(lead.task.title);
 
     // An ordinary final reply carries no native question or decision event.
     state.tasks = state.tasks.map((task) => task.id === lead.task.id ? { ...task, column: "doing" } : task);

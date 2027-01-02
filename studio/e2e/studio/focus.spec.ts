@@ -1,3 +1,4 @@
+import { launchFocusApproval } from "../support/focus-approval.js";
 import { applySkinOption } from "../support/settings.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +52,7 @@ test("Focus cycles running sessions on repeated clicks", async () => {
 });
 
 test("Focus follows a drag without entering Windows' native window move", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const { app, page, dataDir } = studio;
   const opened = app.waitForEvent("window");
   await page.getByRole("button", { name: "更多工具" }).click();
@@ -137,7 +138,7 @@ test("Focus follows a drag without entering Windows' native window move", async 
   await dragHead("", false);
 });
 
-test("Focus shows the Bot chat during a mention and the originating task while it processes the reply", async () => {
+test("Focus keeps a mention and the callback on the originating task", async () => {
   studio = await launchStudio({ mockScript: (req) => {
     if (req.afterToolOutput && req.lastTool?.name.includes("bot_ask")) return { kind: "text", text: "已发给小鲸鱼。" };
     const mention = /mentionId 为 ([\w-]+)/.exec(req.lastUserText);
@@ -165,7 +166,8 @@ test("Focus shows the Bot chat during a mention and the originating task while i
   await expect.poll(source).toMatchObject({ status: "idle", botConversation: true });
   await expect(panel).toContainText("运行中 1");
   await expect(focus.getByTestId("focus-working-entry")).toHaveCount(1);
-  await expect(focus.getByTestId("focus-working-entry")).toContainText("小鲸鱼 · 主聊天");
+  await expect(focus.getByTestId("focus-working-entry")).toContainText(task.title);
+  await expect(focus.getByTestId("focus-bots")).toHaveCount(0);
   await expect(needs).toHaveText("没有待处理");
   await expect.poll(source).toMatchObject({ status: "running", botConversation: true });
   await expect(taskCard).toContainText("运行中");
@@ -225,7 +227,7 @@ test("Focus follows the active Studio skin and keeps its settings on right-click
 });
 
 test("Focus lists what needs me, approves in place and opens the workbench", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
@@ -321,7 +323,7 @@ test("Focus shows a Codex async question at once, while the model is still worki
 });
 
 test("Focus: the robot dances until looked at; 「Focus 设置」 moves, locks, lets clicks through and hides it (S14-J/K)", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const toggle = page.getByTestId("focus-toggle");
@@ -451,7 +453,7 @@ test("Focus: the robot dances until looked at; 「Focus 设置」 moves, locks, 
 });
 
 test("Focus: a click Chromium dropped (it came with WM_MOUSEACTIVATE, the page never saw it) is given back (2026-10-15)", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const opened = app.waitForEvent("window");
@@ -557,7 +559,7 @@ test("Focus 桌宠: the robot by default; 「看书的 Claude 娘」 picked in �
 });
 
 test("Focus 桌宠 「AMO 娘」: her faces on Focus, and the top-left and window icons are hers and follow the work; another pet puts them back (2026-10-26)", async () => {
-  studio = await launchStudio();
+  studio = await launchFocusApproval();
   const { page, app } = studio;
   const appIcon = () => app.evaluate(() => (globalThis as { __amoAppIcon?: string }).__amoAppIcon ?? "");
   const opened = app.waitForEvent("window");

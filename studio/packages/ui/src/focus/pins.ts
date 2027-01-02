@@ -2,13 +2,8 @@ import type { Session, Task } from "@amo-studio/protocol";
 import { needsPerson } from "../lib/status.js";
 import { hangsUnderOf } from "../lib/sessionSeen.js";
 
-// Focus 置顶 (2026-10-21): tasks the person keeps at the top of Focus, one line on what their session does; its detail
-// opens only while it waits for the person (10-22: always open said too much). And which sessions show their running
-// subagents (方案 D: folded to「▸ N」 until opened). Both per machine in localStorage (lib/storedIds.ts), like where
-// Focus sits.
-
+// Persist task ids so existing pins can follow their current contact without rewriting user preferences.
 export const PINNED_KEY = "amo.focusPinned";
-export const SUBS_OPEN_KEY = "amo.focusSubsOpen";
 /**
  * 「我也关心」 (2026-11-02, 问题 #8): tasks granted to a paired device that this computer's Focus still lists as usual
  * while that device holds them (protocol remoteHeldTasks). Off by default: the device that sent the work watches it.

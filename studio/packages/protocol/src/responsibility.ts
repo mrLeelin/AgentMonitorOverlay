@@ -108,6 +108,15 @@ export interface DeliveryTimelineEntry {
   verified: number;
   total: number;
 }
+/** Compact routing facts only. A click reopens the current, permission-checked source. */
+export interface FocusIndex {
+  contacts: { rootId: Id; contact: ResponsibilityEntry }[];
+  operations: { taskId: Id; operation: Id }[];
+  conversations: { sessionId: Id; source?: Id; groupId?: Id; postId?: Id }[];
+  requests: (ResponsibilitySignal & { itemId: Id; version: string })[];
+}
+export type GroupPrompt = { groupId: Id; postId: Id; kind: "approval" | "start"; version: string; device?: true };
+
 export interface ResponsibilitySignal {
   taskId: Id;
   sessionId: Id;
@@ -135,6 +144,8 @@ export interface CollaborationDecisionTarget {
 
 export interface ResponsibilityRoutes {
   "GET /api/responsibility/bot/:id/inbox/:sessionId": { req: void; res: ResponsibilityInbox };
+  "GET /api/responsibility/focus": { req: void; res: FocusIndex };
+  "GET /api/responsibility/group-prompts": { req: void; res: GroupPrompt[] };
   "GET /api/responsibility/attention": { req: void; res: ResponsibilitySignal[] };
   "GET /api/responsibility/delivered": { req: void; res: {kind:"bot"|"group";id:Id;sessionId?:Id;resultId:Id;createdAt:string}[] };
   "GET /api/responsibility/collaboration/:id/decision": { req: void; res: CollaborationDecisionTarget | null };

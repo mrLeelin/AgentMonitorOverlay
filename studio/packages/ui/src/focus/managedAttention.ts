@@ -22,16 +22,14 @@ export function focusTicketTarget(job: PlaneBotAttention) {
 
 /** Session and decision events can precede the work item refresh. Keep the actionable prompt throughout. */
 export function pendingPrompts(state: StateSnapshot | null, decisions: readonly DecisionRequest[], jobs: readonly PlaneBotAttention[]) {
-  // A personal operation can only be answered in the chain or the original session. The same chain also lists the order's other prompts.
-  const covered = planeBotTaskIds(jobs.filter(job => job.pendingOperation));
-  const waiting = state ? needsMe(state).filter(s => !covered.has(s.taskId ?? "")) : [];
-  const live = new Set(state?.sessions.filter((s) => !s.archivedAt).map((s) => s.id));
+  const waiting = state ? needsMe(state) : [];
+  const live = new Set(state?.sessions.filter(s => !s.archivedAt).map(s => s.id));
   const workers = planeBotTaskIds(jobs);
-  const asks = state ? decisions.filter((d) => live.has(d.sessionId) && !covered.has(d.taskId ?? "") && decisionNeedsPerson(d, state.tasks)
+  const asks = state ? decisions.filter(d => live.has(d.sessionId) && decisionNeedsPerson(d, state.tasks)
     && !(d.audience === "plane-requester" && workers.has(d.taskId ?? ""))) : [];
-  const local = new Set([...waiting, ...asks].map((item) => item.taskId).filter(Boolean));
-  const planeNeeds = jobs.filter((job) => focusTicketWord(job) && (job.state !== "awaiting-user"
-    || ![job.rootTaskId ?? job.taskId, ...(job.requestTaskIds ?? [])].some((id) => id && local.has(id))));
+  const local = new Set([...waiting, ...asks].map(item => item.taskId).filter(Boolean));
+  const planeNeeds = jobs.filter(job => focusTicketWord(job) && (job.pendingOperation || job.state !== "awaiting-user"
+    || !job.awaitingRequester && ![job.rootTaskId ?? job.taskId, ...(job.requestTaskIds ?? [])].some(id => id && local.has(id))));
   return { waiting, asks, planeNeeds, planeWorkers: workers };
 }
 

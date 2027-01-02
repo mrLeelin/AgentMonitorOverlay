@@ -1,3 +1,4 @@
+import { pendingRequests } from "../../store/pending-requests.js";
 import { createHash } from "node:crypto";
 import type { Id, ResponsibilityAction, ResponsibilityReceipt, ResponsibilityRequest, ResponsibilitySignal, Session, Task } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
@@ -16,6 +17,15 @@ export function responsibilitySignals(store: Store): ResponsibilitySignal[] {
     AND (i.type='approval' OR i.type='question' OR i.type='notice') AND instr(i.body,'pending')>0
     AND (CASE WHEN i.type='notice' THEN json_extract(i.body,'$.leadOperation.state') ELSE json_extract(i.body,'$.state') END)='pending'`).all();
   return rows.map(row => ({ taskId: String(row.task_id), sessionId: String(row.id), kind: row.type === "notice" ? "operation" : row.type === "question" ? "question" : "approval" }));
+}
+
+/** Reuse the inbox's deduplication for retransmitted approvals, keeping multiple requests in one session. */
+export function focusRequests(store: Store) {
+  const ids = new Set(responsibilitySignals(store).map(s => s.sessionId));
+  const live = [...ids].flatMap(id => store.getSession(id) ?? []);
+  const pending = pendingRequests(store, live, []);
+  return live.flatMap(s => (pending.get(s.id) ?? []).flatMap(r => !s.taskId || r.kind === "decision" ? [] :
+    [{ taskId: s.taskId, sessionId: s.id, kind: r.kind, itemId: r.item.id, version: revision(r.item) }]));
 }
 
 /** A receipt contains no command, reply or environment data. The original session keeps the detailed record. */

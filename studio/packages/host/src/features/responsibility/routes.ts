@@ -3,10 +3,23 @@ import type { HostService } from "../../service.js";
 import { personalChatContact } from "../../store/responsibility.js";
 import { ResponsibilitySnapshot, respondAtEntry } from "./service.js";
 import { followUp } from "./follow-up.js";
-import { changed, requestHistory, responsibilitySignals } from "./requests.js";
+import { GroupWork } from "../botleads/group-work.js";
+import { botsEnabled } from "../botdata/data.js";
+import { focusRequests, changed, requestHistory, responsibilitySignals } from "./requests.js";
 
 export function responsibilityRoutes(service: HostService): Route[] {
   return [
+    route("GET /api/responsibility/focus", ({ query }) => {
+      const requests = focusRequests(service.store);
+      if (query.get("counts") === "1") return { requests, contacts: [], operations: [], conversations: [] };
+      return {
+        requests, contacts: new ResponsibilitySnapshot(service).focusContacts(requests),
+        operations: service.releasePlans.focusOperations(),
+        conversations: botsEnabled(service.store) ? service.bots.focusConversations() : [],
+      };
+    }),
+    route("GET /api/responsibility/group-prompts", () => botsEnabled(service.store) && service.config.featureOn("botGroupWork")
+      ? service.bots.groups().flatMap(g => new GroupWork(service, g.id).focusPrompt()) : []),
     route("GET /api/responsibility/attention", () => responsibilitySignals(service.store)),
     route("GET /api/responsibility/delivered", () => new ResponsibilitySnapshot(service).deliveredChats()),
     route("GET /api/responsibility/bot/:id/inbox/:sessionId", ({ params }) => {

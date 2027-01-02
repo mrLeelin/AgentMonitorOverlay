@@ -52,6 +52,7 @@ function EntryName({ source }: { source: ResponsibilitySource }) {
 
 export function ResponsibilityHub({ link, kind, id, sessionId, onOpen, onContact, tasks, profiles, directory, onReviewing, groupFollowUp, deliveryInbox, deliveries }: HubProps) {
   const [open, setOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<string>();
   const [selected, select] = useState<string>();
   const [review, setReview] = useState<{ taskId: string; resultId?: string }>();
   const [historyId, setHistory] = useState<string>();
@@ -92,7 +93,8 @@ export function ResponsibilityHub({ link, kind, id, sessionId, onOpen, onContact
   const current = branch?.work;
   const internal = current && inside === current.rootId;
   const consultations = requestsInView.filter(row => !row.workId).length;
-  useEffect(() => watchResponsibility(kind, id, root => {
+  useEffect(() => watchResponsibility(kind, id, (root, requestId) => {
+    setFocusRequest(requestId);
     select(root); setInside(undefined); setReview(undefined); setOpen(true); reload();
   }, sessionId), [kind, id, sessionId, reload]);
   useEffect(() => {
@@ -114,7 +116,7 @@ export function ResponsibilityHub({ link, kind, id, sessionId, onOpen, onContact
     onReviewing(true);
     return () => onReviewing(false);
   }, [!!reviewing, onReviewing]);
-  const close = () => { drafts.current.clear(); setOpen(false); setReview(undefined); setHistory(undefined); setInside(undefined); };
+  const close = () => { drafts.current.clear(); setFocusRequest(undefined); setOpen(false); setReview(undefined); setHistory(undefined); setInside(undefined); };
   const navigate = (taskId: string, sessionId?: string) => { close(); onOpen(taskId, sessionId); };
   const append = current && groupFollowUp?.(current.rootId);
   const contact = onContact && ((entry: ResponsibilitySource) => { close(); onContact(entry); });
@@ -148,7 +150,7 @@ export function ResponsibilityHub({ link, kind, id, sessionId, onOpen, onContact
         : internal ? <div className="rc-detail">
           <ResponsibilityTree nodes={current.nodes} profiles={profiles} currentId={kind === "task" ? id : undefined} onOpen={navigate}/>
           {workflow}{owner}
-        </div> : <ChainView key={current.rootId} chain={current} link={link} scope={scope} onOpen={navigate} onContact={contact} reload={reload} onClose={close}
+        </div> : <ChainView key={current.rootId} chain={current} focusRequest={focusRequest} link={link} scope={scope} onOpen={navigate} onContact={contact} reload={reload} onClose={close}
           createdAt={tasks.find(t => t.id === current.rootId)?.createdAt}
           reports={kind === "order" ? [] : deliveries?.filter(row => row.taskId === current.rootId) ?? []}
           profiles={profiles} onInside={() => { select(current.rootId); setInside(current.rootId); }}
@@ -201,8 +203,8 @@ function WorkingHistory({ link, tasks, profiles, chain, taskId, onOpen, expanded
   </>;
 }
 
-function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onReview, progress, setProgress, profiles, onInside, createdAt, reports, drafts, owner, children }: {
-  createdAt?: string; reports: DeliveryTimelineEntry[]; drafts: FollowDrafts; owner: ReactNode; children: ReactNode;
+function ChainView({ chain, focusRequest, link, scope, onOpen, onContact, reload, onClose, onReview, progress, setProgress, profiles, onInside, createdAt, reports, drafts, owner, children }: {
+  focusRequest?: string; createdAt?: string; reports: DeliveryTimelineEntry[]; drafts: FollowDrafts; owner: ReactNode; children: ReactNode;
   profiles: readonly ModelProfile[]; onInside(): void;
   chain: ResponsibilityChain; link: HostLink; scope: { kind: string; id: string }; onOpen: HubProps["onOpen"]; onContact?: HubProps["onContact"];
   reload(): void; onClose(): void; onReview(resultId?: string): void;
@@ -254,7 +256,7 @@ function ChainView({ chain, link, scope, onOpen, onContact, reload, onClose, onR
           {p.error && <p className="rc-issue">{p.error}</p>}
         </div>)}
       {actions.length > 0 && <section className="rc-requests" aria-label="等你处理">
-        {actions.map(action => <ResponsibilityRequestCard autoFocus={false} key={action.revision} action={action} node={byId.get(action.taskId)!} profiles={profiles}
+        {actions.map(action => <ResponsibilityRequestCard highlighted={!!focusRequest && focusRequest === (action.request.kind === "decision" ? action.request.decision.id : action.request.item.id)} autoFocus={false} key={action.revision} action={action} node={byId.get(action.taskId)!} profiles={profiles}
           onOperation={(id, state, error) => {
             if (state === "finished") return clearProgress(id);
             if (action.request.kind !== "operation") return;

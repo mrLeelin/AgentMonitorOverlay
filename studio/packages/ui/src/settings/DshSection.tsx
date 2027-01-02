@@ -137,7 +137,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
       <span className="settings-hint">
         {direct ? "填写 API Key 即可使用，不需要安装 DeepSeek Harness 或打开客户端。由 Studio 直接连接 DeepSeek 官方接口，支持流式回复、读写文件、执行命令和 AMO 工具。运行中发的消息会排队，Flash 支持图片。" : "用 DeepSeek Harness 自己的框架跑 DeepSeek（上下文管理、工具都是 DSH 原生的）。运行中发的消息会排队，这一轮做完自动接着发（和 DSH 默认的「排队」一样）；图片看型号，DeepSeek-V4.1-Flash 能看图；还不能分支、不能在终端打开。"}
       </span>
-      {direct && <span className="settings-hint">默认只读；需要修改工程时，在会话权限里选择「完全访问」（执行工具不逐项审批）。暂不支持外部 MCP、分支、终端接管和自动压缩。</span>}
+      {direct && <span className="settings-hint">默认只读。需要修改工程时，在会话权限里选择「完全访问」（执行工具不逐项审批）。暂不支持外部 MCP、分支和终端接管。</span>}
       {/* 2026-11-30，人：回复撞上输出上限只能发消息接着写，这个数要能自己调。 */}
       {direct && (
         <div className="settings-row" data-testid="dsh-max-output">

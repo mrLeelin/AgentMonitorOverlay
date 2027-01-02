@@ -288,32 +288,6 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   transition: background-color 140ms ease;
 }
 .focus-row:hover { background: color-mix(in srgb, var(--panel-raised) 62%, transparent); }
-.focus-chat-head { align-items: center; padding: 0 0 0 11px; gap: 0; }
-.focus-chat-head .focus-avatar-wrap { margin: 0; }
-.focus-chat-toggle {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  min-height: 47px;
-  padding: 8px 11px 8px 10px;
-  gap: 7px;
-  background: transparent;
-  border: 0;
-  color: var(--text-dim);
-  cursor: pointer;
-  font: inherit;
-}
-.focus-chat-toggle:focus-visible, .focus-chat-rows .focus-row:focus-visible { outline-offset: -3px; }
-.focus-chat-toggle .focus-title { margin-right: auto; }
-.focus-chat-count { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
-.focus-chat-toggle svg { flex: none; }
-.focus-chat-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
-.focus-chat-rows > .focus-entry { border: 0; border-top: 1px solid var(--divider); border-radius: 0; }
-.focus-chat-rows .focus-row { padding: 7px 11px 7px 15px; gap: 14px; }
-.focus-chat-rows .focus-anchor { margin-top: 0; }
-.focus-chat-rows .focus-title { font-weight: 500; }
-
 /* Leading 20px geometric status anchor */
 .focus-anchor {
   width: 20px;
@@ -437,26 +411,10 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   border-radius: 4px;
 }
 
-/* Row trailing controls: subagent toggle and pin */
+/* Row trailing controls */
 .focus-row-line { display: flex; align-items: center; }
 .focus-row-line > .focus-row { flex: 1; min-width: 0; }
 .focus-row-controls { display: inline-flex; align-items: center; gap: 3px; padding-right: 7px; flex: none; }
-
-.focus-subs-toggle {
-  flex: none;
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--chip);
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.focus-subs-toggle:hover { background: var(--selected); }
 
 .focus-pin {
   flex: none;
@@ -477,33 +435,8 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-pin:hover { background: var(--selected); color: var(--text); }
 .focus-pin.on { color: var(--primary); }
 
-.focus-subs {
-  display: flex;
-  flex-direction: column;
-  margin: 0 10px 8px 20px;
-  padding-left: 11px;
-  border-left: 1.5px solid var(--border);
-  gap: 2px;
-}
 /* Subagents cut off since the person last looked (2026-10-28). */
 .focus-cut { color: var(--error-text); font-weight: 600; }
-.focus-sub-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 7px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.focus-sub-row:hover { background: var(--selected); }
-.focus-sub-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
 /* 主控卡片: full rounded surface without side stripe */
 .focus-lead {
   --lead-bar: var(--running);
@@ -548,13 +481,8 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   --lead-soft: var(--chip);
   --lead-border: var(--border);
 }
-.focus-lead > .focus-entry, .focus-managed > :is(.focus-entry, .focus-lead) { background: transparent; border: 0; border-radius: 0; overflow: visible; box-shadow: none; }
+.focus-lead > .focus-entry { background: transparent; border: 0; border-radius: 0; overflow: visible; box-shadow: none; }
 .focus-lead-row { min-height: 48px; gap: 10px; padding: 9px 10px; border-radius: 0; align-items: center; }
-.focus-origin { align-items: center; gap: 7px; padding: 6px 10px; border-top: 1px solid var(--border); color: var(--text-dim); font: 400 11.5px var(--font-ui); }
-.focus-origin > :first-child { flex: none; }
-.focus-lead .focus-origin .focus-sub { color: var(--primary); }
-.focus-origin:hover .focus-sub { text-decoration: underline; }
-.focus-origin:has(+ .focus-managed:not([hidden])) { margin-bottom: 4px; }
 .focus-lead-row .focus-title { font-family: var(--font-ui); font-size: 13px; font-weight: 600; line-height: 1.35; }
 .focus-lead-icon {
   position: relative;
@@ -590,29 +518,7 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-lead-badge.bad { color: #fff; }
 .focus-lead-meta { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-family: var(--font-ui); font-size: 11.5px; white-space: nowrap; }
 .focus-lead-meta .focus-st { min-width: 0; height: auto; padding: 0; background: transparent; font-size: inherit; font-weight: 500; }
-.focus-lead :is(.focus-lead-row, .focus-managed-row):hover { background: color-mix(in srgb, var(--panel-raised) 68%, transparent); }
-.focus-managed .focus-managed-row:hover, .focus-managed .focus-lead-row:hover { background: var(--selected); }
-.focus-lead :is(.focus-row, .focus-managed-toggle):focus-visible { outline-offset: -2px; }
-.focus-managed-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--lead-border);
-  border-radius: 999px;
-  background: var(--lead-soft);
-  color: var(--lead-text);
-  font: 600 11px var(--font-ui);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.focus-managed-toggle:hover { filter: brightness(1.08); }
-.focus-managed-toggle svg { transition: transform 150ms ease; }
-.focus-managed-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-.focus-lead-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--lead-bar); flex: none; }
-.focus-lead[data-tone="run"] .focus-lead-dot { animation: lead-pulse 2s ease-in-out infinite; }
+.focus-lead .focus-row:focus-visible { outline-offset: -2px; }
 .focus-lead-pill {
   flex: none;
   display: inline-flex;
@@ -624,27 +530,12 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   background: var(--lead-soft);
 }
 .focus-lead-pill .focus-st { min-width: 0; height: auto; padding: 0; background: transparent; font-size: 11px; color: var(--lead-text); }
-.focus-managed {
-  --focus-branch-line: color-mix(in srgb, var(--lead-bar) 34%, var(--border));
-  margin: 0 10px 8px 22px;
-  padding-left: 13px;
-}
-.focus-managed > :is(.focus-entry, .focus-lead) { --focus-branch-y: 15px; position: relative; }
-.focus-managed > .focus-lead { --focus-branch-y: 25px; }
-.focus-managed > :is(.focus-entry, .focus-lead)::before, .focus-managed > :is(.focus-entry, .focus-lead)::after { content: ""; position: absolute; left: -13px; pointer-events: none; display: block; }
-.focus-managed > :is(.focus-entry, .focus-lead)::before { top: 0; bottom: 0; border-left: 1.5px solid var(--focus-branch-line); }
-.focus-managed > :is(.focus-entry, .focus-lead):last-child::before { bottom: auto; height: var(--focus-branch-y); }
-.focus-managed > :is(.focus-entry, .focus-lead)::after { top: var(--focus-branch-y); width: 9px; border-top: 1.5px solid var(--focus-branch-line); }
-.focus-managed-row { min-height: 29px; gap: 7px; padding: 4px 6px; border-radius: 6px; font: 400 12px var(--font-ui); align-items: center; }
-
-@keyframes lead-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
 @keyframes hud-ripple {
   0% { transform: scale(0.7); opacity: 0.7; }
   70% { transform: scale(1.55); opacity: 0; }
   100% { transform: scale(1.55); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .focus-lead[data-tone="run"] .focus-lead-dot,
   .focus-running-dot::after,
   .focus-anchor.run .focus-st-dot::after,
   .focus-spinner { animation: none; }
@@ -987,5 +878,11 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .settings-pet-preview { --focus-alert: var(--running); display: inline-flex; align-items: flex-end; height: 56px; margin-left: 8px; }
 .settings-pet-preview .pixel-bot-art { height: 52px; width: auto; animation: none; }
 
-/* A 委派 session under the one that started it (2026-10-22): the turn arrow of the session list. */
-.focus-sub-kind { flex: none; fill: none; stroke: var(--text-faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.focus-owner-info { color: var(--text-dim); font-size: 11.5px; line-height: 1.5; white-space: normal; }
+.focus-actions { display: grid; gap: 2px; padding: 3px 5px 6px 13px; }
+.focus-actions .focus-row { width: 100%; min-height: 34px; padding: 7px 9px; border-radius: 7px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+.focus-actions .focus-row:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.focus-action-index { flex: none; width: 16px; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.focus-owner .focus-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; border-radius: 9px; }
+.focus-owner .focus-row[aria-expanded] .focus-row-right { gap: 6px; }
+.focus-owner .focus-row[aria-expanded="true"] { background: color-mix(in srgb, var(--primary) 6%, transparent); }

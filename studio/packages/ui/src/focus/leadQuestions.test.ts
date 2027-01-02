@@ -31,7 +31,7 @@ it("keeps the local question when the job catches up without counting it twice",
   }
   const posted = { ...job, awaitingRequester: true };
   const external: DecisionRequest = { ...decision, audience: "plane-requester", planeDelivery: { state: "posted" } };
-  expect(pendingPrompts(state, [external], [posted])).toMatchObject({ asks: [], planeNeeds: [posted] });
+  expect(pendingPrompts(state, [external], [posted])).toMatchObject({ asks: [], planeNeeds: [] });
   expect(pendingPrompts(state, [external, decision], [posted])).toMatchObject({ asks: [decision], planeNeeds: [] });
   expect(pendingPrompts(state, [], [{ ...job, state: "executing" }, { ...job, id: "sent", state: "sent", requesterReview: "waiting" }]).planeNeeds).toEqual([]);
 });
@@ -46,7 +46,7 @@ it("opens each order's personal operation once, and returns to the requester cha
   const job: PlaneBotAttention = { id: "order", taskId: null, rootTaskId: "root", botName: "Bot", botTaskId: "home", botSessionId: "chat",
     item: { number: "1", title: "工单" }, state: "awaiting-user", pendingOperation: true, requestTaskIds: ["sub"] };
   const second = { ...job, id: "other", rootTaskId: "root-2", botSessionId: "chat-2", requestTaskIds: [] };
-  expect(pendingPrompts(state, [external, decision], [job, second])).toMatchObject({ waiting: [], asks: [], planeNeeds: [job, second] });
+  expect(pendingPrompts(state, [external, decision], [job, second])).toMatchObject({ waiting: [state.sessions[1]], asks: [decision], planeNeeds: [job, second] });
   expect(focusTicketWord(job)).toBe("待批准");
   expect(focusTicketTarget(job)).toEqual({ taskId: "root", responsibility: true });
   expect(focusTicketTarget(second)).toEqual({ taskId: "root-2", responsibility: true });
