@@ -74,7 +74,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
   },{
     name:"bot_chat_action",title:"在当前聊天办理",readOnly:false,autoApprove:true,
     description:"本人私聊中按本轮原话办理一次项目操作、查看交付、续办或新建工作。传 bot_chat_context 的 version 和本次 tool 参数。Host 核实项目、权限与本次审批。waiting 等本人处理，running 等运行结果，不能另行执行。按 operationId 核对原操作。普通回复和追问请直接说。参数说明随 bot_chat_context 的本轮事实一起返回。",
-    inputSchema:{version:z.string().min(1).max(100),commit:z.object({manifest:z.string(),selection:z.record(z.string(),z.unknown())}).strict().optional(),tool:z.record(z.string(),z.unknown()).describe("这次调用的结构化参数，含 action。只填工具所需字段，不填用户原话、命令行、确认凭据或会话编号。")},
+    inputSchema:{version:z.string().min(1).max(100),commit:z.object({manifest:z.string(),previous:z.string().nullable().optional().describe("仅明确分批本地提交时传。首批为 null，后续填上批成功提交的完整 SHA。"),selection:z.record(z.string(),z.unknown())}).strict().optional(),tool:z.record(z.string(),z.unknown()).describe("这次调用的结构化参数，含 action。只填工具所需字段，不填用户原话、命令行、确认凭据或会话编号。")},
     run:(args,signal)=>writeAsync(caller,c=>service.bots.work.chatAction(c.sessionId,args.version,args.tool,(input,record)=>
       service.transaction(()=>{const receipt=service.botLeads.appoint(input);record(receipt);return receipt;}),signal,args.commit)),
   }]:[];

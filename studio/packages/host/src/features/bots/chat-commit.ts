@@ -20,7 +20,14 @@ const scope=z.union([
   z.object({action:z.literal("clarify"),question:z.string().trim().min(1).max(240).refine(safeText)}).strict(),
 ]);
 // A private Bot selects files from the manifest in its own ongoing conversation.
-export const commitSelection=z.object({manifest:z.string().length(64),selection:scope}).strict();
+export const commitSelection=z.object({manifest:z.string().length(64),selection:scope,previous:z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).nullable().optional()}).strict();
+const receiptKey=(operation:string)=>CHAT_COMMIT_PREFIX+assignmentFingerprint([operation]);
+export function batchReceipt(store:Store,operation:string) {
+  const row=store.getKv(receiptKey(operation));
+  if (!row) return;
+  const saved=JSON.parse(row.value);
+  if (saved.batch && saved.reply) return saved.batch as {sha:string;branch:string;workspaceId:string;path:string;version:string;previous:string|null};
+}
 export type CommitSelection=z.infer<typeof commitSelection>;
 export function commitManifest(version:unknown,projectId:string,stamp:string) {
   return assignmentFingerprint([version,projectId,stamp]);
@@ -31,6 +38,7 @@ export interface ChatCommit {
   branch:string;
   preview:string;
   confirmation:boolean;
+  policyApproval:boolean;
   run:(operation:string,check:()=>void,origin:{sessionId:string}|{id:string},beforeWrite?:()=>void)=>Promise<string>;
 }
 
@@ -58,6 +66,8 @@ export async function planChatCommit(host:Runtime,store:Store,bot:StudioBot,proj
   const {facts,commit,stamp}=await prepareChatCommit(project.path,fresh,input.access.mode==="limited");
   if (input.native && input.native.commit.manifest!==commitManifest(input.native.version,project.id,stamp))
     throw new HostError("conflict","本次消息、仓库或清单已变化，未提交。请重新核对改动。");
+  const previous=input.native?.commit.previous;
+  if (previous && facts.head!==previous) throw new HostError("conflict","当前 HEAD 与上批提交不一致，请核对版本。");
   if (facts.empty) return {reply:"已检查本地 Git，当前项目没有需要提交的改动。"};
   if (!facts.files.length) return {reply:"当前改动无法在聊天里安全核对，未提交。"};
   const text=input.native ? undefined : await host.runtime.replyOnly!({
@@ -77,8 +87,8 @@ export async function planChatCommit(host:Runtime,store:Store,bot:StudioBot,proj
     throw new HostError("conflict","选中的改动无法按原范围提交，未修改仓库。");
   const review=selected.filter(f=>"requiresReview" in f && f.requiresReview);
   const preview=[selection.mode==="staged"?"只提交当前暂存的内容":"按文件提交下列改动",...selected.map(f=>review.includes(f)?"内容检查提示，请先在本机核对是否含敏感信息，再确认提交："+f.path:f.path),"",selection.message].join("\n");
-  return {branch:facts.branch,preview,confirmation:confirmation || review.length>0,async run(operation,guard,origin,beforeWrite) {
-    const key=CHAT_COMMIT_PREFIX+assignmentFingerprint([operation]);
+  return {branch:facts.branch,preview,policyApproval:confirmation,confirmation:confirmation || review.length>0,async run(operation,guard,origin,beforeWrite) {
+    const key=receiptKey(operation);
     const binding=assignmentFingerprint([bot.id,project.id,project.path,input.entry,input.request,input.context,selection,stamp]);
     const prior=store.getKv(key);
     if (prior) {
@@ -95,7 +105,8 @@ export async function planChatCommit(host:Runtime,store:Store,bot:StudioBot,proj
         store.setKv(key,JSON.stringify({binding,origin,workspaceId:project.id}));
       });
       const reply="已在本地提交 "+result.count+" 个文件，提交号 `"+result.sha+"`。没有推送。";
-      store.setKv(key,JSON.stringify({binding,origin,workspaceId:project.id,reply}));
+      const batch=previous===undefined ? undefined : {previous,sha:result.sha,branch:result.branch,workspaceId:project.id,path:project.path,version:input.native!.version};
+      store.setKv(key,JSON.stringify({binding,origin,workspaceId:project.id,reply,batch}));
       return reply;
     } finally { release(); }
   }};
