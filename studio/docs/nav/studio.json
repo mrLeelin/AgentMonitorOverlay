@@ -704,6 +704,8 @@
       "purpose": "不装 CLI 的模型后端：Host 直接调 DeepSeek 的 HTTP API，自己保存会话历史，工具只有读文件、列目录和 AMO 工具（完全访问时才能写和执行命令）。它没有 CLI 可以问技能列表，所以 `$` 菜单和消息里的 `$名字` 都由 Host 自己读磁盘上的技能目录（`.agents`、`.codex`、`.claude` 等十二个来源加项目里的），发送时把 `$名字` 换成真实 SKILL.md 路径写进本轮系统提示。",
       "anchors": [
         { "label": "DeepSeekRuntime", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "export abstract class DeepSeekRuntime" },
+        { "label": "直连上下文预算、历史折叠和 history_read 补读", "path": "studio/packages/host/src/runtime/deepseek/history.ts", "anchor": "export function historyWindow(" },
+        { "label": "直连历史及工具回执的本机存储", "path": "studio/packages/host/src/runtime/deepseek/history-store.ts", "anchor": "export function directHistory(" },
         { "label": "技能列表与 $ 展开", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "private async skillNote" },
         { "label": "API 直连的设置：单次回复上限（设置 → 模型 → DeepSeek）", "path": "studio/packages/host/src/runtime/deepseek/settings.ts" },
         { "label": "HTTP 客户端", "path": "studio/packages/host/src/runtime/deepseek/api.ts" },
@@ -919,7 +921,7 @@
     {
       "id": "ui.chat",
       "label": "对话区",
-      "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "执行清单", "历史清单", "最近清单", "执行过程", "折叠", "工具调用", "Markdown 表格", "markdown table", "update_plan", "TodoWrite"],
+      "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "执行清单", "历史清单", "最近清单", "执行过程", "ProcessRows", "折叠", "工具调用", "Markdown 表格", "markdown table", "update_plan", "TodoWrite"],
       "category": "ui",
       "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。对话文字与输入框随窗口宽度伸展，最大宽度 1120px。Markdown 表格按单元格换行长路径和代码标识符，窄窗口下不横向溢出。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，思考强度面板可切换 Fast，输入 /goal 为本次发送设置目标，开启持续模式的内置及第三方 GPT 渠道仅在型号支持 persistent 时提供独立的 ∞ 按钮，与 /goal 无关。已设置的目标显示在输入框上方。",
       "anchors": [
@@ -928,6 +930,7 @@
         { "label": "执行过程区分无匹配、查询退出码和失败", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function toolOutcome" },
         { "label": "Markdown 表格长内容换行", "path": "studio/packages/ui/src/styles/markdown.css", "anchor": ".md-table-wrap" },
         { "label": "会话内执行计划", "path": "studio/packages/ui/src/chat/ExecutionPlanCard.tsx", "anchor": "export function ExecutionPlanCard" },
+        { "label": "聊天工具摘要和可展开的执行明细", "path": "studio/packages/ui/src/chat/ProcessRows.tsx", "anchor": "function toolSummary(" },
         { "label": "清单下的执行过程折叠、最新动态和失败次数", "path": "studio/packages/ui/src/chat/ProcessRows.tsx", "anchor": "export function ProcessGroup" },
         { "label": "跨轮次标记历史清单，明确清空后不再沿用", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function previousPlan" },
         { "label": "分页首屏按需补取更早的清单", "path": "studio/packages/host/src/store/store.ts", "anchor": "latestExecutionPlan(sessionId:" },
@@ -971,11 +974,13 @@
       "label": "Focus 窗口（浮窗）",
       "aliases": ["Focus", "FocusApp", "置顶", "pin", "机器人", "bot", "等你", "任务栏", "角标", "badge", "集中处理", "检查提醒", "待决定", "待验收"],
       "category": "ui",
-      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。团队消息按团队合并，与 Bot 主聊天共用顶栏未读数，点数字打开最新聊天，点团队行直达群聊。点击顶栏「需要你」在工作台打开第一个待处理项；右键打开 Focus 设置。",
+      "purpose": "Focus 按责任链顶端的当前联系入口显示任务、机器人、团队和工单。同一入口有多项待办时只展开待办列表。运行中按独立交办统计，需要你和任务栏角标按本人请求统计，聊天和交付未读单列。点击请求定位到工作台，右键打开设置。",
       "anchors": [
         { "label": "Focus 界面", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "export function FocusApp" },
-        { "label": "运行中的子任务先按直属主控折叠，再按顶层任务区分机器人和普通任务", "path": "studio/packages/ui/src/focus/workingTasks.ts", "anchor": "export function groupWorkingTasks" },
-        { "label": "主控卡从冻结的来源记录打开发起会话", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "const leadOrigin =" },
+        { "label": "责任链顶端、机器人接力和工单归属", "path": "studio/packages/ui/src/focus/owners.ts", "anchor": "export function focusOwners" },
+        { "label": "Focus 与任务栏共享的本人待办、补验和未读", "path": "studio/packages/ui/src/focus/useFocusInbox.ts", "anchor": "export function useFocusInbox" },
+        { "label": "联系入口与原始请求标识", "path": "studio/packages/host/src/features/responsibility/routes.ts", "anchor": "GET /api/responsibility/focus" },
+        { "label": "团队建卡前的授权和确认开工", "path": "studio/packages/host/src/features/botleads/group-work.ts", "anchor": "focusPrompt()" },
         { "label": "机器人任务、专题和会话提醒按任务合并，不增加待处理计数", "path": "studio/packages/ui/src/focus/botReminders.ts", "anchor": "export function useBotReminders" },
         { "label": "团队消息未读、侧栏同步与跨窗口打开团队", "path": "studio/packages/ui/src/bots/groupInbox.ts", "anchor": "export function useGroupInbox" },
         { "label": "按团队查最近成员消息和回复时间", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "groupsWithActivity()" },
@@ -985,12 +990,12 @@
         { "label": "猩球待分配、聊天确认与持续接单异常", "path": "studio/packages/ui/src/focus/gorillaAttention.ts", "anchor": "export function useGorillaAttention" },
         { "label": "任务栏待处理统计与角标图片（主窗口持续更新）", "path": "studio/packages/ui/src/focus/useTaskbarBadge.ts", "anchor": "export function useTaskbarBadge" },
         { "label": "Windows 原生任务栏角标", "path": "studio/packages/app/src/main.ts", "anchor": "amo:taskbar-badge" },
-        { "label": "进行中", "path": "studio/packages/ui/src/focus/FocusWorking.tsx" },
+        { "label": "顶端状态与待办选择", "path": "studio/packages/ui/src/focus/OwnerRow.tsx", "anchor": "export function OwnerRow" },
         { "label": "置顶", "path": "studio/packages/ui/src/focus/pins.ts" },
         { "label": "Focus 窗口", "path": "studio/packages/app/src/focus-window.ts", "anchor": "export function createFocusWindow" }
       ],
       "related": ["app.shell", "studio.relays"],
-      "next": ["studio/plans/done/stage-14.md"]
+      "next": ["studio/docs/responsibility-ui.md", "studio/e2e/studio/focus-owners.spec.ts"]
     },
     {
       "id": "ui.newTask",

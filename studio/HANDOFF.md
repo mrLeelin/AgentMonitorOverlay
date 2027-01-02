@@ -33,7 +33,7 @@
 
 - [外层责任树与统一交付](plans/done/responsibility-tree-handoff.md)已接入，待无活动会话时由人重启源码版试用。主控和全部下级对外合计一项工作，原聊天可审批、查看交付及[表达认可或直接提出改稿](plans/done/chat-to-delivery.md)。普通本地任务交付即可结束，已读只清提醒，采用代码单独办理。新建时可选本人验收，团队工单沿用原流程。[查看界面清单](docs/responsibility-ui.md)。
 
-- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群主自动组织、协作与接力](plans/done/group-coordination.md)已接入。SuperCards 已实测只读目录和单人追问。待无活动会话时由人重启，实测[身份与内置聊天技能](plans/done/bot-agent-chat.md)、[全工程的模型判断与执行回执](plans/done/agent-decisions.md)、[单聊和群聊的短句交办、续办与交付](plans/done/chat-to-delivery.md)、指定主持人、四专业讨论、原班成员引用目录和汇总归属，试用[确认开工](plans/done/bot-collaboration-knowledge-skills.md)、分歧追问、独立复验、讨论回传与经验复用。
+- [主控选人、群聊讨论和项目经验](plans/done/bot-discussion-to-task.md)及[群主自动组织、协作与接力](plans/done/group-coordination.md)已接入。SuperCards 已实测只读目录和单人追问。待无活动会话时由人重启，实测[身份与内置聊天技能](plans/done/bot-agent-chat.md)、[全工程的模型判断与执行回执](plans/done/agent-decisions.md)、[私聊和群聊直接投递给接收机器人、按需查询、网页截图、单次修改、脚本运行、本地 Git 提交、历史补读与原任务续办](plans/done/chat-to-delivery.md)、指定主持人、四专业讨论、原班成员引用目录和汇总归属，试用[确认开工](plans/done/bot-collaboration-knowledge-skills.md)、分歧追问、独立复验、讨论回传与经验复用。
 
 - [Codex 执行提速与桌面端对照](plans/codex-execution-speed.md)已覆盖交付快照、工单审阅和编辑器核验期间的后台计算，未加载的空闲历史按需接回。源码版已重启，仍待复测大型工程多会话延迟及普通编程的同题耗时。
 

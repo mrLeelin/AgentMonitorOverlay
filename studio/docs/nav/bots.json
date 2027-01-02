@@ -34,6 +34,7 @@
       "steps": [
         "先检查发送只走实际收件人的会话，私聊、临时首句、带材料点名、普通群和项目群都没有额外分类请求。核对模型实际看到了谁的消息、自己上次的提问、本人改口、项目和在办工作。主聊天与临时私聊各用自己的可见记录，团队群按当前成员和项目核对资料范围。",
         "修改理解方式先看内置 Skill 和各入口传入的事实。输入框保留原文、绑定的收件人、附件与用户点击的操作。不要用措辞弹出开单窗口、改变收件人或决定开工。",
+        "私聊开工只对已送达的本人消息免去通用预览。核对临时聊天权限、明确要求的预览、已撤销授权、未提交版本和已验收交付。回执来自任务实况，停止范围由当前管理关系决定。",
         "检查模型返回的操作、权限、版本、重复发送和回执。用相同短答接不同上文、不同说法表达相同目标，再测取消、撤权和渠道不可用。已送达的消息留在原会话，未发出的内容保留草稿。"
       ],
       "anchors": [
@@ -50,6 +51,8 @@
         { "label": "新临时私聊的第一条消息", "path": "studio/packages/ui/src/bots/BotWorkspaceChat.tsx", "anchor": "export function BotWorkspaceChat(" },
         { "label": "新建任务中的多人消息与失败草稿", "path": "studio/packages/ui/src/newtask/NewTaskPage.tsx", "anchor": "POST /api/bot-mentions" },
         { "label": "私聊中可见的往来、项目、任务和交付", "path": "studio/packages/host/src/features/bots/home-conversation.ts", "anchor": "export function homeContext(" },
+        { "label": "工作卡回执和停止操作", "path": "studio/packages/ui/src/bots/WorkThread.tsx", "anchor": "export function WorkControls(" },
+        { "label": "停止当前主控及其下辖任务", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "async stopTree(" },
         { "label": "接收机器人选择的工具参数与项目核验", "path": "studio/packages/host/src/features/bots/home-conversation.ts", "anchor": "export async function selectHomeTool(" },
         { "label": "团队群的成员、可见往来与工作进度", "path": "studio/packages/host/src/features/bots/group-coordination.ts", "anchor": "this.bots.groupAssignmentOptions" },
         { "label": "工作收尾时核对真实结果", "path": "studio/packages/host/src/features/bots/chat-completion.ts", "anchor": "export class ChatCompletion" },
