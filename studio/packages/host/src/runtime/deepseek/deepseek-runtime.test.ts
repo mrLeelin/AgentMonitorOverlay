@@ -16,6 +16,8 @@ import { DeepSeekRuntime } from "../../host-runtimes.js";
 import { deepSeekClient } from "./api.js";
 import { visionFiles } from "./vision-files.js";
 import { DEEPSEEK_MAX_OUTPUT_DEFAULT, DEEPSEEK_MAX_OUTPUT_KEY } from "./settings.js";
+import { writeAutoCompactProfiles } from "../compact.js";
+import { directHistory } from "./history-store.js";
 
 const profiles: ModelProfile[] = [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "deepseek", provider: null, model: "deepseek-flash" }];
 let root: string, store: Store, runtime: DeepSeekRuntime, mock: ClaudeMockServer;
@@ -159,30 +161,61 @@ it("uses the same role and chat Skill for DeepSeek private follow-ups and a proj
   script = () => ({ kind: "text", text: answer });
   await host.sessions.sendMessage(home.id, question, [], [], { fromPerson: true, desktopInput: true });
   await ended(home);
-  script = () => ({ kind: "text", text: JSON.stringify({ action: "delegate", kind: "execute", changesAllowed: false, round: 1 }) });
-  const plan = await host.bots.work.resolveHome(bot.id, { sessionId: home.id, operationId: "private", text: "可以" });
-  expect(plan).toMatchObject({ kind: "execute", execution: { readOnly: true } });
+  script = () => ({ kind: "text", text: "好，先看宽屏界面。" });
+  await host.sessions.sendMessage(home.id,"可以",[],[],{fromPerson:true,desktopInput:true});
+  await until(()=>mock.requests.length===2);
+  await ended(home);
   const privateCall = mock.requests.at(-1)!;
-  expect(JSON.parse(privateCall.lastUserText)).toMatchObject({ 单聊意图: true, 本人: "可以", 上下文: [{ 本人: question, 回复: answer }] });
+  expect(privateCall.lastUserText).toContain("可以");
+  expect(JSON.stringify(privateCall.body)).toContain(answer);
+  expect(privateCall.tools).toContain("mcp__amo__bot_chat_action");
   const peer = host.bots.save({ ...bot, name: "同伴" });
   const group = host.bots.saveGroup({ name: "虚构项目", memberIds: [bot.id, peer.id] });
   host.bots.patchGroup(group.id, { ownerId: bot.id, policy: { mode: "direct", workspaceId: workspace.id } });
-  script = () => ({ kind: "text", text: JSON.stringify({ action: "clarify", question: "要查看哪个页面？" }) });
+  script = () => ({ kind: "text", text: "要查看哪个页面？" });
   await host.bots.post(group.id, { id: "group", text: "可以", targetIds: [], organize: "discuss",
     natural: { mode: "direct", topicId: null, defaultWorkspaceId: workspace.id, autoDispatch: true }, scope: { workspaceId: workspace.id } });
   await until(() => !!host.bots.posts(group.id).find(p => p.rootPostId === "group")?.replies[0]?.result);
   const groupCall = mock.requests.at(-1)!;
-  expect(JSON.parse(groupCall.lastUserText)).toMatchObject({ 意图判断: true, 议题: "可以" });
+  expect(JSON.parse(groupCall.lastUserText)).toMatchObject({ 群内工具:{tool:"bot_group_action"}, 议题: "可以" });
+  expect(groupCall.tools).toEqual([]);
   expect(JSON.stringify(groupCall.body)).not.toContain(answer);
   expect(mock.requests).toHaveLength(3);
   for (const call of [privateCall, groupCall]) {
-    expect(call.tools).toEqual([]);
     expect(call.body.system).toContain("amo_whoami");
     expect(call.body.system).toContain(bot.name);
-    expect(call.body.system).toContain("完整对话");
+    expect(call.body.system).toContain("在 AMO 中承接一件事");
   }
   await host.stopWorkflows();
 }, 15000);
+
+it("lets a DeepSeek recipient inspect its own project and continue directly in the same private turn",async()=>{
+  const host=deliveryHost=new HostService(store,runtime,profiles,{commonDir:join(root,"common")});
+  const bot=host.bots.save({name:"小夏",profileId:profiles[0]!.id,workspaceId:workspace.id,purpose:"检查界面",memory:"",enabled:true,executionMode:"read-only"});
+  const home=await host.bots.home(bot.id);
+  mkdirSync(join(workspace.path,"CardLayouts"));
+  const request="只看看卡册目录。";
+  const isolated=vi.spyOn(runtime,"replyOnly");
+  script=req=>{
+    if (!req.afterToolOutput) return {kind:"tool_use",name:"mcp__amo__bot_chat_context",input:{}};
+    if (req.lastTool?.name.endsWith("bot_chat_context")) {
+      const result=JSON.parse(JSON.parse(req.lastTool.result).content[0].text);
+      return {kind:"tool_use",name:"mcp__amo__bot_chat_action",input:{version:result.version,tool:{action:"directories",depth:1}}};
+    }
+    return {kind:"text",text:req.lastTool?.result.includes("CardLayouts") ? "看到了卡册布局目录。" : "没有拿到目录。"};
+  };
+  try {
+    await host.sessions.sendMessage(home.id,request,[],[],{fromPerson:true,desktopInput:true});
+    await ended(home);
+    expect(replies(home)).toContain("看到了卡册布局目录。");
+    expect(mock.requests.map(r=>r.lastTool?.name)).toEqual([undefined,"mcp__amo__bot_chat_context","mcp__amo__bot_chat_action"]);
+    expect(mock.requests[0]!.lastUserText).toContain(request);
+    expect(store.findItems(home.id,"user")).toHaveLength(1);
+    expect(store.findItems(home.id,"turn")).toHaveLength(1);
+    expect(isolated).not.toHaveBeenCalled();
+    expect(host.bots.work.board(bot.id).cards).toHaveLength(0);
+  } finally {await host.stopWorkflows();}
+});
 
 it("advertises only available Bot tools for a read-only home or group message",async()=>{
   const host = deliveryHost = new HostService(store,runtime,profiles,{commonDir:join(root,"common")});
@@ -224,7 +257,7 @@ it("keeps current Bot data out of replayed user turns and binds collaboration to
   expect(store.getItem(itemId)).toMatchObject({ raw: { itemId, turnId: turn.type === "turn" && turn.turnId } });
 });
 
-it("keeps native images for Flash, strips historical pixels for Pro and lets Pro revisit a prior image", async () => {
+it("sends pixels only on the first Flash request and lets Pro revisit a prior image through its reference", async () => {
   const s = await start("");
   const image = testImage();
   await runtime.sendMessage(s.id, "原图", [image]); await ended(s);
@@ -242,8 +275,143 @@ it("keeps native images for Flash, strips historical pixels for Pro and lets Pro
   expect(mock.requests[2]!.lastUserText).toContain("红色按钮");
   expect(mock.requests[3]!.lastUserText).toContain("之前和现在");
   expect(JSON.stringify(mock.requests.filter((r) => r.body.model === "deepseek-v4-pro"))).not.toContain(TINY_PNG_BASE64);
-  expect(store.getKv(`deepseek:history:${s.id}`)?.value).toContain(TINY_PNG_BASE64);
+  const saved = store.getKv(`deepseek:history:${s.id}`)!.value;
+  expect(saved).not.toContain(TINY_PNG_BASE64);
+  expect(saved).toContain(row.id + "#1");
   expect(replies(s).at(-1)).toContain("红色按钮");
+});
+
+it("keeps old image bytes out of Flash tool loops, later turns, and recovered API history", async () => {
+  const s = await start("");
+  const image = testImage();
+  script = req => req.afterToolOutput ? { kind: "text", text: "已查看" } : { kind: "tool_use", name: "ls", input: { path: "." } };
+  await runtime.sendMessage(s.id, "核对图片和目录", [image]); await ended(s);
+  expect(mock.requests.map(r => r.images)).toEqual([1, 0]);
+  const key = "deepseek:history:" + s.id;
+  const original = store.getKv(key)!.value;
+  const row = store.listItems(s.id).find(i => i.type === "user")!;
+  expect(original).not.toContain(TINY_PNG_BASE64);
+  expect(original).toContain(row.id + "#1");
+  await runtime.closeAll();
+  // Recreate a pre-upgrade history with native pixels alongside the real stored attachment.
+  const history = JSON.parse(original);
+  history[0] = (mock.requests[0]!.body.messages as unknown[])[0];
+  store.setKv(key, JSON.stringify(history));
+  expect(store.getKv(key)!.value).toContain(TINY_PNG_BASE64);
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" },
+    client: key => deepSeekClient(key, mock.baseUrl), skills: { home: join(root, "home"), env: {} } });
+  script = () => ({ kind: "text", text: "继续" });
+  await runtime.sendMessage(s.id, "继续上次的检查"); await ended(s);
+  expect(mock.requests.at(-1)!.images).toBe(0);
+  expect(store.getKv(key)!.value).not.toContain(TINY_PNG_BASE64);
+  expect(store.getKv(key)!.value).toContain(row.id + "#1");
+  expect(visionFiles(store, s, [row.id + "#1"])).toEqual([{ mimeType: image.mime, data: TINY_PNG_BASE64 }]);
+  expect(() => visionFiles(store, s, [row.id + "#1"], "https://other.invalid")).toThrow(/当前渠道/);
+});
+
+it("migrates dozens of historical image blocks once without dropping turns or inferring an attachment grant", async () => {
+  const s = await start("");
+  const key = "deepseek:history:" + s.id;
+  const data = TINY_PNG_BASE64.repeat(1000);
+  const legacy = Array.from({ length: 60 }, (_, i) => [
+    { role: "user", content: [{ type: "text", text: "历史原图 " + i + "#1" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data } }] },
+    { role: "assistant", content: "答复 " + i },
+  ]).flat();
+  store.setKv(key, JSON.stringify(legacy));
+  const history = directHistory(store, s.id, key);
+  // Persistence must serialize only new records even inside a long tool loop.
+  Object.defineProperty(history.rows[0]!, "toJSON", { value: () => { throw Error("re-encoded the old turn"); } });
+  history.append({ role: "user", content: "取消这条" });
+  history.discardUnsent();
+  const compact = store.getKv(key)!.value;
+  expect(compact.length).toBeLessThan(20_000);
+  expect(compact).not.toContain(TINY_PNG_BASE64);
+  expect(compact).not.toContain("取消这条");
+  expect(compact).toContain("历史原图 59#1");
+  expect(JSON.parse(compact)).toHaveLength(legacy.length);
+  expect(() => visionFiles(store, s, ["59#1"])).toThrow(/会话/);
+  const record = directHistory(store, s.id, key);
+  record.append({ role: "user", content: "待发送" });
+  await runtime.releaseSession(s.id);
+  record.discardUnsent();
+  expect(store.getKv(key)?.value).toBe("[]");
+});
+
+it("rolls back just the unsent image request and sends the same attachment exactly once on retry", async () => {
+  const s = await start("上一条"); await ended(s);
+  const key = "deepseek:history:" + s.id;
+  const before = store.getKv(key)!.value;
+  script = () => ({ kind: "error", status: 429, type: "rate_limit_error", message: "busy" });
+  const image = testImage();
+  await runtime.sendMessage(s.id, "看这张图", [image]); await ended(s);
+  const item = store.listItems(s.id).find(i => i.type === "user" && i.text === "看这张图")!;
+  expect(item).toMatchObject({ delivery: "unsent" });
+  expect(store.getKv(key)?.value).toBe(before);
+  expect(() => visionFiles(store, s, [item.id + "#1"])).toThrow();
+  script = () => ({ kind: "text", text: "看到了" });
+  await runtime.resend(s.id, item.id, [image]); await ended(s);
+  const saved = store.getKv(key)!.value;
+  expect(mock.requests.at(-1)!.images).toBe(1);
+  expect(saved.split("看这张图")).toHaveLength(2);
+  expect(saved).not.toContain(TINY_PNG_BASE64);
+  expect(visionFiles(store, s, [item.id + "#1"])).toHaveLength(1);
+});
+
+it("refuses queued image replacement without recording or transmitting the changed image", async () => {
+  const image = testImage();
+  script = () => ({ kind: "text", text: "第一条尚未结束".repeat(20), chunks: 6, delayMs: 30 });
+  const s = await start("第一条");
+  await until(() => replies(s).length > 0);
+  expect((await runtime.sendMessage(s.id, "第二条带图", [image])).mode).toBe("queue");
+  writeFileSync(image.path, "replaced");
+  await until(() => store.getSession(s.id)?.status === "error");
+  expect(mock.requests).toHaveLength(1);
+  expect(store.getKv("deepseek:history:" + s.id)!.value).not.toContain("第二条带图");
+  const failed = store.listItems(s.id).find(i => i.type === "user" && i.text === "第二条带图")!;
+  expect(failed).toMatchObject({ delivery: "unsent", deliveryReason: expect.stringContaining("图片已变化") });
+  expect(() => visionFiles(store, s, [failed.id + "#1"])).toThrow();
+});
+
+it("keeps one long tool log in its original session, not in the history KV, and can page it after restart", async () => {
+  const s = await start("");
+  const other = await start("");
+  const content = "A".repeat(26_000) + "可复核的结尾";
+  writeFileSync(join(workspace.path, "log.txt"), content);
+  script = req => req.afterToolOutput ? { kind: "text", text: "读取结束" } : { kind: "tool_use", name: "read", input: { path: "log.txt" } };
+  await runtime.sendMessage(s.id, "读取日志"); await ended(s);
+  const log = store.listItems(s.id).find(i => i.type === "tool")!;
+  expect(log).toMatchObject({ detail: expect.stringContaining(content) });
+  const saved = store.getKv("deepseek:history:" + s.id)!.value;
+  expect(saved.length).toBeLessThan(1800);
+  expect(saved).not.toContain("可复核的结尾");
+  expect(mock.requests[1]!.lastTool!.result).toContain(content);
+  // On upgrade only a matching native tool record may replace the full legacy result.
+  const oldRows = JSON.parse(saved);
+  if (log.type !== "tool") throw Error("missing log");
+  oldRows[2].content[0].content = log.detail;
+  store.setKv("deepseek:history:" + s.id, JSON.stringify(oldRows));
+  const orphan = directHistory(store, other.id, "deepseek:history:" + other.id);
+  orphan.append(oldRows[2]);
+  expect(store.getKv("deepseek:history:" + other.id)?.value).toContain("可复核的结尾");
+  await runtime.closeAll();
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" },
+    client: key => deepSeekClient(key, mock.baseUrl), skills: { home: join(root, "home"), env: {} } });
+  script = req => req.afterToolOutput ? { kind: "text", text: JSON.parse(req.lastTool!.result).text }
+    : { kind: "tool_use", name: "history_read", input: { message: 3, offset: 25_000 } };
+  await runtime.sendMessage(s.id, "再核对末尾"); await ended(s);
+  expect(JSON.stringify(mock.requests[2]!.body)).not.toContain(log.id);
+  expect(replies(s).at(-1)).toContain("可复核的结尾");
+  expect(JSON.parse(store.getKv("deepseek:history:" + s.id)!.value)[2]).toEqual(JSON.parse(saved)[2]);
+  // Even a transplanted row cannot fetch an item belonging to another session.
+  store.setKv("deepseek:history:" + other.id, saved);
+  script = req => req.afterToolOutput ? { kind: "text", text: JSON.parse(req.lastTool!.result).text }
+    : { kind: "tool_use", name: "history_read", input: { message: 3 } };
+  await runtime.sendMessage(other.id, "读历史"); await ended(other);
+  expect(replies(other).at(-1)).toContain("原工具记录已不可用");
+  store.replaceItem({ ...log, detail: "未经核验的修改" });
+  await runtime.sendMessage(s.id, "再核对版本"); await ended(s);
+  expect(replies(s).at(-1)).toContain("原工具记录已不可用");
 });
 
 it("keeps the previous history after a failed vision call and resends the same image row", async () => {
@@ -564,6 +732,49 @@ it("restores native conversation history after recreating the runtime", async ()
   script = (req) => ({ kind: "text", text: JSON.stringify(req.body.messages) });
   await runtime.sendMessage(s.id, "continue"); await ended(s);
   expect(replies(s).at(-1)).toContain("remember"); expect(replies(s).at(-1)).toContain("continue");
+});
+
+it("reopens long history without resending old images and reads a missing decision by its local message number", async () => {
+  const s = await start("");
+  await runtime.sendMessage(s.id, "最早的要求", [testImage()]); await ended(s);
+  await runtime.closeAll();
+  const key = "deepseek:history:" + s.id;
+  const original = JSON.parse(store.getKv(key)!.value);
+  for (let i = 0; i < 600; i++) {
+    original.push({ role: "user", content: i === 20 ? "第 21 轮约定只核对客户端" : "模拟历史" + "约束".repeat(80) },
+      { role: "assistant", content: [{ type: "text", text: "答复 " + i }] });
+  }
+  store.setKv(key, JSON.stringify(original));
+  writeAutoCompactProfiles(store, [s.profileId], { [s.profileId]: 50_000 });
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" },
+    client: key => deepSeekClient(key, mock.baseUrl), skills: { home: join(root, "home"), env: {} } });
+  script = req => req.afterToolOutput ? { kind: "text", text: JSON.parse(req.lastTool!.result).text }
+    : { kind: "tool_use", name: "history_read", input: { message: 43 } };
+  await runtime.sendMessage(s.id, "把之前那个约定找回来。"); await ended(s);
+  expect(mock.requests[1]!.tools).toContain("history_read");
+  expect(mock.requests[1]!.images).toBe(0);
+  expect(mock.requests[1]!.lastUserText).toBe("把之前那个约定找回来。");
+  const sent = JSON.stringify(mock.requests[1]!.body.messages);
+  expect(sent).toContain("最早的要求");
+  expect(sent).toContain("答复 599");
+  expect(sent).not.toContain("第 21 轮约定");
+  expect(sent).not.toContain(TINY_PNG_BASE64);
+  expect(Buffer.byteLength(sent)).toBeLessThan(100_000);
+  expect(replies(s).at(-1)).toBe("第 21 轮约定只核对客户端");
+  expect(store.listItems(s.id).find(i => i.type === "tool" && i.name === "history_read")).toMatchObject({ kind: "read", status: "completed" });
+  expect(JSON.parse(store.getKv(key)!.value).slice(0, original.length)).toEqual(original);
+});
+
+it("remembers an interrupted invocation without executing it again", async () => {
+  const s = await start("");
+  const history = [{ role: "user", content: "前一个问题" },
+    { role: "assistant", content: [{ type: "tool_use", name: "write", id: "dangling", input: { path: "stale.txt", content: "stale" } }] }];
+  store.setKv("deepseek:history:" + s.id, JSON.stringify(history));
+  await runtime.sendMessage(s.id, "进度怎样？"); await ended(s);
+  expect(mock.requests[0]!.body.messages).toMatchObject([...history, { role: "user", content: [
+    { type: "tool_result", tool_use_id: "dangling", is_error: true, content: expect.stringContaining("Host 已中断") },
+  ] }, { role: "user", content: "进度怎样？" }]);
+  expect(store.listItems(s.id).some(i => i.type === "tool")).toBe(false);
 });
 
 it("does not retry HTTP errors or expose the key in failure notices", async () => {
