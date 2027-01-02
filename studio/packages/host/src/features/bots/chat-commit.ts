@@ -75,8 +75,9 @@ export async function planChatCommit(host:Runtime,store:Store,bot:StudioBot,proj
   const selected=selection.mode==="staged" ? facts.files.filter(f=>f.staged) : facts.files.filter(f=>selection.files.includes(f.id));
   if (selection.mode==="staged" ? !facts.stagedAllowed : selected.length!==selection.files.length || selected.some(f=>!f.selectable))
     throw new HostError("conflict","选中的改动无法按原范围提交，未修改仓库。");
-  const preview=[selection.mode==="staged"?"只提交当前暂存的内容":"按文件提交下列改动",...selected.map(f=>f.path),"",selection.message].join("\n");
-  return {branch:facts.branch,preview,confirmation,async run(operation,guard,origin,beforeWrite) {
+  const review=selected.filter(f=>"requiresReview" in f && f.requiresReview);
+  const preview=[selection.mode==="staged"?"只提交当前暂存的内容":"按文件提交下列改动",...selected.map(f=>review.includes(f)?"内容检查提示，请先在本机核对是否含敏感信息，再确认提交："+f.path:f.path),"",selection.message].join("\n");
+  return {branch:facts.branch,preview,confirmation:confirmation || review.length>0,async run(operation,guard,origin,beforeWrite) {
     const key=CHAT_COMMIT_PREFIX+assignmentFingerprint([operation]);
     const binding=assignmentFingerprint([bot.id,project.id,project.path,input.entry,input.request,input.context,selection,stamp]);
     const prior=store.getKv(key);

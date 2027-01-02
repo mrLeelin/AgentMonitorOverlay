@@ -99,8 +99,9 @@ async function workingFile(cwd:string,name:string) {
     const after=await handle.stat();
     if (after.dev!==info.dev || after.ino!==info.ino || after.nlink!==1 || after.size!==info.size || relative(file,await realpath(file))) throw changed();
     const bytes=await handle.readFile();
-    if (bytes.length!==info.size || !safeText(bytes.toString("utf8").replaceAll("\0",""))) return;
-    return {hash:digest(bytes),size:bytes.length};
+    if (bytes.length!==info.size) throw changed();
+    const requiresReview=!safeText(bytes.toString("utf8").replaceAll("\0",""));
+    return {hash:digest(bytes),size:bytes.length,requiresReview};
   } finally { await handle.close(); }
 }
 
@@ -121,7 +122,12 @@ async function snapshot(cwd:string,check:()=>void,limited:boolean) {
     throw conflict("请在可用的本地 Git 分支提交。");
   if (rows.some(r=>r.startsWith("u "))) throw conflict("仓库仍有未解决的冲突。");
   const head=ref==="(initial)" ? "" : ref;
-  const files:Fact[]=[];
+  const files:(Fact & {requiresReview?:boolean})[]=[];
+  const excluded:{path:string|undefined;reason:string}[]=[];
+  function skip(reason:string,path?:string) {
+    hidden++;
+    if (excluded.length<160) excluded.push({path,reason});
+  }
   const hashes:string[]=[];
   let hidden=0,stagedCount=0,bytes=0;
   for (const row of rows) {
@@ -133,31 +139,36 @@ async function snapshot(cwd:string,check:()=>void,limited:boolean) {
     const staged=newFile || row[2]==="." ? "" : row[2]!;
     const unstaged=newFile ? "?" : row[3]==="." ? "" : row[3]!;
     if (staged) stagedCount++;
-    // Porcelain paths are relative to the repository root, even for a nested Studio project.
     if (!name.startsWith(prefix)) continue;
     const path=name.slice(prefix.length);
-    if (!visibleProjectPath(path) || !safeText(path) || /[\uFFFD]/.test(path) || files.length>=160 ||
-        (!newFile && (fields[2]!=="N..." || fields.slice(3,6).some(mode=>!["100644","100755","000000"].includes(mode)))) ||
-        !newFile && !staged && unstaged==="A") { hidden++;continue; }
+    if (!visibleProjectPath(path) || !safeText(path) || /[\uFFFD]/.test(path)) { skip("路径受保护");continue; }
+    if (files.length>=160) { skip("清单达到 160 项",path);continue; }
+    if ((!newFile && (fields[2]!=="N..." || fields.slice(3,6).some(mode=>!["100644","100755","000000"].includes(mode)))) ||
+        !newFile && !staged && unstaged==="A") { skip("特殊文件模式或索引状态",path);continue; }
     check();
     const missing=unstaged==="D" || staged==="D" && !unstaged;
     const data=missing ? undefined : await workingFile(cwd,path);
-    if (!missing && !data || (bytes+=data?.size??0)>64*1024*1024) { hidden++;continue; }
+    if (!missing && !data) {
+      const info=await lstat(join(cwd,path));
+      skip(info.nlink!==1?"硬链接":info.size>limit?"超过 16 MB":"文件类型或实际路径异常",path);continue;
+    }
+    if ((bytes+=data?.size??0)>64*1024*1024) { skip("清单内容累计超过 64 MB",path);continue; }
+    let requiresReview=!!data && data.requiresReview;
     if (staged && staged!=="D") {
       const blob=await run("cat-file","blob",fields[7]!);
-      if (!safeText(blob.replaceAll("\0",""))) { hidden++;continue; }
+      if (!safeText(blob.replaceAll("\0",""))) requiresReview=true;
     }
+    if (requiresReview && limited) { skip("内容检查未通过，受限权限不可选",path);continue; }
     hashes.push(data?.hash??"");
     files.push({id:files.length+1,path,staged,unstaged,selectable:!(staged && unstaged),
-      ...(newFile && data && {summary:"新增 "+data.size+" 字节"})});
+      ...(requiresReview ? {requiresReview:true,summary:"内容检查提示，需本人核对后批准"} : newFile && data && {summary:"新增 "+data.size+" 字节"})});
   }
-  // A staged deletion followed by a replacement has two entries for one path. Only the staged snapshot is unambiguous.
   for (const file of files) if (files.some(other=>other!==file && other.path===file.path)) file.selectable=false;
   const stagedAllowed=stagedCount>0 && stagedCount===files.filter(f=>f.staged).length;
   const stamp=digest(JSON.stringify([root.dev,root.ino,policy,prefix,branch,head,status,hashes,files,stagedAllowed,
     await exists(index) ? digest(await readFile(index)) : ""]));
   check();
-  return {stamp,index,prefix,sign:policy.sign,facts:{branch,head,files,hidden,stagedAllowed,empty:!files.length && !hidden}};
+  return {stamp,index,prefix,sign:policy.sign,facts:{branch,head,files,hidden,...(hidden>0 && {excluded}),stagedAllowed,empty:!files.length && !hidden}};
 }
 
 export async function prepareChatCommit(cwd:string,check:()=>void,limited=false) {
