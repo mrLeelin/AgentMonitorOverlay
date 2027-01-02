@@ -229,7 +229,7 @@
       "label": "给 agent 的 AMO MCP 工具和角色卡",
       "aliases": ["amo MCP", "amo_guide", "amo_whoami", "角色卡", "roleCard", "tool-kit", "amoToolsFor", "MCP 工具", "工具列表", "unity_editor_slot", "tools/list"],
       "category": "host",
-      "purpose": "Studio 给每个会话的 amo MCP 服务：各 feature 的 mcp.ts 提供工具（task_*、canvas_*、session_start、issue_* …），mcp/tools.ts 汇总并按会话身份筛选；amo_guide 的说明文字和 amo_whoami 的角色卡在 features/guide。",
+      "purpose": "各功能的 mcp.ts 提供工具，mcp/tools.ts 按会话身份筛选。普通任务的角色卡在 features/guide。机器人聊天先读当前身份再读内置 Skill，amo_whoami 只返回本会话可见的资料。",
       "anchors": [
         { "label": "MCP 服务", "path": "studio/packages/host/src/mcp/amo-mcp.ts", "anchor": "export function createAmoMcpServer" },
         { "label": "Codex 首次获取工具列表时等待会话身份绑定", "path": "studio/packages/host/src/mcp/identity.ts", "anchor": "issueForThread(bot:" },
@@ -239,10 +239,11 @@
         { "label": "工具写法", "path": "studio/packages/host/src/mcp/tool-contract.ts", "anchor": "export interface AmoTool" },
         { "label": "amo_guide 的文字", "path": "studio/packages/host/src/features/guide/guide.ts", "anchor": "GUIDE" },
         { "label": "角色卡", "path": "studio/packages/host/src/features/guide/role.ts", "anchor": "export function roleCard" },
+        { "label": "机器人聊天身份与可见范围", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "chatWhoami(sessionId: Id)" },
         { "label": "执行清单的三档指引与渠道工具选择", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function planGuidance" },
         { "label": "角色判断", "path": "studio/packages/host/src/core/role.ts", "anchor": "roleFacts" }
       ],
-      "related": ["workflow.newMcpTool", "studio.topics", "studio.mcpServers"],
+      "related": ["workflow.newMcpTool", "studio.botConversation", "studio.topics", "studio.mcpServers"],
       "next": ["studio/plans/done/stage-15.md"]
     },
     {

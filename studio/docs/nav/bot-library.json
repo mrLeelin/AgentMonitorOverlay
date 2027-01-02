@@ -3,27 +3,29 @@
   "topics": [{
     "id": "studio.botLibrary",
     "label": "团队项目协作、成员近期经历与记忆预算",
-    "aliases": ["知识库", "技能库", "群聊记忆", "机器人记忆", "近期经历", "上下文预算", "BM25", "搜索记忆", "memory_search", "memory_read", "默认项目", "跨群邀请", "临时邀请", "直接交办", "发送并开工", "开工规则", "按这版做", "自动开工"],
+    "aliases": ["知识库", "技能库", "群聊记忆", "机器人记忆", "长期偏好", "近期经历", "上下文预算", "BM25", "搜索记忆", "memory_search", "memory_read", "memory_save", "默认项目", "跨群邀请", "临时邀请", "直接交办", "发送并开工", "开工规则", "按这版做", "自动开工"],
     "category": "host",
-    "purpose": "单一发送入口按用户原话选择讨论或交办。成员在参与时保留有限摘录，按当前输入和可见范围选取。旧知识库、AMO 技能库已停用，项目和原生技能沿用各自来源。",
-    "steps": ["工作方式从团队信息栏进入。切换时检查旧群消息队列和独立文本讨论。", "核对正在发送的本人消息、参与者、项目权限和临时邀请。群解散不触发整理。对比稳定身份与单轮补充，限制总长度。", "验证交办必须同时检查预览和提交。用隔离数据测试并发消息、权限变化、邀请撤销和旧引用。"],
+    "purpose": "团队群向模型提供当前项目、成员职责、权限和可见的近期讨论。本人可以在主聊天里让机器人记住长期偏好。内置聊天 Skill 随 Host 提供，和旧知识库、技能库的管理页面分开。",
+    "steps": ["工作方式从团队信息栏进入。切换时检查旧群消息队列和独立文本讨论。", "核对本条消息、参与者、项目权限和临时邀请。群解散不触发整理。区分长期身份和本轮资料，限定可见范围及总长度。", "保存偏好要查本人原话和实际写入回执。用隔离数据验证临时要求、拒绝留存、跨聊天引用、撤权和旧版本。", "验证交办时同时检查预览和提交，覆盖并发消息、权限变化、临时邀请撤销和旧引用。"],
     "anchors": [
       {"label":"群设置和临时邀请","path":"studio/packages/ui/src/bots/GroupPolicy.tsx","anchor":"export function GroupPolicyPanel"},
-      {"label":"项目群消息语义判断","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function projectIntent("},
-      {"label":"明确交办模式的独立核对和选人","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function dispatchChoice("},
+      {"label":"团队群模型返回的操作参数","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function projectIntent("},
+      {"label":"提供可接手成员的职责和读写权限","path":"studio/packages/host/src/features/bots/group-coordination.ts","anchor":"this.bots.groupAssignmentOptions"},
       {"label":"点名和最新方案绑定","path":"studio/packages/protocol/src/group-send.ts","anchor":"export function groupSendDecision"},
       {"label":"确认开工时复核执行人和方案","path":"studio/packages/host/src/features/botleads/group-work.ts","anchor":"private checkAutoStart("},
-      {"label":"项目识别和分开发送","path":"studio/packages/ui/src/bots/BotGroupComposer.tsx","anchor":"function splitProjects"},
+      {"label":"选定项目、项目地址与上轮项目范围","path":"studio/packages/ui/src/bots/groupRouting.ts","anchor":"export function groupProjectRoute("},
       {"label":"群消息授权","path":"studio/packages/host/src/features/bots/group-policy.ts","anchor":"export function groupScope"},
       {"label":"检索近期群讨论","path":"studio/packages/host/src/features/bots/recent.ts","anchor":"export function recallDiscussion("},
       {"label":"私聊引用近期讨论","path":"studio/packages/host/src/features/bots/recent.ts","anchor":"export function privateRecall("},
       {"label":"长期记忆与工程笔记限量选取","path":"studio/packages/host/src/features/botdata/memory-card.ts","anchor":"export function cardMemory("},
       {"label":"可见资料的本地 BM25 排序","path":"studio/packages/host/src/features/botdata/memory-rank.ts","anchor":"export function rankMemory"},
       {"label":"仅本人主聊天可搜索和补读","path":"studio/packages/host/src/features/bots/memory-tools.ts","anchor":"export function memoryTools("},
+      {"label":"主聊天保存长期偏好的工具","path":"studio/packages/host/src/features/bots/memory-tools.ts","anchor":"memory_save"},
+      {"label":"核对本人原话并写入对应机器人的记忆","path":"studio/packages/host/src/features/bots/service.ts","anchor":"saveHomeMemory(sessionId:"},
       {"label":"身份与单轮摘录分开传递","path":"studio/packages/host/src/runtime/runtime.ts","anchor":"export function splitBotReferences("},
       {"label":"群交办事务","path":"studio/packages/host/src/features/botleads/group-work.ts","anchor":"private plan(d:"}
     ],
-    "related":["studio.groupWork","studio.bots"],
+    "related":["studio.botConversation","studio.groupWork","studio.bots"],
     "next":["studio/plans/done/bot-collaboration-knowledge-skills.md","studio/packages/host/src/features/bots/group-recall.test.ts","studio/packages/host/src/features/bots/memory-card.test.ts","studio/packages/host/src/mcp/amo-mcp.test.ts","studio/e2e/studio/bot-library.spec.ts"]
   }]
 }
