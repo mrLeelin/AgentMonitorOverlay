@@ -75,7 +75,7 @@ function Delivery({card,hub,close}:{card:Card;hub:Hub;close:()=>void}){
       </>}
     </section>)}
     {rows?.results.filter(r=>!hub.batch||r.id===hub.delivery).map(r=><section className="hub-item" key={r.id}>
-      <strong>{r.state==="submitted"?"已提交":r.state==="accepted"?"已验收":r.state==="delivered"?"已交付":r.state==="manual"?"手动完成":r.state==="returned"?"已退回":"历史记录"}</strong>
+      <strong>{r.state==="submitted"?"已提交":r.state==="accepted"?"已验收":r.state==="delivered"?r.recognizedAt?"已认可":"已交付":r.state==="manual"?"手动完成":r.state==="returned"?r.chatRevision?"已提出修改":"已退回":"历史记录"}</strong>
       <p>{r.summary}</p><h3>验证记录</h3><p>{r.verification}</p>{r.review&&<p>{r.review}</p>}
       {r.reviewable&&has(c,"reviewWork")&&<>
         {field(r.id,"验收结论或退回原因")}

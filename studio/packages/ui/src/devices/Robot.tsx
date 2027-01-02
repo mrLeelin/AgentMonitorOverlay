@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ArrowUp, Check, CheckCheck, ChevronRight, CirclePause, FilePlus2, MessageCircle, MessagesSquare, Pause, Pencil, Play, Plus, Send, Users } from "lucide-react";
-import type { DirectBotConfig, DirectBotItem, DirectBotPage, DeviceResult } from "@amo-studio/protocol";
-import { ModelPicker } from "./ModelPicker.js";
+import { ArrowUp, Check, CheckCheck, ChevronRight, CirclePause, Cpu, FilePlus2, MessageCircle, MessagesSquare, Pause, Pencil, Play, Plus, Send, Users } from "lucide-react";
+import type { DirectBotConfig, DirectBotItem, DirectBotPage, DeviceGroupPreview, DeviceResult } from "@amo-studio/protocol";
+import { ModelPicker, effortName } from "./ModelPicker.js";
+import { BotAvatar } from "../bots/BotAvatar.js";
 import { Bar, Busy, Empty, IconButton, Sheet, Switch } from "./controls.js";
 import { belongs, when, type Card, type Connection } from "./model.js";
 import { CardGlyph, Entry, has, MList, SelectComputer, Sessions, useAction, useDetail, type Hub } from "./hub.js";
@@ -159,9 +160,28 @@ export function GroupPage({hub,card}:{hub:Hub;card:Card}){
   const g=card.group!,c=card.connection;
   const [editing,edit]=useState(false),[message,write]=useState(""),[members,pick]=useState<string[]>([]);
   const [sheet,compose]=useState(false);
+  const [revision,bindRevision]=useState<string>();
+  const [preview,display]=useState<DeviceGroupPreview>();
   const {value,error:problem,reload}=useDetail(hub,c,"group",g.id);
-  const {run,busy,error}=useAction(hub);
+  const {run,busy,error,show}=useAction(hub);
   const targets=c.data?.directory?.bots.filter(b=>g.memberIds.includes(b.id)&&b.enabled)??[];
+  const chat=value?.scope===c.data?.scope ? value?.groupChat : undefined;
+  const allowed=has(c,"send") && has(c,"dispatch") &&
+    (chat?.follow ? chat.follow==="append" || has(c,"reviewWork") : !!chat?.canPropose && has(c,"create"));
+  const member=(id:string,name:string)=>{
+    const avatar=targets.find(t=>t.id===id)?.avatar;
+    return <span className="device-group-member"><BotAvatar botId={null} name={name} size={20}
+      avatar={avatar?.startsWith("mascot:")||avatar?.startsWith("data:image/png;base64,")?avatar:null}/>{name}</span>;
+  };
+  const plan=(postId:string,token?:string)=>void run(c,{type:chat?.follow?"groupFollow":"groupWork",id:g.id,postId,token},result=>{
+    if(result.groupReceipt) {
+      display(undefined);
+      hub.message(chat?.follow==="return" ? "已退回本版交付，修改意见已登记。" : ({carded:"已创建任务，正在安排启动。",queued:"已排队。",delivered:"工作要求已送达。",
+        failed:"任务已记录，启动失败，请在电脑上核对。",unknown:"送达结果待核对，请勿重复开工。"})[result.groupReceipt.state]);
+    } else if(result.groupPreview)display(result.groupPreview);
+    else show("未收到有效回执，请刷新群聊核对。");
+    reload();
+  });
   return <div className="rw-layer">
     <Bar title={g.name} sub={c.peer.name+" · "+g.memberIds.length+" 位成员"} back={hub.back}>
       {has(c,"configureBots")&&<IconButton name="编辑团队" icon={Pencil} onClick={()=>edit(true)}/>}
@@ -171,18 +191,38 @@ export function GroupPage({hub,card}:{hub:Hub;card:Card}){
       {(problem||error)&&<p className="rw-alert">{problem||error}</p>}
       {value?.posts?.length?value.posts.map(p=><section key={p.id} className="hub-item">
         <small>{p.author||"你"} · {when(p.createdAt)}</small><p>{p.text}</p>
-        {p.replies.map(r=><div key={r.botId}><b>{r.botName}</b><p>{r.result||({queued:"已排队",running:"正在回复",waiting:"等待处理",stopped:"已停止",failed:"回复失败",completed:"已完成"})[r.status]}</p>
-        {has(c,"stop")&&["running","waiting","queued"].includes(r.status)&&<button disabled={busy} className="rw-link" onClick={()=>{if(confirm("停止此回复？"))void run(c,{type:"stopReply",id:g.id,postId:p.id,botId:r.botId},reload);}}>停止回复</button>}</div>)}
+        {p.replies.map((r,index)=><div key={r.botId+"/"+index}>{member(r.botId,r.botName)}<p>{r.result||({queued:"已排队",running:"正在回复",waiting:"等待处理",stopped:"已停止",failed:"回复失败",completed:"已完成"})[r.status]}</p>
+        {has(c,"stop")&&["running","waiting","queued"].includes(r.status)&&<button disabled={busy} className="rw-link" onClick={()=>{if(confirm("停止此回复？"))void run(c,{type:"stopReply",id:g.id,postId:r.postId??p.id,botId:r.botId},reload);}}>停止回复</button>}</div>)}
+        {allowed&&chat?.proposal===p.id&&<button className="rw-primary" type="button" disabled={busy} onClick={()=>plan(p.id)}>
+          {chat.follow==="return"?"预览退回意见":chat.follow==="append"?"预览追加要求":"预览交办"}</button>}
       </section>):<p className="rw-hint">暂无团队消息</p>}
+      {chat?.status&&<p className="hub-tip" role="status">{chat.status}</p>}
     </div>
-    {has(c,"dispatch")&&has(c,"send")&&<button className="rw-fab" onClick={()=>compose(true)}><Send size={18}/>发群消息</button>}
+    {has(c,"dispatch")&&has(c,"send")&&<button className="rw-fab" disabled={!value||!!problem} onClick={()=>{bindRevision(chat?.revision);compose(true);}}><Send size={18}/>发群消息</button>}
     {editing&&<GroupEditor card={card} hub={hub} targets={[c]} close={()=>edit(false)}/>}
-    {sheet&&<Sheet title="发送到机器人团队" close={()=>compose(false)}><div className="rw-form">
-      <MList label="接收机器人" items={targets} value={members} change={pick}/>
-      <textarea aria-label="群消息" maxLength={12000} value={message} onChange={e=>write(e.target.value)} rows={4}/>
-      {error&&<p className="rw-alert">{error}</p>}
-      <button className="rw-primary" disabled={busy||!message.trim()||!members.length} onClick={()=>{
-        if(confirm("发送给 "+members.length+" 个机器人？可能分别消耗模型额度。"))void run(c,{type:"post",id:g.id,text:message,targetIds:members},()=>{compose(false);write("");pick([]);reload();});
+    {preview&&<Sheet title="核对交办内容" close={()=>{if(!busy)display(undefined);}}><div className="rw-form">
+      {allowed&&chat?.proposal===preview.postId ? <>
+        <strong>{preview.title}</strong>
+        <div>{preview.project} · {preview.action==="return"?"退回第 "+preview.version+" 版修改":preview.action==="append"?"追加到原任务":
+          preview.action==="execute"?"独立执行 · 独立工作树":"带队完成 · 独立工作树"}</div>
+        {member(preview.botId,preview.name)}
+        <small className="device-group-member"><Cpu size={16} aria-hidden="true"/>{preview.profile} · {preview.model??"默认型号"} · 思考 {effortName(preview.effort)}</small>
+        {preview.summary&&<details><summary>查看本版交付摘要</summary><div className="device-group-requirement">{preview.summary}</div></details>}
+        <div className="device-group-requirement">{preview.message}</div>
+        {error&&<p className="rw-alert" role="alert">{error}</p>}
+        <button className="rw-primary" type="button" disabled={busy||!!error} onClick={()=>plan(preview.postId,preview.token)}>
+          {preview.action==="return"?"确认退回":preview.action==="append"?"确认追加":"确认开工"}</button>
+      </> : <p className="rw-alert" role="alert">原提案或权限已变化，请返回群聊重新核对。</p>}
+      <button type="button" disabled={busy} onClick={()=>display(undefined)}>返回群聊</button>
+    </div></Sheet>}
+    {sheet&&<Sheet title="发送到机器人团队" close={()=>{if(!busy)compose(false);}}><div className="rw-form">
+      {chat?.project&&<small>{chat.project} · {chat.canPropose ? has(c,"reviewWork") ? "新工作先确认，已交付的任务可按授权直接改稿。" : "新工作开工前会请你确认。" : "本设备本次只讨论，不会开工"}</small>}
+      <MList label="接收机器人" items={targets} value={members} change={pick} render={member} disabled={busy}/>
+      <textarea aria-label="群消息" maxLength={12000} disabled={busy} value={message} onChange={e=>write(e.target.value)} rows={4}/>
+      {error&&<p className="rw-alert" role="alert">{error}</p>}
+      {revision!==chat?.revision&&<p className="rw-alert" role="alert">项目、成员或上文已有变化，草稿已保留。请返回群聊核对后再发。</p>}
+      <button className="rw-primary" disabled={busy||!value||!!problem||revision!==chat?.revision||!message.trim()||!members.length} onClick={()=>{
+        if(confirm("发送给 "+members.length+" 个机器人？可能分别消耗模型额度。"))void run(c,{type:"post",id:g.id,text:message,targetIds:members,revision},()=>{compose(false);write("");pick([]);reload();});
       }}>确认发送</button>
     </div></Sheet>}
   </div>;

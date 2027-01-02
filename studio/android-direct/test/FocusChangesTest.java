@@ -16,17 +16,23 @@ public class FocusChangesTest {
         for(String status:new String[]{"awaiting-approval","awaiting-answer","awaiting-review","interrupted","error","completed","idle"}) {
             state=sample(state,"running","",0);
             state=sample(state,status,"",1);
+            String expected=status.startsWith("awaiting-")?"waiting":status.equals("error")||status.equals("interrupted")?"error":"done";
+            if(!state.alerts.get(FocusChanges.sessionKey("s")).kind.value.equals(expected))throw new AssertionError(status);
             state=sample(state,status,"",0);
         }
         if(!FocusChanges.quiet(23,22,8)||!FocusChanges.quiet(7,22,8)||FocusChanges.quiet(8,22,8)||FocusChanges.quiet(14,22,8))throw new AssertionError("quiet hours");
         FocusChanges stale=new FocusChanges(state);
-        stale.attention("idle:s","t","s","超时");
+        stale.attention("idle:s","t","s",FocusChanges.Kind.ERROR,"等待回复");
         FocusChanges repeated=new FocusChanges(stale);
-        repeated.attention("idle:s","t","s","超时");
+        repeated.attention("idle:s","t","s",FocusChanges.Kind.ERROR,"Timeout");
         if(stale.alerts.size()!=1||!repeated.alerts.isEmpty())throw new AssertionError("repeated timeout");
+        if(stale.alerts.get("idle:s").kind!=FocusChanges.Kind.ERROR)throw new AssertionError("timeout used translated label");
+        repeated.attention("review:r","t","s",FocusChanges.Kind.WAITING,"运行出错的报告");
+        if(repeated.alerts.get("review:r").kind!=FocusChanges.Kind.WAITING)throw new AssertionError("review used translated label");
         FocusChanges done=new FocusChanges(state);
         done.task("t","示例","done");
         if(done.alerts.size()!=1) throw new AssertionError();
+        if(done.alerts.get("tt").kind!=FocusChanges.Kind.DONE)throw new AssertionError("task");
         FocusChanges multi=new FocusChanges(state);
         multi.request("s","t","主会话","q1",true);
         multi.request("s","t","主会话","q2",false);

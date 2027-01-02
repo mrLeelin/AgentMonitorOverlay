@@ -15,9 +15,10 @@ function required(intent: RemoteIntent): DeviceRight[] {
       case "saveBot": case "pauseBot": case "saveGroup": return ["configureBots"];
       case "botChat": return intent.newChat ? ["send", "create"] : ["send"];
       case "dispatch": return ["dispatch", "create"];
+      case "groupWork": return ["send","dispatch","create"];
       case "item": return intent.answer ? ["send"] : ["organize"];
       case "suggestion": return intent.adopt ? ["organize", "send", "create"] : ["organize"];
-      case "post": return ["send", "dispatch"];
+      case "post": case "groupFollow": return ["send", "dispatch"];
       case "stopReply": return ["stop"];
     }
   }

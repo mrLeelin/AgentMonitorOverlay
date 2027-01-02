@@ -14,6 +14,7 @@ import { history, projectItem } from "./projection.js";
 import { companion, readDocument } from "./documents.js";
 
 import { mobileSchema, runMobile, type MobileState } from "./mobile.js";
+import { deviceSource, type DeviceContext } from "./chat.js";
 
 const id = z.string().min(1).max(160);
 const text = z.string().trim().min(1).max(12000);
@@ -48,7 +49,7 @@ export const actionSchema = z.discriminatedUnion("op", [
   z.object({ op:z.literal("answer"), inlineScope:sha256, sessionId:id, itemId:id, requestId, answers:z.array(z.object({id:z.string().max(4096),selected:z.array(z.string().max(1000)).max(30),other:z.string().max(4096).optional()})).min(1).max(20) }),
 ]);
 
-export async function operate(host: DirectHost, grant: DeviceGrant, name: string, raw: unknown, remember: (id: string) => void, confirmed:readonly string[]=[], mobile?:MobileState, peer=""): Promise<DeviceResult> {
+export async function operate(host: DirectHost, grant: DeviceGrant, name: string, raw: unknown, remember: (id: string) => void, confirmed:readonly string[]=[], mobile?:MobileState, peer="", context?:DeviceContext): Promise<DeviceResult> {
   const action=actionSchema.parse(raw);
   const permitted=scope(host,grant);
   const {options,canSee,workspaces,models,project,model}=permitted;
@@ -62,7 +63,7 @@ export async function operate(host: DirectHost, grant: DeviceGrant, name: string
     return runMobile(host,permitted,base,mobile,peer,action.command,need,remember);
   }
   if (action.op==="receipt")return {...base,confirmed:confirmed.includes(action.checkId)};
-  if (action.op==="desk")return executeDesk(host,permitted,base,action,remember);
+  if (action.op==="desk")return executeDesk(host,permitted,base,action,remember,context);
   if (action.op==="list") {
     const full=action.edition===2&&!!action.directory;
     const sessions=host.store.listSessions();
@@ -190,11 +191,11 @@ export async function operate(host: DirectHost, grant: DeviceGrant, name: string
     need("upload");
     if(!mobile)throw denied();
     remember(action.requestId);
-    await mobile.send(host,peer,s.id,action.text,action.upload);
+    await mobile.send(host,peer,s.id,action.text,action.upload,deviceSource(host,grant,peer,s.id,true));
     return base;
   }
   remember(action.requestId);
-  if (action.op==="send") await host.sessions.sendMessage(s.id,action.text,[],[],{fromPerson:true});
+  if (action.op==="send") await host.sessions.sendMessage(s.id,action.text,[],[],{fromPerson:true,afterTurn:true,queuedFromDevice:deviceSource(host,grant,peer,s.id,false)});
   else if (action.op==="stop") await host.sessions.interrupt(s.id);
   else {
     const item=host.store.getItem(action.itemId);

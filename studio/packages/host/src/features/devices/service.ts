@@ -2,7 +2,7 @@ import { randomBytes, randomInt, randomUUID, X509Certificate } from "node:crypto
 import type { Server } from "node:https";
 import { hostname } from "node:os";
 import { z } from "zod";
-import type { DeviceGrant, DevicePeer, DeviceState, DeviceResult } from "@amo-studio/protocol";
+import type { DeviceBotBinding, DeviceGrant, DevicePeer, DeviceState, DeviceResult, SessionItem } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { callPlugin, pluginEnabled } from "../../plugins/ports.js";
@@ -15,6 +15,7 @@ import { actionSchema, grantSchema, operate } from "./actions.js";
 import { addresses, checkCode, DeviceError, exchange, fail, hash, listen, pinOf } from "./transport.js";
 
 import { MobileState } from "./mobile.js";
+import { botBinding, deviceSource, DeviceChannel, mayDeliver, validReturn, type DeviceContext } from "./chat.js";
 
 const code = z.string().regex(/^\d{6}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -30,8 +31,8 @@ const change = z.discriminatedUnion("op", [
   z.object({ op: z.enum(["forget", "revoke"]), id: z.uuid() }),
   z.object({ op: z.literal("pair"), address: z.string(), name: label, code, pin: digest.optional() }),
 ]);
-type Trusted = DevicePeer & DeviceGrant & { digest: string; recent: string[]; confirmed?:string[] };
-type Registry = { identity?: { id: string; cert: string }; trusted: Trusted[]; peers: (DevicePeer & { pin: string })[] };
+type Trusted = DevicePeer & DeviceGrant & { digest: string; recent: string[]; confirmed?:string[]; generation?:string };
+type Registry = { identity?: { id: string; cert: string }; trusted: Trusted[]; peers: (DevicePeer & { pin: string })[]; roleVersions?:Record<string,string> };
 const DEVICES_KEY = "devices.direct.v1";
 
 // Never forward the action object: it may contain files, approval answers, prompts or a screen capture.
@@ -48,6 +49,49 @@ function intent(action: z.infer<typeof actionSchema>): RemoteIntent {
 
 export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "attachments" | "topics" | "bots" | "orchestration" | "canvases"> {
   private readonly mobile=new MobileState();
+  private readonly channels=new Map<string,DeviceChannel>();
+  groupWork?:DeviceContext["work"];
+
+  roleChanged(id:string) {
+    const data=this.registry;
+    if(!data.trusted.some(peer=>peer.mode==="personal"))return;
+    (data.roleVersions??={})[id]=randomUUID();
+    this.save(data);
+  }
+
+  canSendReturn(taskId:string,resultId:string,origin:{sessionId:string;source:{account:string;device:string}}) {
+    const grant=this.registry.trusted.find(p=>p.id===origin.source.device);
+    try {
+      return !!(this.server && grant && pluginEnabled(this.store,"remote") &&
+        validReturn(this.host,grant,origin.source,taskId,origin.sessionId,resultId));
+    } catch {return false;}
+  }
+
+  botInput(binding:DeviceBotBinding,id:string,sessionId?:string) {
+    const peer=this.registry.trusted.find(p=>p.id===binding.device);
+    if(!peer || !this.server || !pluginEnabled(this.store,"remote") ||
+       botBinding(this.host,peer,peer.id,id,binding.create,binding.organize).stamp!==binding.stamp)
+      throw new HostError("read_only","设备授权或机器人配置已变化，首条消息未发送。");
+    if(sessionId) return deviceSource(this.host,peer,peer.id,sessionId,false);
+  }
+
+  validateQueued(item:SessionItem) {
+    if(item.type!=="user")return;
+    if(!item.queuedFromDevice || !("direct" in item.queuedFromDevice)) {
+      // A queued first message saved by an older Host has no pairing with which to validate a retry.
+      if(item.queuedFromDevice || !item.id.startsWith("bot-chat:") || !this.store.db.prepare(
+        "SELECT 1 FROM studio_bot_requests WHERE id=? AND session_id=? AND json_extract(data,'$.directOrigin')='device'"
+      ).get(item.id.slice("bot-chat:".length),item.sessionId))return;
+    }
+    const id=item.queuedFromDevice?.device;
+    const grant=this.registry.trusted.find(p=>p.id===id);
+    try {
+      if(this.server && grant && pluginEnabled(this.store,"remote") && mayDeliver(this.host,grant,item))return;
+    } catch { /* A removed session, role or workspace also invalidates the old pairing. */ }
+    const reason="设备授权、接收会话或模型已经变化，原消息未继续发送。请在设备上重新核对。";
+    this.host.sessions.inbox.expire(item.id,reason);
+    throw new HostError("read_only",reason);
+  }
   reading(raw:unknown){
     const {session,item}=z.object({session:z.string().max(160),item:z.string().max(160).optional()}).parse(raw);
     const enabled=pluginEnabled(this.store,"remote")&&!!this.server&&this.registry.trusted.some(p=>p.rights.includes("reading"));
@@ -88,7 +132,7 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
     const pending = this.pending;
     return { screenRequests:this.mobile.requests(), name: hostname(), address: this.address, addresses: this.testing ? ["127.0.0.1"] : addresses(), invitation: this.invitation, offer:this.offer?.state(),
       pending: pending && { id: pending.id, name: pending.name, address: pending.address, expires: pending.expires },
-      trusted: data.trusted.map(({ digest, recent, confirmed, ...peer }) => peer), peers: data.peers.map(({ pin, ...peer }) => peer) };
+      trusted: data.trusted.map(({ digest, recent, confirmed, generation, ...peer }) => peer), peers: data.peers.map(({ pin, ...peer }) => peer) };
   }
   stop() {
     // Plugin retirement also cancels outgoing commands, unlike closing only the local listener.
@@ -98,6 +142,7 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
   }
   private disconnect() {
     this.mobile.clear();
+    this.channels.clear();
     this.epoch++;
     this.stopDiscovery?.();this.stopDiscovery=undefined;
     this.watch?.close();this.watch=undefined;
@@ -167,7 +212,7 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
         if (status === "pairing") return fail("请先完成当前配对");
       }
       const data = this.registry;
-      if(c.op==="edit"||c.op==="revoke")this.mobile.forget(c.id);
+      if(c.op==="edit"||c.op==="revoke"){this.mobile.forget(c.id);this.channels.delete(c.id);}
       switch (c.op) {
         case "shareWindow":{
           if(!data.trusted.some(t=>t.id===c.id&&t.rights.includes("screen")))return fail("设备未获截图授权");
@@ -202,7 +247,7 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
           if (!p || p.id !== c.id || p.check !== c.check.trim().toUpperCase()) return fail("校验码不符或请求已过期");
           this.validateGrant(c.grant,c.personalConfirmed);
           const { expires, ...peer } = p;
-          data.trusted.push({ ...peer, ...c.grant, recent: [] });
+          data.trusted.push({ ...peer, ...c.grant, recent: [], generation:randomUUID() });
           this.save(data);
           this.pending = undefined;
           break;
@@ -212,7 +257,7 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
           const current = data.trusted.find(t => t.id === c.id);
           if (!current) return fail("授权已被撤销");
           // Replace all optional scopes, including when the user removes the last extra project.
-          Object.assign(current, { mode:"selected", extraProfiles: [], extraWorkspaces: [], confirmed:[] }, c.grant);
+          Object.assign(current, { mode:"selected", extraProfiles: [], extraWorkspaces: [], confirmed:[], generation:randomUUID() }, c.grant);
           this.save(data);
           break;
         }
@@ -307,6 +352,15 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
       check();
     }
     let submitted:string|undefined;
+    const channel=this.channels.get(peer.id)??new DeviceChannel();
+    this.channels.set(peer.id,channel);
+    const context:DeviceContext={channel,work:this.groupWork,
+      bot:(id,create,organize)=>botBinding(this.host,peer,peer.id,id,create,organize),
+      source:id=>deviceSource(this.host,peer,peer.id,id,false),check:()=>{
+      check();
+      checkRights();
+      if(this.channels.get(peer.id)!==channel)throw new DeviceError("设备授权已变化，请刷新");
+    }};
     const response=await operate(this.host, peer, hostname(), request, requestId => {
       const {current,active}=check();
       checkRights();
@@ -314,7 +368,7 @@ export class DevicesFeature extends Feature<"config" | "sessions" | "tasks" | "a
       submitted=requestId;
       active.recent=[requestId,...active.recent.slice(0,127)];
       this.save(current);
-    },peer.confirmed,this.mobile,peer.id);
+    },peer.confirmed,this.mobile,peer.id,context);
     // Reserve before dispatch to prevent replay. Only successful writes get a receipt.
     const {current,active}=check();
     if(submitted&&active.recent.includes(submitted)){

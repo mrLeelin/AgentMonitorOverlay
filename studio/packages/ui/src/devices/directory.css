@@ -27,6 +27,9 @@
 .rw .hub-tip {padding:13px 15px; background:var(--surface);border-radius:12px;margin:12px 0;color:var(--muted);font-size:.91em;}
 .rw .hub-tip b {color:var(--ink);}
 .rw .hub-tip p {margin-top:5px;}
+.rw .device-group-member {display:inline-flex;align-items:center;gap:7px;overflow-wrap:anywhere;}
+.rw .device-group-member .bot-avatar,.rw .device-group-member>svg {flex:none;}
+.rw .device-group-requirement {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;max-height:36vh;overflow:auto;padding:12px;background:var(--subtle);border-radius:10px;}
 .rw .hub-tags {display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:12px 0;}
 .rw .hub-tags button,.rw .hub-tags>span {background:var(--surface);font-size:.87em;min-height:40px;padding:7px 12px;border-radius:12px;color:var(--muted);display:flex;align-items:center;gap:5px;}
 .rw .hub-tags button[aria-pressed="true"],.rw .hub-tags .rw-primary {background:var(--wash);color:var(--accent);}

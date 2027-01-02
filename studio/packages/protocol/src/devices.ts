@@ -93,6 +93,9 @@ export interface DeviceMessage {
   usage?: { input: number; output: number; duration?: number };
 }
 export interface DeviceResult {
+  groupChat?: import("./device-desk.js").DeviceGroupChat;
+  groupPreview?: import("./device-desk.js").DeviceGroupPreview;
+  groupReceipt?: import("./bot-group-work.js").GroupWorkReceipt;
   /** History only. Commands and new model input need the task's own computer. Delivery review is independent. */
   desktopExecutionOnly?: true;
   mobileTools?:boolean;spot?:ReadingSpot;screenState?:"waiting"|"denied"|"ready";

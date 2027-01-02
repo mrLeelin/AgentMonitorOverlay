@@ -4,6 +4,7 @@ import { reviewableDelivery, type Access, type DirectHost } from "./catalog.js";
 import { DeviceError, hash } from "./transport.js";
 import { forNewSession, tuningSchema } from "./models.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
+import { deviceFollowUp, deviceGroupWork, groupChat, sendGroup, type DeviceContext } from "./chat.js";
 
 const id=z.string().trim().min(1).max(160);
 const title=z.string().trim().min(1).max(100);
@@ -34,7 +35,9 @@ const commands=z.discriminatedUnion("type",[
   z.object({type:z.literal("suggestion"),botId:id,id,op:z.enum(["adopt","dismiss"]),text:text.optional()}),
   z.object({type:z.literal("group"),id}),
   z.object({type:z.literal("saveGroup"),id:id.optional(),name:title.max(40),memberIds:z.array(id).min(1).max(100)}),
-  z.object({type:z.literal("post"),id,text,targetIds:z.array(id).min(1).max(100)}),
+  z.object({type:z.literal("post"),id,text,targetIds:z.array(id).min(1).max(100),revision:id.optional()}).strict(),
+  z.object({type:z.literal("groupWork"),id,postId:id,token:z.uuid().optional()}).strict(),
+  z.object({type:z.literal("groupFollow"),id,postId:id,token:z.uuid().optional()}).strict(),
   z.object({type:z.literal("stopReply"),id,postId:id,botId:id}),
 ]);
 export const deskSchema=z.object({op:z.literal("desk"),command:commands,requestId:z.uuid().optional()});
@@ -44,7 +47,7 @@ function editFields(b:StudioBot):DirectBotConfig {
 const revision=(b:StudioBot)=>hash(JSON.stringify(editFields(b)));
 function disabled():never{throw new DeviceError("请在电脑设置中启用机器人，并检查此设备的授权");}
 function invalid():never{throw new DeviceError("目标不存在或不在当前授权范围内，请刷新");}
-export async function executeDesk(host:DirectHost,access:Access,base:DeviceResult,action:z.infer<typeof deskSchema>,remember:(id:string)=>void):Promise<DeviceResult> {
+export async function executeDesk(host:DirectHost,access:Access,base:DeviceResult,action:z.infer<typeof deskSchema>,remember:(id:string)=>void,context?:DeviceContext):Promise<DeviceResult> {
   if(!access.personal)throw new DeviceError("这项操作需要在电脑的设备连接中确认「我的设备」");
   const command=action.command;
   const can=(r:DeviceRight)=>base.rights.includes(r);
@@ -113,6 +116,7 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
         const workflow=host.orchestration.workflow(t.id);
         const results=workflow.results.filter(r=>r.taskId===t.id).slice(-6).reverse().map((r,i)=>({
           id:r.id,summary:r.summary.slice(0,16000),verification:r.verification.slice(0,10000),state:r.state,review:r.review?.slice(0,4000),
+          recognizedAt:r.recognizedAt,chatRevision:r.chatRevision,
           reviewable:!i&&can("reviewWork")&&reviewableDelivery(t,r),
         }));
         const decisions=host.store.listDecisions({state:"open"}).filter(d=>d.taskId===t.id&&d.state==="open"&&!d.routedToTaskId&&!t.managerTaskId).map(d=>({id:d.id,question:d.question,options:d.options,detail:d.detail?.slice(0,12000)}));
@@ -177,12 +181,14 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
       case "botChat": {
         const b=bot(command.id);
         if(!b.enabled)throw new DeviceError("机器人已暂停，请先启用");
+        if(!context)invalid();
         const request=write("send",...(command.newChat||!b.homeSessionId?["create" as const]:[]));
+        const origin=context.bot(b.id,command.newChat||!b.homeSessionId);
         if(command.newChat) {
-          const session=await host.bots.newChat(b.id,{id:request,text:command.text},"device");
+          const session=await host.bots.newChat(b.id,{id:request,text:command.text},origin);
           return {...base,sessionId:session.id};
         }
-        const sent=await host.bots.request(b.id,{id:request,destination:"home",text:command.text},false,undefined,undefined,"device");
+        const sent=await host.bots.request(b.id,{id:request,destination:"home",text:command.text},false,undefined,undefined,origin);
         if(sent.status==="failed")throw new DeviceError("消息未能送达，请在电脑查看机器人状态");
         return {...base,sessionId:sent.sessionId??undefined};
       }
@@ -224,18 +230,25 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
           return base;
         }
         if(!command.text)invalid();
+        if(!context)invalid();
         const request=write("organize","send","create");
-        const session=await host.bots.newChat(b.id,{id:request,text:command.text},"device");
+        const session=await host.bots.newChat(b.id,{id:request,text:command.text},context.bot(b.id,true,true));
         host.bots.suggestions.settle(b.id,command.id,"adopt");
         return {...base,sessionId:session.id};
       }
       case "group": {
         const g=group(command.id);
-        const posts=host.bots.posts(g.id).slice(-50).map(p=>({
+        const history=host.bots.posts(g.id).slice(0,50);
+        // The Host lists newest first. Never display an internal stage prompt as a message by the person.
+        const posts=history.filter(p=>!p.coordination || p.coordination.stage==="input").reverse().map(p=>({
           id:p.id,text:p.text.slice(0,6000),createdAt:p.createdAt,author:p.author?.botName,
-          replies:p.replies.map(r=>({botId:r.botId,botName:r.botName,status:r.status,result:r.result?.slice(0,3000)})),
+          replies:(p.coordination ? history.filter(s=>s.coordination?.rootId===p.id).reverse() : [p]).flatMap(stage=>stage.replies.map(r=>({
+            postId:stage.id,botId:r.botId,botName:r.botName,status:r.status,
+            result:!can("source") && (p.coordination?.resolution==="inspection" || p.coordination?.resolution==="directories")
+              ? "项目资料请在授权设备上查看。" : r.result?.slice(0,3000),
+          }))),
         }));
-        return {...base,posts};
+        return {...base,posts,...(context?{groupChat:groupChat(host,base,context,g,history)}:{})};
       }
       case "saveGroup": {
         if(command.id)group(command.id);
@@ -245,10 +258,20 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
       }
       case "post": {
         const g=group(command.id);
-        if(command.targetIds.some(id=>!g.memberIds.includes(id)))invalid();
+        if(!context || command.targetIds.some(id=>!g.memberIds.includes(id)))invalid();
         const request=write("send","dispatch");
-        await host.bots.post(g.id,{id:request,text:command.text,targetIds:command.targetIds});
+        await sendGroup(host,base,context,g,request,command);
         return base;
+      }
+      case "groupWork": {
+        if(!context || !can("send") || !can("dispatch") || !can("create"))throw new DeviceError("本设备没有确认派工的权限。");
+        if(command.token)write("send","dispatch","create");
+        return await deviceGroupWork(host,base,context,group(command.id),command);
+      }
+      case "groupFollow": {
+        if(!context || !can("send") || !can("dispatch"))throw new DeviceError("本设备没有追加工作的权限。");
+        if(command.token)write("send","dispatch");
+        return await deviceFollowUp(host,base,context,group(command.id),command);
       }
       case "stopReply": {
         group(command.id);

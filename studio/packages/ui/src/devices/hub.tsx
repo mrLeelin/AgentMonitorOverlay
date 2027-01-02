@@ -25,7 +25,7 @@ export interface Hub {
 export const has=(c:Connection,right:DeviceRight)=>alive(c)&&!!c.data?.rights.includes(right);
 export function sendDesk(bridge:Bridge,c:Connection,command:DeskCommand) {
   if(!alive(c)||!c.data?.directory?.personal)throw new Error("请连接新版电脑，并在电脑上选择「我的设备」");
-  const writing=!(command.type==="bot"||command.type==="group"||command.type==="workflow");
+  const writing=!(command.type==="bot"||command.type==="group"||command.type==="workflow"||(command.type==="groupWork"||command.type==="groupFollow")&&!command.token);
   return bridge.run(c.peer.id,{op:"desk",command,requestId:writing?requestId():undefined});
 }
 export function useAction(hub:Hub) {
@@ -97,9 +97,9 @@ export function Sessions({card,hub}:{card:Card;hub:Hub}){
 export function SelectComputer({targets,value,choose}:{targets:Connection[];value:string;choose:(id:string)=>void}){
   return <label>执行电脑<select value={value} onChange={e=>choose(e.target.value)}>{targets.map(c=><option key={c.peer.id} value={c.peer.id}>{c.peer.name} · {c.peer.address}</option>)}</select></label>;
 }
-export function MList({label,items,value,change}:{label:string;items:{id:string;name:string}[];value:string[];change:(v:string[])=>void}){
-  return <fieldset className="hub-multi"><legend>{label} · {value.length}</legend>
-    {items.map(t=><label key={t.id} className="rw-option"><input type="checkbox" checked={value.includes(t.id)} onChange={e=>change(e.target.checked?[...value,t.id]:value.filter(v=>v!==t.id))}/>{t.name}</label>)}
+export function MList({label,items,value,change,render,disabled}:{label:string;items:{id:string;name:string}[];value:string[];change:(v:string[])=>void;render?:(id:string,name:string)=>React.ReactNode;disabled?:boolean}){
+  return <fieldset className="hub-multi" disabled={disabled}><legend>{label} · {value.length}</legend>
+    {items.map(t=><label key={t.id} className="rw-option"><input type="checkbox" checked={value.includes(t.id)} onChange={e=>change(e.target.checked?[...value,t.id]:value.filter(v=>v!==t.id))}/>{render?.(t.id,t.name)??t.name}</label>)}
     {!items.length&&<small>暂无可选项</small>}
   </fieldset>;
 }

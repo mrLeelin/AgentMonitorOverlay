@@ -5,6 +5,7 @@ import { denied, type Access, type DirectHost } from "./catalog.js";
 import { DeviceError } from "./transport.js";
 import { projectItem } from "./projection.js";
 import { projectRead } from "./projectRead.js";
+import type { deviceSource } from "./chat.js";
 
 const id=z.string().min(1).max(160);
 export const mobileSchema=z.discriminatedUnion("type",[
@@ -64,7 +65,7 @@ export class MobileState {
     u.data+=c.data;u.time=Date.now();
     return u.data.length;
   }
-  async send(host:DirectHost,peer:string,session:string,text:string,token:string){
+  async send(host:DirectHost,peer:string,session:string,text:string,token:string,queuedFromDevice:ReturnType<typeof deviceSource>){
     this.expire();
     const u=this.uploads.get(peer);
     if(!u||u.token!==token||!u.data)throw new DeviceError("附件已失效，请重新选择");
@@ -72,7 +73,7 @@ export class MobileState {
     const data=Buffer.from(u.data,"base64");
     const image=/^image\/(png|jpeg|gif|webp)$/.test(u.mime);
     const a=image?host.attachments.save(data,u):host.attachments.saveFile(data,u.name);
-    await host.sessions.sendMessage(session,image?text:withFileRefs(text,[a.path]),image?[a.id]:[],[],{fromPerson:true});
+    await host.sessions.sendMessage(session,image?text:withFileRefs(text,[a.path]),image?[a.id]:[],[],{fromPerson:true,afterTurn:true,queuedFromDevice});
   }
 }
 

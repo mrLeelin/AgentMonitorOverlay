@@ -14,9 +14,19 @@ export interface DirectBot {
   taskId:string|null; homeSessionId:string|null; model?:string|null; open:number; waiting:number;
 }
 export interface DirectGroup {id:string;name:string;memberIds:string[]}
+/** Host-owned provenance of a deferred first message, never a client-supplied grant. */
+export interface DeviceBotBinding {device:string;stamp:string;create:boolean;organize:boolean}
+export interface DeviceGroupChat {
+  revision:string; project?:string; canPropose:boolean; proposal?:string; follow?: "append"|"return"; status?:string;
+}
+export interface DeviceGroupPreview {
+  postId:string; token:string; project:string; title:string; botId:string; name:string; action:"execute"|"lead"|"append"|"return";
+  version?:number; summary?:string;
+  message:string; profile:string; model?:string; effort?:string;
+}
 export interface DirectPost {
   id:string; text:string; createdAt:string; author?:string;
-  replies:Pick<BotRequest,"botId"|"botName"|"status"|"result">[];
+  replies:(Pick<BotRequest,"botId"|"botName"|"status"|"result">&{postId?:string})[];
 }
 export interface DirectBotConfig {
   name:string;profileId:string;workspaceId:string|null;purpose:string;
@@ -34,7 +44,7 @@ export interface DirectBotPage {
 }
 export interface DirectWorkflow {
   decisions:{id:string;question:string;options:string[];detail?:string}[];
-  results:{id:string;summary:string;verification:string;state:string;review?:string;reviewable:boolean}[];
+  results:{id:string;summary:string;verification:string;state:string;review?:string;recognizedAt?:string;chatRevision?:true;reviewable:boolean}[];
 }
 export interface DirectDirectory {
   personal:boolean; tasks:DirectTask[]; bots:DirectBot[]; groups:DirectGroup[]; botsEnabled:boolean;
@@ -58,5 +68,7 @@ export type DeskCommand =
   | {type:"suggestion";botId:string;id:string;op:"adopt"|"dismiss";text?:string}
   | {type:"group";id:string}
   | {type:"saveGroup";id?:string;name:string;memberIds:string[]}
-  | {type:"post";id:string;text:string;targetIds:string[]}
+  | {type:"post";id:string;text:string;targetIds:string[];revision?:string}
+  | {type:"groupWork";id:string;postId:string;token?:string}
+  | {type:"groupFollow";id:string;postId:string;token?:string}
   | {type:"stopReply";id:string;postId:string;botId:string};

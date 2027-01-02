@@ -193,9 +193,9 @@ public final class FocusService extends Service {
                     catch(Exception ignored){ /* Retry a failed read, never a write. */ }
                     ++w.failures;
                     if(w.failures==2&&w.last!=null)try{
-                        FocusChanges.Alert a=new FocusChanges.Alert("电脑离线 · "+w.name,"","","");
+                        FocusChanges.Alert a=new FocusChanges.Alert(FocusChanges.Kind.ERROR,"电脑离线 · "+w.name,"","","");
                         JSONObject prefs=store.prefs();
-                        JSONObject note=send(id,w,"offline",a,"error",null,prefs);
+                        JSONObject note=send(id,w,"offline",a,null,prefs);
                         store.record(id,w.last,w.cursor,new JSONArray().put(note));
                         MainActivity.signal("studio-inbox");
                     }catch(Exception ignored){}
@@ -253,7 +253,7 @@ public final class FocusService extends Service {
             }
             if(stalled&&requests==null){
                 errors++;
-                next.attention("idle:"+key,task,key,minutes+" 分钟未更新 · "+title);
+                next.attention("idle:"+key,task,key,FocusChanges.Kind.ERROR,minutes+" 分钟未更新 · "+title);
             }
             next.session(key,task,title,status,s.isNull("endedAt")?"":s.getString("endedAt"));
         }
@@ -263,10 +263,10 @@ public final class FocusService extends Service {
             if(task.optBoolean("archived"))continue;
             String taskId=task.getString("id"),title=task.getString("title");
             next.task(taskId,title,task.getString("column"));
-            if(task.has("reviewId")){pending++;next.attention("review:"+task.getString("reviewId"),taskId,"","待验收 · "+title);}
+            if(task.has("reviewId")){pending++;next.attention("review:"+task.getString("reviewId"),taskId,"",FocusChanges.Kind.WAITING,"待验收 · "+title);}
             JSONArray decisions=task.optJSONArray("decisionIds");
             if(decisions!=null)for(int q=0;q<decisions.length();q++){
-                pending++;next.attention("decision:"+decisions.getString(q),taskId,"","等待决策 · "+title);
+                pending++;next.attention("decision:"+decisions.getString(q),taskId,"",FocusChanges.Kind.WAITING,"等待决策 · "+title);
             }
         }
         if(control.isShutdown())return;
@@ -281,9 +281,9 @@ public final class FocusService extends Service {
         if(!reset&&missed!=null)for(int i=0;i<missed.length();i++){
             JSONObject row=missed.getJSONObject(i);
             String session=row.getString("session");
-            if(titles.containsKey(session))history.put(note(id,scope,"history",new FocusChanges.Alert("补记 · "+row.getString("label")+" · "+titles.get(session),"",session,"")).put("at",row.optString("at")));
+            if(titles.containsKey(session))history.put(note(id,scope,new FocusChanges.Alert(FocusChanges.Kind.HISTORY,"补记 · "+row.getString("label")+" · "+titles.get(session),"",session,"")).put("at",row.optString("at")));
         }
-        if(reply.optBoolean("gap"))history.put(note(id,scope,"history",new FocusChanges.Alert("部分旧事件已过期，请核对工作台","","","")));
+        if(reply.optBoolean("gap"))history.put(note(id,scope,new FocusChanges.Alert(FocusChanges.Kind.HISTORY,"部分旧事件已过期，请核对工作台","","","")));
         boolean moved=w.cursor!=cursor||w.failures>0||reset;
         if(!next.alerts.isEmpty()){
             JSONArray paired=peers();
@@ -293,9 +293,7 @@ public final class FocusService extends Service {
             for(Map.Entry<String,FocusChanges.Alert> entry:next.alerts.entrySet()){
                 String key=entry.getKey();
                 FocusChanges.Alert a=entry.getValue();
-                String kind=key.startsWith("idle:")||a.text.startsWith("运行出错")||a.text.startsWith("已中断")?"error":
-                    a.text.startsWith("等待")||a.text.startsWith("待验收")?"waiting":"done";
-                history.put(send(id,w,key,a,kind,quick.get(key),prefs));
+                history.put(send(id,w,key,a,quick.get(key),prefs));
             }
         }
         boolean changed=moved||history.length()>0||!w.last.current.equals(next.current);
@@ -323,7 +321,7 @@ public final class FocusService extends Service {
     }
     private FocusBall.Row ballRow(String peer,String scope,String session,String task,String title,JSONObject r,String started,JSONObject prefs)throws Exception{
         String item=r==null?"":r.getString("id");
-        JSONObject data=note(peer,scope,"waiting",new FocusChanges.Alert(title,task,session,item));
+        JSONObject data=note(peer,scope,new FocusChanges.Alert(FocusChanges.Kind.WAITING,title,task,session,item));
         Intent open=new Intent(this,MainActivity.class).setAction("dev.amo.FOCUS").putExtra("target",data.toString());
         String prompt=r!=null&&r.has("reply")&&prefs.optBoolean("reply",true)?r.optString("prompt",null):null;
         return new FocusBall.Row(title,open,prompt,started==null&&prompt==null?null:text->queries.execute(()->{
@@ -354,15 +352,15 @@ public final class FocusService extends Service {
     private JSONObject command(String id,JSONObject action)throws Exception{
         return devices.request(new JSONObject().put("op","command").put("id",id).put("action",action));
     }
-    private JSONObject note(String peer,String scope,String kind,FocusChanges.Alert a)throws Exception{
+    private JSONObject note(String peer,String scope,FocusChanges.Alert a)throws Exception{
         return new JSONObject().put("id",UUID.randomUUID().toString()).put("time",System.currentTimeMillis()).put("scope",scope)
-            .put("peer",peer).put("task",a.task).put("session",a.session).put("item",a.item).put("text",a.text).put("kind",kind);
+            .put("peer",peer).put("task",a.task).put("session",a.session).put("item",a.item).put("text",a.text).put("kind",a.kind.value);
     }
-    private JSONObject send(String peer,Watch w,String key,FocusChanges.Alert a,String kind,JSONObject question,JSONObject prefs)throws Exception{
+    private JSONObject send(String peer,Watch w,String key,FocusChanges.Alert a,JSONObject question,JSONObject prefs)throws Exception{
         String tag=peer+":"+key;
-        JSONObject data=note(peer,w.last.scope,kind,a).put("delivery",key.startsWith("review:")||key.startsWith("decision:"));
+        JSONObject data=note(peer,w.last.scope,a).put("delivery",key.startsWith("review:")||key.startsWith("decision:"));
         if(data.optBoolean("delivery"))data.put("item",key.substring(key.indexOf(':')+1));
-        if(!FocusStore.allowed(prefs,kind,peer))return data;
+        if(!FocusStore.allowed(prefs,a.kind.value,peer))return data;
         Uri uri=new Uri.Builder().scheme("amo-focus").authority("local").appendPath(tag).build();
         Intent open=new Intent(this,MainActivity.class).setAction(a.task.isEmpty()&&a.session.isEmpty()?"dev.amo.WIDGET":"dev.amo.FOCUS")
             .setData(uri).putExtra("target",data.toString());

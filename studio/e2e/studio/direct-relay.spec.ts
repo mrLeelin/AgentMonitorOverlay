@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { defaultScript, type MockScript } from "@amo-studio/testkit";
+import { composerModel } from "../support/bot-composer.js";
 import type { ReleaseProgress, Session } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { createBot, items, project, snapshot } from "../support/bot-lead-local.js";
@@ -26,10 +27,10 @@ test("SuperCards read-only relay returns to the original bot, reuses cards and n
       return call("task_submit_result",{summary,verification:"按给定材料逐项核验",acceptanceChecks:[{criterion:"核对结果",status:"verified",detail:"已确认"}]});
     }
     if (text.startsWith(amendment)) return call("bot_collaborate",{relay:{action:"amend",operation,fromStep:1}});
-    if (text.includes(goal)) return call("bot_collaborate",{jobs});
+    if (text.includes(goal)) return call("bot_collaborate",{project:"SuperCards",jobs});
     return {kind:"text",text:"等待核对。"};
   };
-  const studio=await launchStudio({mockScript,taskSidebar:false});
+  const studio=await launchStudio({mockScript:composerModel(()=>({action:"chat"}),mockScript),taskSidebar:false});
   try {
     const {page,app}=studio;
     const target=await project(studio,"SuperCards"), other=await project(studio,"Demo");
