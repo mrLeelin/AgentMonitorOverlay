@@ -187,6 +187,7 @@ test("猩球平台页未登录时全量拦截，登录后集中显示团队任�
     await settings.getByLabel("读取近期群聊").check();
     await settings.getByRole("group", { name: "主动发送群消息" }).getByRole("button", { name: "需确认" }).click();
     await settings.getByLabel("联网查资料").check();
+    await expect(settings).toContainText("独立回复暂不支持联网搜索");
 
     const permissions = settings.getByRole("region", { name: "授权项目" });
     async function addProject(workspace: Workspace) {

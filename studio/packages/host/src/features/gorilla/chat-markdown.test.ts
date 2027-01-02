@@ -17,15 +17,17 @@ describe("Gorilla local Markdown", () => {
 
   it("creates a new file and rejects duplicate creation and stale updates", () => {
     expect(readMarkdown(root, roots, path)).toBeNull();
-    writeMarkdown(root, roots, path, null, "新建草稿");
+    const published = writeMarkdown(root, roots, path, null, "新建草稿");
     const draft = readMarkdown(root, roots, path)!;
     expect(draft.text).toBe("新建草稿");
+    expect(published).toBe(draft.version);
     expect(() => writeMarkdown(root, roots, path, null, "重复创建")).toThrow(/版本/);
     writeFileSync(join(root, path), "\uFEFF本地改动");
     expect(() => writeMarkdown(root, roots, path, draft.version, "过期")).toThrow(/版本/);
     const edited = readMarkdown(root, roots, path)!;
     expect(edited.text).toBe("本地改动");
-    writeMarkdown(root, roots, path, edited.version, "定稿");
+    const final = writeMarkdown(root, roots, path, edited.version, "定稿");
+    expect(final).toBe(readMarkdown(root, roots, path)!.version);
     expect(readFileSync(join(root, path), "utf8")).toBe("\uFEFF定稿");
     expect(readdirSync(join(root, roots[0]!))).toEqual(["设计 草稿.md"]);
   });

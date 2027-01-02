@@ -15,7 +15,7 @@ const peer = chatEvent.parse({
 
 function opened() {
   const discussion = nextDiscussion(start, [], now)!.state;
-  const reply = discussionReply(discussion, "【继续】牛腩饭怎么样？", now)!;
+  const reply = discussionReply(discussion, JSON.stringify({ kind: "continue", peer: 1, seconds: 180, reply: "牛腩饭怎么样？" }), now)!;
   discussion.sentIds = ["posted"];
   return { discussion, sent: true, question: start.message.text!, reply };
 }
@@ -50,7 +50,9 @@ it("never extends the requested time or the Hub window, including during model g
   expect(turn.target).toBeUndefined();
   expect(nextDiscussion({ ...peer, wake: { ...peer.wake, discussion: { ...peer.wake.discussion!, until: now / 1000 } } }, rows, now)).toBeUndefined();
   const seconds = { ...start, message: { ...start.message, text: "讨论45秒", time: new Date(now - 10000).toISOString() } };
-  expect(nextDiscussion(seconds, [], now)?.state.until).toBe(now + 35000);
+  const selected = nextDiscussion(seconds, [], now)!.state;
+  discussionReply(selected, JSON.stringify({ kind: "continue", peer: 1, seconds: 45, reply: "午饭呢？" }), now);
+  expect(selected.until).toBe(now + 35000);
 });
 
 it("closes on zero Hub rounds or after eight local responses even when the peer resets hops", () => {
@@ -86,21 +88,39 @@ it("matches replies to the quoted discussion, never the latest unrelated topic",
   expect(nextDiscussion(peer, rows, now)?.state.root).toBe("api");
 });
 
-it.each([
-  ["接口超时是30秒，你俩讨论3分钟", 180],
-  ["你俩讨论三分钟，接口超时30秒", 180],
-  ["接口延迟5秒，给你们两分钟讨论", 120],
-  ["讨论一下午饭吃什么，3分钟的时间就可以", 180],
-  ["你俩讨论下，接口超时是30秒", 1800],
-])("distinguishes discussion duration from the subject: %s", (text, seconds) => {
-  expect(nextDiscussion({ ...start, message: { ...start.message, text } }, [], now)?.state.until).toBe(now + seconds * 1000);
+it.each(["看一下剧情中角色停留 5 秒的方案", "你俩讨论三分钟，接口超时30秒", "结束了吗？"])("lets the model specify the time without parsing %s", (text) => {
+  const state = nextDiscussion({ ...start, message: { ...start.message, text } }, [], now)!.state;
+  expect(state.until).toBe(now + 1800000);
+  const deadline = { ...state };
+  discussionReply(deadline, JSON.stringify({ kind: "continue", peer: 1, seconds: 120, reply: "说说你的看法？" }), now);
+  expect(deadline.until).toBe(now + 120000);
+  discussionReply(state, JSON.stringify({ kind: "continue", peer: 1, seconds: 3600, reply: "我建议先看流程。" }), now);
+  expect(state.until).toBe(now + 1800000);
 });
 
-it("only explicit continuation requests may wake peers and consensus wins over a continuation tag", () => {
-  for (const text of ["大家意见一致，就这么定了。", "【继续】大家意见一致，就这么定了。", "就选米线。"]) {
-    const state = nextDiscussion(start, [], now)!.state;
-    expect(discussionReply(state, text, now)).toContain("讨论小结：");
+it("follows the model's explicit recipient and summary even with identical words or a question mark", () => {
+  const opening = nextDiscussion(start, [], now)!.state;
+  const peers = ["peer", "other"];
+  const reply = "大家意见一致，就这么定了？";
+  const more = { ...opening, peers };
+  expect(discussionReply(more, JSON.stringify({ kind: "continue", peer: 2, reply }), now)).toBe(reply);
+  expect(more.target).toBe("other");
+  const summary = { ...opening, peers };
+  expect(discussionReply(summary, JSON.stringify({ kind: "summary", reply }), now)).toBe("讨论小结：" + reply);
+  expect(summary.target).toBeUndefined();
+  expect(nextDiscussion({ ...peer, message: { ...peer.message, text: "大家意见一致，就这么定了。" } }, [opened()], now)?.state.remaining).toBe(7);
+  for (const raw of [reply, "【继续】" + reply, JSON.stringify({ kind: "continue", peer: 3, reply }), JSON.stringify({ kind: "summary", peer: 1, reply })]) {
+    const state = { ...opening, peers };
+    expect(discussionReply(state, raw, now)).toBeUndefined();
     expect(state.target).toBeUndefined();
   }
-  expect(nextDiscussion({ ...peer, message: { ...peer.message, text: "大家意见一致，就这么定了。" } }, [opened()], now)?.state.remaining).toBe(0);
+});
+
+it("honors a smaller Hub budget from the first turn and keeps available time for the model", () => {
+  const hub = { started_by: "owner", rounds_left: 3, until: now + 80000 };
+  const state = nextDiscussion({ ...start, wake: { ...start.wake, discussion: hub } }, [], now)!.state;
+  expect(state).toMatchObject({ until: hub.until, remaining: 3 });
+  expect(discussionReply(state, JSON.stringify({ kind: "continue", peer: 1, seconds: 900, reply: "还差一个结论。" }), hub.until - 1000)).toBe("还差一个结论。");
+  expect(state.until).toBe(hub.until);
+  expect(nextDiscussion({ ...start, wake: { ...start.wake, discussion: { ...hub, started_by: "forged" } } }, [], now)).toBeUndefined();
 });

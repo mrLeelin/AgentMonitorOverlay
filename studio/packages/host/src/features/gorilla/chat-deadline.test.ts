@@ -21,12 +21,13 @@ it("recovers quoted replies, skips expired questions and closes a silent group o
     read: (id) => credentials.get(id) ?? null, write: (id, value) => { credentials.set(id, value); }, remove: (id) => { credentials.delete(id); },
   } });
   const agent = { id: "ag_self", name: "甲", owner: { id: "owner" } };
-  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce("大家意见一致，就这么定了。")
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce(JSON.stringify({ kind: "continue", peer: 1, seconds: 2, reply: "已过期，不能唤醒" }))
+    .mockResolvedValueOnce(JSON.stringify({ kind: "summary", reply: "大家意见一致，就这么定了。" }))
     .mockImplementationOnce(async () => {
       await new Promise((resolve) => setTimeout(resolve, 1100));
-      return "【继续】那你想吃什么？";
+      return JSON.stringify({ kind: "continue", peer: 1, seconds: 1, reply: "那你想吃什么？" });
     }).mockResolvedValueOnce("【结论】时间已到，还没有确定选项。")
-    .mockResolvedValueOnce("【继续】我建议米线。你呢？").mockResolvedValueOnce("【结论】目前只有米线的建议，尚未得到回应。");
+    .mockResolvedValueOnce(JSON.stringify({ kind: "continue", peer: 1, seconds: 2, reply: "我建议米线。你呢？" })).mockResolvedValueOnce("【结论】目前只有米线的建议，尚未得到回应。");
   const messages: Array<{ text: string; reply_to: string; mentions?: string[] }> = [];
   const base = { type: "message.created", agent_id: agent.id, conversation: { kind: "group", id: "group" } };
   const kickoff = (id: string, time?: string) => ({ ...base, id, wake: { reason: "mention", hops: 0 },
@@ -73,10 +74,10 @@ it("recovers quoted replies, skips expired questions and closes a silent group o
       { reply_to: "silent", text: "我建议米线。你呢？", mentions: ["peer"] },
       { reply_to: "silent", text: "讨论小结：目前只有米线的建议，尚未得到回应。" },
     ]);
-    expect(model.mock.calls[1]![0].signal.aborted).toBe(true);
-    expect(model.mock.calls[2]![0].instructions).toContain("讨论已结束");
-    expect(model.mock.calls[4]![0].text).toContain("我建议米线");
-    expect(model.mock.calls[4]![0].text).not.toContain("牛腩饭");
+    expect(messages.some(({ text }) => text.includes("那你想吃什么"))).toBe(false);
+    expect(model.mock.calls[3]![0].instructions).toContain("讨论已结束");
+    expect(model.mock.calls[5]![0].text).toContain("我建议米线");
+    expect(model.mock.calls[5]![0].text).not.toContain("牛腩饭");
     host.gorilla.reception(false);
     const key = prefix + hash("discussion-end:" + hash("silent"));
     const summary = JSON.parse(store.getKv(key)!.value);
@@ -86,7 +87,7 @@ it("recovers quoted replies, skips expired questions and closes a silent group o
     await vi.waitFor(() => expect(polls).toBeGreaterThan(before));
     expect(JSON.parse(store.getKv(key)!.value)).toMatchObject({ sent: true, discussion: { sentIds: ["3"] } });
     expect(messages).toHaveLength(4);
-    expect(model).toHaveBeenCalledTimes(5);
+    expect(model).toHaveBeenCalledTimes(6);
   } finally {
     host.gorilla.stop();
     await host.internalPlugins.stop();

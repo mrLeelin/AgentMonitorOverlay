@@ -26,6 +26,10 @@ it("asks each reviewer once in isolation and gives the lead only this request an
     expect(input.cwd).toBe("common");
     expect(input.options.model).toBe(`${input.profileId}-model`);
     expect(input.instructions).toContain(policy.rules);
+    expect(input.instructions.startsWith("## amo_whoami")).toBe(true);
+    expect(input.instructions).toContain("在猩球办公接住对话");
+    expect(JSON.parse(input.instructions.split("\n")[1]!).当前情况.联网搜索).toEqual({ authorized: false, available: false });
+    expect(input.instructions).toContain('"名字":"' + input.profileId + '"');
     expect(JSON.stringify(input)).not.toMatch(/private-memory|private-session|full-access/);
   }
   expect(calls[0]!.text).toBe("文档正文");

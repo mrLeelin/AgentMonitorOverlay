@@ -28,7 +28,7 @@ beforeEach(async () => {
   store = new Store(join(root, "studio.db"));
   servers = new FakeServers(profiles);
   const runtime = new CodexRuntime({ store, servers, profiles });
-  vi.spyOn(runtime, "replyOnly").mockResolvedValue("原机器人答复");
+  vi.spyOn(runtime, "replyOnly").mockResolvedValue(JSON.stringify({ kind: "answer", reply: "原机器人答复" }));
   const credentials = new Map<string, string>();
   host = new HostService(store, runtime, profiles, { commonDir: join(root, "common"), credentials: {
     read: id => credentials.get(id) ?? null, write: (id: string, value: string) => { credentials.set(id, value); }, remove: (id: string) => { credentials.delete(id); },

@@ -1,6 +1,5 @@
 import { DEFAULT_BOARD_REPLIES, GORILLA_FILE_ID_PATTERN, gorillaCardUrl, type BoardReplySettings, type UnityImageFormat } from "@amo-studio/protocol";
 import { createHash } from "node:crypto";
-import { openAsBlob } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
@@ -9,19 +8,20 @@ import { GORILLA_BOARD_CREDENTIAL, PlatformFeature } from "../../platform-host.j
 import { HostError, textPage, textPreview } from "../../core/shared.js";
 import { callPlugin, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
 import { platformRequest } from "../../plugins/platform.js";
+import { MAX_VISUAL_BYTES, pictureBlob, screenshotBytes, screenshotName, type DeliveryScreenshots } from "./delivery-images.js";
 
 export { GORILLA_BOARD_CREDENTIAL };
 const PLUGIN_ID = "gorilla";
 const ROBOT_CACHE_KEY = "team-board:gorilla-robot";
 const TIMEOUT = 12_000;
-const MAX_VISUAL_BYTES = 100 * 1024 * 1024;
 export const GORILLA_SUMMARY_LIMIT = 40_100;
-export type ReportReceipt = { name: string; hash: string; size: number };
+export type ReportReceipt = { name: string; hash: string; size: number; embedded?: { runId: string; format: UnityImageFormat; count: number } };
 export type GorillaDelivery = {
   resultId: string;
   summary: string;
   report?: { identity: ReportReceipt; upload?: { body: Blob; beforeSend: () => void } };
-  image?: { runId: string; format: UnityImageFormat; size?: number; media: () => { path: string; size: number } };
+  image?: { runId: string; format: UnityImageFormat; size?: number; media: () => { path: string; size: number }; screenshots?: DeliveryScreenshots;
+    sha256?: string; started?: boolean; beforeSend?: () => void };
   reconcile: boolean;
   beforeSubmit: () => void;
 };
@@ -478,32 +478,37 @@ export class GorillaTeamBoard extends PlatformFeature {
       const file = detail.files?.find((entry) => entry.id === fileId);
       if (!file) throw new HostError("not_found", "当前猩球原单中找不到这个附件。");
       if (file.size > MAX_ATTACHMENT_BYTES) throw new HostError("bad_request", "猩球原单附件超过 20 MB，无法下载到会话。");
-      const response = await this.agentFetch(key, `files/${encodeURIComponent(file.id)}`, "application/octet-stream");
-      const reader = response.body?.getReader();
       const chunks: Uint8Array[] = [];
-      let size = 0;
-      if (reader) {
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            size += value.length;
-            if (size > file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
-            chunks.push(value);
-          }
-        } catch (error) {
-          await reader.cancel().catch(() => undefined);
-          if (error instanceof HostError) throw error;
-          throw new HostError("runtime_error", "下载猩球原单附件时连接中断，请重试。");
-        } finally {
-          reader.releaseLock();
-        }
-      }
-      this.requirePlugin();
-      if (size !== file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
-      if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
-      return { file, data: Buffer.concat(chunks, size) };
+      await this.streamAttachment(key, file, chunk => chunks.push(chunk));
+      return { file, data: Buffer.concat(chunks, file.size) };
     });
+  }
+
+  // Callers bind the file to this card and enforce their own limit before reading.
+  private async streamAttachment(key: string, file: { id: string; size: number }, consume: (chunk: Uint8Array) => void) {
+    const response = await this.agentFetch(key, `files/${encodeURIComponent(file.id)}`, "application/octet-stream");
+    const reader = response.body?.getReader();
+    let size = 0;
+    if (reader) {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
+          consume(value);
+        }
+      } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        if (error instanceof HostError) throw error;
+        throw new HostError("runtime_error", "下载猩球原单附件时连接中断，请重试。");
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    this.requirePlugin();
+    if (size !== file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
+    if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
   }
 
   async startCardForRobot(itemId: string, projectId: string, robotId: string): Promise<PlaneWorkItemDetail> {
@@ -546,12 +551,25 @@ export class GorillaTeamBoard extends PlatformFeature {
       checkCurrent();
       const reviewed = detail.card.role === "review" || detail.card.role === "done";
       if (reviewed && !reconcile) throw new HostError("conflict", "原单已在待验收或完成列，AMO 尚未提交本版交付，请核对原单。");
+      const assertOrder = (card: GorillaCardDetail["card"]) => {
+        if (card.archived || (reviewed ? card.role !== "review" && card.role !== "done" :
+            card.role !== "doing" || card.assignee?.kind !== "robot" || card.assignee.id !== robotId))
+          throw new HostError("conflict", "原单状态或负责人已变化，已停止交付报告上传。");
+      };
+      const refresh = async () => {
+        const current = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
+        checkCurrent();
+        assertOrder(current.card);
+        return current;
+      };
+      let current = detail;
+      const verifiedFiles: z.infer<typeof fileSchema>[] = [];
+      const embedded = report?.identity.embedded;
+      if (embedded && (!image || embedded.runId !== image.runId || embedded.format !== image.format ||
+          embedded.count !== (image.screenshots?.entries.length ?? 1)))
+        throw new HostError("conflict", "交付报告内嵌图片与本版验收记录不一致。");
       if (report) {
         const { name, size, hash } = report.identity;
-        const assertOrder = (card: GorillaCardDetail["card"]) => {
-          if (card.archived || !reviewed && (card.role !== "doing" || card.assignee?.kind !== "robot" || card.assignee.id !== robotId))
-            throw new HostError("conflict", "原单状态或负责人已变化，已停止交付报告上传。");
-        };
         assertOrder(detail.card);
         let matches = detail.files?.filter(file => file.name === name) ?? [];
         if (!matches.length && !reviewed && report.upload) {
@@ -564,48 +582,97 @@ export class GorillaTeamBoard extends PlatformFeature {
           const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", body);
           await response.body?.cancel();
           checkCurrent();
-          const latest = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
-          checkCurrent();
-          assertOrder(latest.card);
+          const latest = await refresh();
           matches = latest.files?.filter(file => file.name === name) ?? [];
         }
         if (!matches.length) throw new HostError("runtime_error", "暂未查到本版 HTML 报告，请核对原单附件。重试只核对，不重复上传。");
         const attached = matches[0]!;
-        if (matches.length !== 1 || attached.size !== size || attached.mime !== "text/html" || attached.uploader && attached.uploader.id !== robotId)
+        if (matches.length !== 1 || attached.size !== size || attached.mime !== "text/html" ||
+            attached.uploader && (attached.uploader.id !== robotId || attached.uploader.kind && attached.uploader.kind !== "robot"))
           throw new HostError("conflict", "原单 HTML 报告记录不一致，请核对附件。");
         const { data } = await this.readCardAttachment(itemId, projectId, robotId, attached.id);
         checkCurrent();
         if (createHash("sha256").update(data).digest("hex") !== hash) throw new HostError("conflict", "原单 HTML 报告内容与本版不一致，已停止送审。");
-        const verified = (await this.readCardForRobot(itemId, projectId, robotId)).detail;
-        checkCurrent();
-        assertOrder(verified.card);
-        if (!verified.files?.some(file => file.id === attached.id && file.name === name && file.size === size))
-          throw new HostError("conflict", "送审前原单附件已变化，请核对交付报告。");
+        verifiedFiles.push(attached);
         summary = "完整交付报告见附件 " + name + "\n\n" + summary;
       }
-      if (image) {
+      // Older receipts have no placement information and must finish their original attachment sequence.
+      if (embedded) {
+        summary = (embedded.format === "gif" ? "验收动图" : "本版验收截图共 " + embedded.count + " 张") + "，已内嵌在交付报告中。\n" + summary;
+      } else if (image) {
+        const group = image.screenshots;
         if (image.format !== "png" && image.format !== "gif") throw new HostError("bad_request", "验收图片仅支持 PNG 或 GIF。");
-        // 提交可能已成功但回执丢失。先查本轮附件，重试时不依赖仍有本机图片。
-        const name = `AMO-Unity-${image.runId}.${image.format}`;
-        const attached = detail.files?.find(file => file.name === name);
-        if (attached && (!attached.size || image.size !== undefined && attached.size !== image.size)) {
-          throw new HostError("conflict", "原单中同名图片的大小与本版不符，请核对附件。");
-        }
-        const oversized = image.size !== undefined && image.size > MAX_VISUAL_BYTES;
-        if (reviewed && !attached && !oversized) throw new HostError("conflict", "原单已在待验收或完成列，但没有本版验收图片，请核对附件。");
-        const file = !attached && !oversized ? image.media() : undefined;
-        if (oversized || file && file.size > MAX_VISUAL_BYTES) {
-          summary = "验收图片超过 100 MB，未上传，请在 AMO 共享 Unity 验收中查看。\n\n" + summary;
-        } else if (file) {
-          const picture = await openAsBlob(file.path, { type: "image/" + image.format }).catch(() => null);
-          if (!picture || !picture.size || picture.size !== file.size) throw new HostError("conflict", "验收图片已变更或无法读取，请检查后重试。");
+        if (group && (image.format !== "png" || group.entries.length < 2 || group.entries.length > 32))
+          throw new HostError("conflict", "本版验收截图清单无效。");
+        assertOrder(current.card);
+        let total = 0;
+        const count = group?.entries.length ?? 1;
+        for (let index = 0; index < count; index++) {
+          const name = group ? screenshotName(image.runId, index) : "AMO-Unity-" + image.runId + "." + image.format;
+          const mime = "image/" + image.format;
+          const maximum = group ? 32 * 1024 * 1024 : MAX_VISUAL_BYTES;
+          let matches = current.files?.filter(file => file.name === name) ?? [];
+          const canUpload = !matches.length && !reviewed && (group ? index >= group.started : !image.started && !reconcile);
+          let expected = group ? group.entries[index]!.sha256 : image.sha256;
+          let picture: Blob | undefined;
+          if (!group) {
+            const local = (image.size ?? 0) <= maximum && (canUpload || !expected) ? image.media() : undefined;
+            if ((local?.size ?? image.size ?? 0) > maximum) {
+              summary = "验收图片超过 100 MB，未上传，请在 AMO 共享 Unity 验收中查看。\n\n" + summary;
+              break;
+            }
+            if (local) {
+              const checked = await pictureBlob(local, image.format, expected);
+              picture = checked.blob;
+              expected = checked.sha256;
+            }
+          } else if (canUpload) {
+            picture = new Blob([await screenshotBytes(group, index, await group.media(index))], { type: mime });
+          }
+          if (canUpload && picture) {
+            checkCurrent();
+            // Local verification or a previous remote read may outlive a change of assignee.
+            current = await refresh();
+            matches = current.files?.filter(file => file.name === name) ?? [];
+            if (!matches.length) {
+              if (group) group.beforeSend(index + 1);
+              else image.beforeSend?.();
+              const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", picture);
+              await response.body?.cancel();
+              checkCurrent();
+              current = await refresh();
+              matches = current.files?.filter(file => file.name === name) ?? [];
+            }
+          }
+          const attached = matches[0];
+          if (!attached) throw new HostError(reviewed ? "conflict" : "runtime_error", "原单缺少本版验收图片 " + name + "，请核对附件。重试只核对此图，不重复上传。");
+          if (matches.length !== 1 || !attached.size || attached.size > maximum || (total += attached.size) > 256 * 1024 * 1024 ||
+              !group && image.size !== undefined && attached.size !== image.size || attached.mime !== mime ||
+              attached.uploader && (attached.uploader.id !== robotId || attached.uploader.kind && attached.uploader.kind !== "robot"))
+            throw new HostError("conflict", "原单验收图片记录不一致，请核对附件 " + name + "。");
+          const hash = createHash("sha256");
+          await this.streamAttachment(key, attached, chunk => hash.update(chunk));
           checkCurrent();
-          const response = await this.agentFetch(key, `tasks/${encodeURIComponent(itemId)}/files?name=${encodeURIComponent(name)}`, "application/json", "POST", picture);
-          await response.body?.cancel();
+          if (hash.digest("hex") !== expected) throw new HostError("conflict", "原单验收图片内容与本版不一致 " + name + "，已停止送审。");
+          verifiedFiles.push(attached);
+        }
+        if (group) summary = "本版验收截图共 " + count + " 张，见原单附件。\n\n" + summary;
+      }
+      const local = !reviewed && image?.sha256 && !image.screenshots
+        ? await pictureBlob(image.media(), image.format, image.sha256) : undefined;
+      checkCurrent();
+      if (verifiedFiles.length) {
+        current = await refresh();
+        for (const verified of verifiedFiles) {
+          const matches = current.files?.filter(file => file.name === verified.name) ?? [];
+          if (matches.length !== 1 || matches[0]?.id !== verified.id || matches[0].size !== verified.size || matches[0].mime !== verified.mime ||
+              matches[0].uploader?.id !== verified.uploader?.id || matches[0].uploader?.kind !== verified.uploader?.kind)
+            throw new HostError("conflict", "送审前原单附件已变化，请核对交付报告和验收图片。");
         }
       }
       if (reviewed) return `gorilla-submit:${resultId}`;
       checkCurrent();
+      local?.assertCurrent();
       beforeSubmit();
       const reply = await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/submit`, z.unknown(), "POST", { summary: textPreview(summary, GORILLA_SUMMARY_LIMIT) });
       checkCurrent();

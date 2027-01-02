@@ -11,9 +11,6 @@ const MIME = new Map(Object.entries({
   ".txt": "text/plain", ".log": "text/plain", ".proto": "text/plain", ".md": "text/markdown",
   ".csv": "text/csv", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
 }));
-const ignoredTerms = new Set(["git", "doc", "docs", "readme", "md", "txt", "proto", "protobuf", "file", "files"]);
-export const fileQuestion = /文件|文档|仓库|协议|路径|目录|代码|\.\w{2,5}\b|\bproto\b/i;
-
 export interface RepoFile { path: string; oid: string; size: number }
 
 export function inFileScope(grant: GorillaProjectPermissions, path: string): boolean {
@@ -28,66 +25,42 @@ async function repoFiles(workspace: Workspace, grant: GorillaProjectPermissions)
   });
 }
 
-function scoreFile(filePath: string, request: string, terms: readonly string[]): number {
-  const lowerPath = filePath.toLowerCase();
-  const name = posix.basename(lowerPath);
-  if (request.includes(lowerPath) || request.includes(name)) return 100;
-  const matches = terms.filter((term) => lowerPath.includes(term));
-  const extension = posix.extname(name);
-  const wanted = (request.includes("proto") && extension === ".proto") || (request.includes("文档") && [".md", ".txt"].includes(extension));
-  if (!matches.length && (terms.length || !wanted)) return 0;
-  return matches.length * 4 + (wanted ? 2 : 0) + (matches.some((term) => name.includes(term)) ? 1 : 0) + 1;
-}
-
-export async function findRepoFiles(workspace: Workspace, grant: GorillaProjectPermissions, question: string): Promise<RepoFile[]> {
-  const request = question.toLowerCase().replaceAll("\\", "/");
-  const terms = [...new Set((request.replaceAll(workspace.name.toLowerCase(), " ").match(/[\w-]{3,}|(?<=[「『“])[^」』”]{2,30}/gu) ?? []))]
-    .filter((term) => !ignoredTerms.has(term));
-  return (await repoFiles(workspace, grant)).map((file) => ({ file, score: scoreFile(file.path, request, terms) }))
-    .filter(({ score }) => score > 0).sort((left, right) => right.score - left.score).slice(0, 24).map(({ file }) => file);
-}
-
-// Sending is a write. Only a complete imperative can supply an attachment; search terms and quoted examples cannot.
-function attachmentOperand(question: string): string | undefined {
-  const command = question.trim().replace(/[。！!]$/u, "").trim().replace(/^(?:(?:请你?|麻烦你?)\s*)?(?:(?:帮我|替我|帮忙)\s*)?/u, "");
-  if (/[?？\r\n]|不要|不用|别发|别传|不发|禁止|取消|如何|怎么|是否|能否|可以吗|吗$|如果|假如/u.test(command)) return;
-  const objectFirst = /^(?:把|将)\s*(.+?)\s*(?:发送?|上传|贴)(?:给我|给我一份|回(?:来)?|过来|到(?:群里|群内|本群|当前群|当前对话|原对话|这里|私聊))?$/u.exec(command);
-  const verbFirst = /^(?:发送(?:给我)?|发给我|发回|发一份|上传)\s*(.+?)(?:到(?:群里|群内|本群|当前群|当前对话|原对话|这里|私聊))?$/u.exec(command);
-  const operand = (objectFirst ?? verbFirst)?.[1]?.trim();
-  return operand?.replace(/(?:作为附件|以附件形式|原文件|文件|附件)$/u, "").trim() || undefined;
-}
-
-export function requestsFile(question: string): boolean { return !!attachmentOperand(question); }
-
-/** Resolve the entire operand against all authorized paths before the search result limit can hide a duplicate. */
-export async function findRepoAttachment(workspace: Workspace, grant: GorillaProjectPermissions, question: string): Promise<RepoFile | undefined> {
-  const operand = attachmentOperand(question);
-  if (!operand) return;
-  const prefix = [workspace.name, workspace.id].flatMap((name) => [name, `「${name}」`, `『${name}』`, `项目「${name}」`, `项目『${name}』`])
-    .find((label) => operand.startsWith(label + "的"));
-  const target = prefix ? operand.slice(prefix.length + 1).trim() : operand;
-  const name = target.replace(/^(?:原文件|文件|附件)(?:\s+|[：:]\s*|(?=[「『“"]))/u, "");
-  const quoted = ["「」", "『』", "“”", '""'].some((pair) => name.startsWith(pair[0]!) && name.endsWith(pair[1]!));
-  const path = (quoted ? name.slice(1, -1) : name).replaceAll("\\", "/");
+/** Only literal operands from the model are used. A whole path never falls back to a basename. */
+export function namedFile<T extends { path: string }>(operand: string, files: readonly T[]): T | undefined {
+  const path = operand.replaceAll("\\", "/");
   if (!validRepoPath(path)) return;
-  const files = await repoFiles(workspace, grant);
   if (path.includes("/")) return files.find((file) => file.path === path);
   const matches = files.filter((file) => posix.basename(file.path) === path);
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function namedFile(question: string, files: readonly RepoFile[]): RepoFile | undefined {
-  const normalized = question.replaceAll("\\", "/");
-  const mentions = (path: string) => {
-    for (let start = normalized.indexOf(path); start >= 0; start = normalized.indexOf(path, start + path.length)) {
-      if (!/[\w./-]/u.test(normalized[start - 1] ?? "") && !/[\w./-]/u.test(normalized[start + path.length] ?? "")) return true;
+// A model must not turn an exact private path, a suffix, or another filename into a different public attachment.
+export function suppliedPath(path: string, sources: readonly string[]): boolean {
+  return sources.some((source) => {
+    const value = source.replaceAll("\\", "/");
+    for (let start = value.indexOf(path); start >= 0 && path; start = value.indexOf(path, start + path.length)) {
+      if (!/[\w./-]/u.test(value[start - 1] ?? "") && !/[\w./-]/u.test(value[start + path.length] ?? "")) return true;
     }
     return false;
-  };
-  const exact = files.filter(({ path }) => path.includes("/") && mentions(path));
-  if (exact.length === 1) return exact[0];
-  const byName = files.filter(({ path }) => mentions(posix.basename(path)));
-  return byName.length === 1 ? byName[0] : undefined;
+  });
+}
+
+export async function findRepoFiles(workspace: Workspace, grant: GorillaProjectPermissions, query: { path?: string; terms?: readonly string[] }): Promise<RepoFile[]> {
+  const files = await repoFiles(workspace, grant);
+  if (query.path) {
+    const exact = namedFile(query.path, files);
+    return exact ? [exact] : [];
+  }
+  if (!grant.read.includes("file-search")) return [];
+  const terms = [...new Set(query.terms?.map((term) => term.toLowerCase().replaceAll("\\", "/")))];
+  return files.map((file) => ({ file, score: terms.filter((term) => file.path.toLowerCase().includes(term)).length }))
+    .filter(({ score }) => !terms.length || score > 0).sort((left, right) => right.score - left.score).slice(0, 24).map(({ file }) => file);
+}
+
+/** Resolve the entire operand against all authorized paths before the search result limit can hide a duplicate. */
+export async function findRepoAttachment(workspace: Workspace, grant: GorillaProjectPermissions, path: string): Promise<RepoFile | undefined> {
+  if (!validRepoPath(path)) return;
+  return namedFile(path, await repoFiles(workspace, grant));
 }
 
 function blob(workspace: Workspace, file: RepoFile, maxSize: number): Promise<Buffer> {

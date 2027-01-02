@@ -17,7 +17,7 @@ test("Focus opens Gorilla assignments, approvals and persistent intake errors", 
     await api("PUT", "/api/settings", { teamTasksEnabled: true });
     const center = await api<IntakeCenterView>("GET", "/api/team-board/intake-center");
     const pending = [{ id: "ticket", scopeId: "scope", key: "#14", title: "修复侧栏搜索结果跳动", reason: "等待人工选择主控" }];
-    const requests = [{ id: "approval", operation: "group-send", workspace: "猩球群聊", target: "项目讨论组", conversation: "项目讨论组", change: "请查看本周进度" }];
+    const requests = [{ id: "approval", operation: "group-send", workspace: "猩球群聊", target: "项目讨论组", conversation: "验收小组", actor:"小林", actorTag:"08db9cfaa471",canApprove:true,change: "请查看本周进度" }];
     const persistentError = "读取项目看板失败，将自动重试";
     const context = app.context();
     await context.route("**/api/team-board/intake-center", (route) => route.fulfill({ json: { ...center, pending, persistentError } }));
@@ -40,6 +40,9 @@ test("Focus opens Gorilla assignments, approvals and persistent intake errors", 
     await screenshot(app, "studio", "focus-gorilla-assignment", page);
     await group.getByText("主动发送群消息").click();
     await expect(target).toContainText("项目讨论组");
+    await expect(target).toContainText("验收小组 · 小林（身份 08db9cfaa471）");
+    await expect(target.getByRole("button",{name:"确认执行"})).toBeEnabled();
+    await screenshot(app,"studio","gorilla-approval-author",page);
     await expect(target).toBeVisible();
     await group.getByText("自动接单持续失败").click();
     await expect(page.getByRole("alert").filter({ hasText: persistentError })).toBeVisible();

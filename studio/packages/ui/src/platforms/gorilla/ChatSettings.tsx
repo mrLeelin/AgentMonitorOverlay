@@ -394,7 +394,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
               <div className="gc-row">
                 <label className="gc-row-label" htmlFor={`${id}-websearch`}>
                   <strong>联网查资料</strong>
-                  <p>讨论技术方案或选型时允许只读联网搜索公开资料</p>
+                  <p>允许只读搜索公开资料。当前猩球聊天仅保存授权，独立回复暂不支持联网搜索。</p>
                 </label>
                 <SettingSwitch id={`${id}-websearch`} checked={draft.webSearch} disabled={busy} onChange={(checked) => mutate((prev) => ({ ...prev, webSearch: checked }), true)} />
               </div>
@@ -422,11 +422,12 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
                   <div className="gc-approval-head">
                     <div className="gc-row-label">
                       <strong>{request.operation === "group-send" ? "主动发送群消息" : GORILLA_CHAT_WRITES[request.operation].name} · {request.target}</strong>
-                      <p>{request.workspace} · {request.actor ?? request.conversation}</p>
+                      <p>{request.workspace} · {request.conversation}{request.actor && " · "+request.actor}{request.actorTag && "（身份 "+request.actorTag+"）"}</p>
+                      {!request.canApprove && <p>{request.approvalIssue || "无法核对原申请，请让发起人重新申请。"}</p>}
                     </div>
                     <div className="gorilla-chat-inline">
                       <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void runAction(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: false }))}>拒绝</button>
-                      <button className="btn-primary small" type="button" disabled={busy} onClick={() => void runAction(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: true }))}>确认执行</button>
+                      <button className="btn-primary small" type="button" disabled={busy || !request.canApprove} onClick={() => void runAction(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: true }))}>确认执行</button>
                     </div>
                   </div>
                   <pre className="gc-approval-diff">{request.change}</pre>

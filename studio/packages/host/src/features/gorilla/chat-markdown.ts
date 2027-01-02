@@ -60,10 +60,10 @@ export function readMarkdown(root: string, roots: readonly string[], path: strin
   return checked(() => inspect(root, roots, path).document);
 }
 
-export function writeMarkdown(root: string, roots: readonly string[], path: string, version: string | null, text: string): void {
+export function writeMarkdown(root: string, roots: readonly string[], path: string, version: string | null, text: string): string {
   validateText(text);
   if (!text.trim()) throw new HostError("bad_request", "文档正文不能为空。");
-  checked(() => {
+  return checked(() => {
     const current = () => {
       const state = inspect(root, roots, path);
       if ((state.document?.version ?? null) !== version) throw new HostError("conflict", "本地文档版本已改变，请重新读取后再修改。");
@@ -71,17 +71,16 @@ export function writeMarkdown(root: string, roots: readonly string[], path: stri
     };
     const { target, bom, mode } = current();
     const temp = join(dirname(target), `.amo-${randomUUID()}.tmp`);
+    const bytes = Buffer.from((bom ? "\uFEFF" : "") + text);
     const fd = openSync(temp, "wx", mode);
     try {
-      try { writeFileSync(fd, (bom ? "\uFEFF" : "") + text); }
+      try { writeFileSync(fd, bytes); }
       finally { closeSync(fd); }
       if (current().target !== target) unavailable();
-      if (version !== null) {
-        renameSync(temp, target);
-        return;
-      }
-      // Publish a complete new file without replacing a concurrent creation.
-      linkSync(temp, target);
+      // A new file must not replace a concurrent creation. Hash the published bytes, including the original BOM.
+      if (version !== null) renameSync(temp, target);
+      else linkSync(temp, target);
+      return createHash("sha256").update(bytes).digest("hex");
     } finally {
       if (lstatSync(temp, { throwIfNoEntry: false })) unlinkSync(temp);
     }

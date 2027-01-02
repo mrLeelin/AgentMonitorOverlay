@@ -65,7 +65,8 @@ export interface GorillaChatStatus {
   groups?: GorillaChatGroup[];
   error?: string;
   recent: Array<{ id: string; conversation: string; question: string; reply: string; at: string }>;
-  requests: Array<{ id: string; conversation: string; workspace: string; actor?: string; operation: GorillaChatWrite | "group-send"; target: string; change: string }>;
+  requests: Array<{ id: string; conversation: string; workspace: string; actor?: string; actorTag?: string; canApprove: boolean; approvalIssue?: string;
+    operation: GorillaChatWrite | "group-send"; target: string; change: string }>;
 }
 
 export interface GorillaRoutes {
