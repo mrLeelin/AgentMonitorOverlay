@@ -95,7 +95,7 @@ describe("passages of a rendered file", () => {
     expect(text).toContain("out/a.html:42（位置批注：「3 风险」 › 表格第 2 行第 1 列「延期」）\n> 延期两周\n补原因");
   });
 
-  it("names the passage and, for HTML made from Markdown, the Markdown to change", () => {
+  it("keeps a possible Markdown source separate from the person's actual note", () => {
     const at = "2026-10-28T00:00:00.000Z";
     const text = composeGitReviewMessage(
       [
@@ -105,7 +105,7 @@ describe("passages of a rendered file", () => {
       "game",
     );
     expect(text).toBe(
-      "文件批注：我看了「game」的文件，有 2 条批注。\n\n### out/a.html\n\n这份 HTML 由 `plans/a.md` 生成：请改 `plans/a.md`，再重新生成这份 HTML。\n\nout/a.html（渲染后的段落，源码约第 4 行）\n> 掉率 0.15 比较合适\n再低一点\n\nout/a.html:9\n> <td>x</td>\n这行的标签",
+      "文件批注：我看了「game」的文件，有 2 条批注。\n\n### out/a.html\n\n候选来源（生成关系未核实） `plans/a.md`\n\nout/a.html（渲染后的段落，源码约第 4 行）\n> 掉率 0.15 比较合适\n再低一点\n\nout/a.html:9\n> <td>x</td>\n这行的标签",
     );
   });
 });

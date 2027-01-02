@@ -192,7 +192,7 @@ export interface GitCommentPassage {
   quote: string;
   prefix: string;
   suffix: string;
-  /** An HTML file's Markdown source (relative to the project), when it has one: the changes go there. */
+  /** Possible source in this project. Finding a file does not establish how the HTML was built. */
   source?: string;
   /** 位置批注 (2026-10-28): a place on an HTML page rather than words; the passage is then the words nearest to it (maybe none). */
   point?: GitCommentPoint;
@@ -260,9 +260,9 @@ export function composeGitReviewMessage(
       const where = point ? `${c.path}:${c.line}（位置批注：${point.where}）` : c.passage ? `${c.path}（渲染后的段落，源码约第 ${c.line} 行）` : commentWhere(c);
       return `${where}\n> ${text || (point ? "（附近没有文字）" : "（空行）")}\n${c.note.trim()}`;
     });
-    // HTML made from Markdown (2026-10-28): the Markdown is what to change.
-    const source = list.find((c) => c.passage?.source)?.passage?.source;
-    const from = source ? `这份 HTML 由 \`${source}\` 生成：请改 \`${source}\`，再重新生成这份 HTML。\n\n` : "";
+    // A matching filename or footer link is only a clue. Keep the person's request in the note itself.
+    const sources = new Set(list.flatMap(c => c.passage?.source ? [c.passage.source] : []));
+    const from = [...sources].map(path => `候选来源（生成关系未核实） \`${path}\`\n\n`).join("");
     // 位置批注 (2026-10-28): what its line and quote are.
     const points = list.some((c) => c.passage?.point)
       ? "位置批注标在页面上的某一处：行号是那里的元素在这份 HTML 源码里的行（脚本生成的元素取最近的上层元素），`>` 后是离它最近的文字。\n\n"

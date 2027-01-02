@@ -24,7 +24,7 @@ import { openViewer } from "./open.js";
 // on, best guess), copied out with the same bar; each keeps its words and their context, so it is found and painted
 // again after the file is regenerated. HTML runs in a frame with its scripts (folding, theme switches and clickable
 // diagrams keep working), sandboxed away from this window: our script inside reports selections and paints (passages.ts).
-// An HTML file made from Markdown names that Markdown in its comments: the change goes there.
+// HTML annotations may include an unverified source path for context.
 
 const MD_HIGHLIGHT = "amo-passage";
 const MD_HOT = "amo-passage-hot";
@@ -53,7 +53,7 @@ function ViewerLink({ kind, target, children, fallback }: MarkdownFileLinkProps)
   );
 }
 
-/** Where the HTML file's Markdown source is (relative to the project), when one is found. */
+/** A candidate in the current project. Its existence alone does not prove the HTML's origin. */
 function useHtmlSource(link: HostLink, ws: Workspace | null, rel: string | null, html: string | null): string | null {
   const [source, setSource] = useState<string | null>(null);
   useEffect(() => {
@@ -534,8 +534,8 @@ export function RenderedReview({ link, workspace, file, kind, line, active, sess
           <div className="vw-notes-head">
             <span>批注{mine.length ? ` ${mine.length}` : ""}</span>
             {kind === "html" && ws && (
-              <span className="vw-notes-source" title={source ? `批注里会写明：改 ${source}，再重新生成这份 HTML` : "没找到同名或页脚里写的 .md 文件：批注指向这份 HTML"} data-testid="passage-source">
-                {source ? `源文件 ${source}` : "没有找到源 Markdown"}
+              <span className="vw-notes-source" title={source ? `项目中存在 ${source}，尚未确认这份 HTML 是否由它生成。批注将附上此路径供参考。` : "没有在项目中找到候选来源，批注指向当前 HTML。"} data-testid="passage-source">
+                {source ? `候选来源 ${source}` : "未找到候选来源"}
               </span>
             )}
           </div>

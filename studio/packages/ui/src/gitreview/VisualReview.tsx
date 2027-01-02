@@ -50,6 +50,7 @@ function Board({ link, workspaceId, taskId, resultId, file, close }: Props & { c
   const slide = mode === "slide" && same;
   const chosen = board?.regions.filter(r => picked.includes(r.id)) ?? [];
   const collision = (r: RegionNote, list: RegionNote[]) => list.some(n => regionCollision(r, n, board!.images));
+  const overlapping = chosen.filter(r => collision(r, chosen)).map(r => board!.regions.indexOf(r) + 1);
   const canReturn = inAmo() && !!scope.task && !!state?.pending && (!resultId || state.pending === resultId);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
@@ -181,6 +182,7 @@ function Board({ link, workspaceId, taskId, resultId, file, close }: Props & { c
     {problem && <div className="form-error" role="alert">{problem}</div>}
     {preview ? <div className="rb-send">
       <b>退回原卡 · {state!.title}</b>
+      {overlapping.length > 0 && <p className="rb-warn" role="status">第 {overlapping.join("、")} 条的选区按画面比例对齐后有重叠。请核对批注和期待结果，确认这些要求可以一起执行。</p>}
       <p>确认后将随退回要求附上以下 {preview.images.length} 张完整图片。</p>
       <div className="rb-line">{preview.images.map((id, n) => <figure key={id}>
         <img src={attachmentUrl(link, id)} alt={board!.images.find(i => i.id === id)?.title}/>
@@ -234,7 +236,7 @@ function Board({ link, workspaceId, taskId, resultId, file, close }: Props & { c
               <button type="button" className="link-btn" disabled={busy} onClick={() => jump(r)}>{n + 1} · {REGION_ROLES[r.role]} · {image.title}</button>
               <small>{size(r)} · {image.width}×{image.height}</small>
               <p>{r.note}</p><p>期待 · {r.expected}</p>
-              {collision(r, board.regions) && <small className="rb-warn">与其他要求重叠，请核对取舍</small>}
+              {collision(r, board.regions) && <small className="rb-warn">与其他选区有重叠</small>}
               {reviewable && <select className="field" aria-label={"复验第 " + (n + 1) + " 条"} value={check ?? ""} disabled={busy} onChange={e => {
                 const checks = { ...r.checks };
                 if (e.target.value) checks[candidate.id] = e.target.value as keyof typeof REGION_CHECKS;
@@ -254,8 +256,8 @@ function Board({ link, workspaceId, taskId, resultId, file, close }: Props & { c
       <footer className="rb-line">
         {!canReturn ? <small>批注仅保存在本机。当前没有可直接退回的 Studio 交付，未发送。</small> : <>
           <small>退回当前交付 {state!.pending!.slice(-8)} · 已选 {picked.length} 条</small>
-          {chosen.some(r => collision(r, chosen)) && <small className="rb-warn">所选要求重叠，请先明确取舍。</small>}
-          <button type="button" className="btn-primary" disabled={busy || !picked.length || chosen.some(r => collision(r, chosen))} onClick={() => void run(review)}>预览退回</button>
+          {overlapping.length > 0 && <small className="rb-warn">选区有重叠，可在预览中核对要求。</small>}
+          <button type="button" className="btn-primary" disabled={busy || !picked.length} onClick={() => void run(review)}>预览退回</button>
         </>}
       </footer>
     </>}

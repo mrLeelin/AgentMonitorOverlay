@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { REGION_ROLES, REGION_CHECKS, regionCollision, type RegionNote, type ReviewBoard, type ReviewBoardState, type ReviewImage } from "@amo-studio/protocol";
+import { REGION_ROLES, REGION_CHECKS, type RegionNote, type ReviewBoard, type ReviewBoardState, type ReviewImage } from "@amo-studio/protocol";
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import type { FeatureHost } from "../../core/feature.js";
@@ -88,7 +88,7 @@ export function visualReturn(host: FeatureHost<"attachments" | "orchestration">,
   const ids = Array.isArray(raw.regionIds) ? raw.regionIds.map(id) : [];
   const chosen = board.regions.filter(r => ids.includes(r.id));
   if (!chosen.length || chosen.length !== ids.length) throw conflict("请选定要退回的问题。");
-  if (chosen.some(a => chosen.some(b => regionCollision(a, b, board.images)))) throw conflict("所选区域存在重叠要求，请明确取舍后再退回。");
+  // A reviewer can keep the shape and refer to the color of the same element. Preview every selected note together.
   const target = board.images.find(i => i.id === board.candidate)!;
   const images = [...new Set([...chosen.map(r => r.image), target.id])];
   if (images.length > 10) throw conflict("退回时最多附 10 张图片，请减少所选版本。");

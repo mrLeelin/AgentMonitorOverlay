@@ -5,7 +5,7 @@ import type { Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 渲染批注 (2026-10-28): comments on passages of Markdown and HTML shown rendered in the viewer. HTML runs its scripts
-// in a sandboxed frame and still takes comments; a comment on HTML made from Markdown names the Markdown to change.
+// in a sandboxed frame and still takes comments. Possible Markdown sources are context only.
 
 let studio: Studio | undefined;
 
@@ -136,7 +136,8 @@ test("passages of rendered HTML and Markdown take comments; HTML keeps its scrip
   const viewer = await openViewer(app, page, { path: join(dir, "out", "report.html"), workspaceId: ws.id });
   await expect(viewer.getByTestId("viewer-rendered")).toHaveAttribute("data-kind", "html");
   await expect(viewer.frameLocator('[data-testid="viewer-html"]').locator("#s")).toHaveText("脚本已运行");
-  await expect(viewer.getByTestId("passage-source")).toHaveText("源文件 plans/report.md");
+  await expect(viewer.getByTestId("passage-source")).toHaveText("候选来源 plans/report.md");
+  await expect(viewer.getByTestId("passage-source")).toHaveAttribute("title",/尚未确认/);
   const frame = viewer.frames().find((f) => f !== viewer.mainFrame())!;
 
   // Its copy buttons reach the clipboard through the viewer.
@@ -188,11 +189,12 @@ test("passages of rendered HTML and Markdown take comments; HTML keeps its scrip
   await expect(viewer.getByTestId("viewer-code").locator('[data-line="new:13"]')).toContainText("掉率");
   await viewer.getByRole("group", { name: "HTML" }).getByRole("button", { name: "渲染" }).click();
 
-  // Copied: each passage with the source line, and the Markdown to change.
+  // Include the possible Markdown source as context only.
   await viewer.getByTestId("review-copy").click();
   await expect.poll(copied).toContain("文件批注");
   const text = (await copied())!;
-  expect(text).toContain("这份 HTML 由 `plans/report.md` 生成：请改 `plans/report.md`，再重新生成这份 HTML。");
+  expect(text).toContain("候选来源（生成关系未核实） `plans/report.md`");
+  expect(text).not.toMatch(/请改 `plans\/report.md`|重新生成这份 HTML/);
   expect(text).toContain("out/report.html（渲染后的段落，源码约第 13 行）\n> 掉率 0.15 比较合适\n再低一点，0.12");
   await expect(notes).toHaveCount(0);
 

@@ -174,10 +174,19 @@ describe("Git Review API", { timeout: 30_000 }, () => {
     const passage = { quote: "掉率 0.15 比较合适", prefix: "结论：", suffix: "，见下表。", source: "plans/drop.md" };
     expect((await api("POST", base, { range: "working", path: "drop.html", side: "new", line: 3, lineText: "x", note: "x", passage })).status).toBe(400);
     expect((await api("POST", base, { range: "file", path: "drop.html", side: "new", line: 3, lineText: "x", note: "x", passage: { quote: "  " } })).status).toBe(400);
-    const onPassage = await ok<GitReviewComment>("POST", base, { range: "file", path: "drop.html", side: "new", line: 3, lineText: passage.quote, note: "再低一点", passage });
+    const onPassage = await ok<GitReviewComment>("POST", base, { range: "file", path: "drop.html", side: "new", line: 3, lineText: passage.quote, note: "这个数字怎么来的？", passage });
     expect(onPassage.passage).toEqual(passage);
     expect((await ok<GitReviewComment[]>("GET", base)).find((c) => c.id === onPassage.id)?.passage).toEqual(passage);
-    expect((await ok<{ text: string }>("POST", `${base}/copy`, {})).text).toContain("这份 HTML 由 `plans/drop.md` 生成");
+    const question = (await ok<{ text: string }>("POST", `${base}/copy`, {})).text;
+    expect(question).toContain("候选来源（生成关系未核实） `plans/drop.md`");
+    expect(question).toContain("这个数字怎么来的？");
+    expect(question).not.toMatch(/请改|重新生成|这份 HTML 由/);
+    const change = "修改表格后重新生成 HTML。";
+    const edit = await ok<GitReviewComment>("POST", base, { range: "file", path: "drop.html", side: "new", line: 3, lineText: passage.quote, note: change, passage });
+    const submitted = composeGitReviewMessage([edit], "game");
+    expect(submitted).toBe(question.replace(onPassage.note, change));
+    await ok("POST", `${base}/send`, { sessionId:session.id });
+    await until(async () => (await items()).some(i => i.type === "user" && i.text === submitted), "explicit comment reaches session unchanged");
 
     // 位置批注 (2026-10-28): a place on the page, maybe with no words near it; its fractions kept inside the box.
     const point = { where: "「掉率」 › 图（SVG）", path: "main:1>figure:1>svg:1>rect:3", text: "", x: 1.4, y: 0.25 };

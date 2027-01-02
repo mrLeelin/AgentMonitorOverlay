@@ -6,12 +6,12 @@ import { promisify } from "node:util";
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { removeTempDir } from "@amo-studio/testkit";
 import { programLaunch } from "../support/packed.js";
-import { screenshot, studioRoot } from "../support/studio.js";
+import { screenshot, studioBuild, studioRoot } from "../support/studio.js";
 
 // AMO Reviewer on its own (2026-10-23): Git Review and the viewer for any tool, without AMO Studio. Started with a
 // folder it opens its changes; amo-review --reviewer opens a file in it; comments are copied (复制注释); no bookmarks.
 
-const MAIN = join(studioRoot, "packages", "reviewer", "dist", "main.js");
+const MAIN = join(studioBuild, "packages", "reviewer", "dist", "main.js");
 const CLI = join(studioRoot, "scripts", "amo-review.mjs");
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=AMO Test", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true }).trim();
@@ -91,6 +91,33 @@ test("Git Review previews untracked and modified images inline", async () => {
     await expect.poll(() => images.evaluateAll(nodes => nodes.every(node => (node as HTMLImageElement).naturalWidth > 0))).toBe(true);
     await screenshot(app, "reviewer", "inline-" + count, review, "review");
   }
+});
+
+test("独立 Reviewer 复制 HTML 提问时仅附候选来源，不增加修改要求", async () => {
+  root = mkdtempSync(join(tmpdir(), "amo-reviewer-e2e-"));
+  const folder = join(root,"report");
+  mkdirSync(folder);
+  writeFileSync(join(folder,"summary.html"), '<!doctype html><meta charset="utf-8"><p>本月使用率 72%</p>');
+  writeFileSync(join(folder,"summary.md"), "一份同名草稿");
+  const launched = programLaunch("reviewer", MAIN);
+  app = await _electron.launch({ executablePath: launched.executablePath, args: [...launched.args, folder, "--mode", "file", "--file", "summary.html"],
+    env: { ...cleanEnv(join(root,"home")), AMO_LOCAL_HOME:join(root,"local") } });
+  const viewer = await windowAt(app, "reviewer.html#viewer");
+  await expect(viewer.getByTestId("passage-source")).toHaveText("候选来源 summary.md");
+  await viewer.frameLocator('[data-testid="viewer-html"]').locator("p").click({button:"right"});
+  await viewer.getByTestId("point-menu").getByRole("menuitem",{name:/在这里批注/}).click();
+  const draft = viewer.getByTestId("passage-draft").locator("textarea");
+  const question = "这个数字怎么来的？";
+  await draft.fill(question);
+  await draft.press("Control+Enter");
+  await expect(viewer.getByTestId("passage-note")).toContainText(question);
+  await screenshot(app,"reviewer","source-candidate",viewer,"viewer");
+  await viewer.getByTestId("review-copy").click();
+  const copied = () => app!.evaluate(() => (globalThis as { __reviewerCopied?: string[] }).__reviewerCopied?.at(-1) ?? "");
+  await expect.poll(copied).toContain(question);
+  const text = await copied();
+  expect(text).toContain("候选来源（生成关系未核实） `summary.md`");
+  expect(text).not.toMatch(/请改|重新生成|这份 HTML 由/);
 });
 
 test("独立 Reviewer 的组合选稿保留本地批注且不会误报送达", async () => {
