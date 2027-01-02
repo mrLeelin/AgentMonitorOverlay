@@ -49,6 +49,25 @@ it("keeps unstructured assignments intact and preserves restrictions, failed che
   expect(estimateTextTokens("一二三 abcdefgh")).toBe(5);
 });
 
+it("keeps unique lines between repetitions under any heading and gives neutral excerpts",()=>{
+  const record="同一条日志\n".repeat(200);
+  const between="存档目录原封不动。\n弹窗文案是‘验证失败’，替换为‘再试一次’。";
+  for (const label of ["## 背景","【原始日志】","别的内容",""]) {
+    const body=label+"\n"+record+between+"\n"+record+"这是尾部。";
+    const sent=prepareCommunication(body,{kind:"assignment",agentText:body});
+    expect(sent.text).toContain(between);
+    expect(sent.text).toContain("这是尾部。");
+    expect(sent.communication.original).toBe(body);
+    expect(sent.text.match(/连续重复 200 次/g)).toHaveLength(2);
+  }
+  const text="😀".repeat(80)+"开头"+"字".repeat(500)+"🌲".repeat(100);
+  for (const limit of [90,91,92]) {
+    const preview=businessPreview(text,limit);
+    expect(preview.length).toBeLessThanOrEqual(limit);
+    expect(preview).not.toMatch(/[\uD800-\uDFFF]/u);
+  }
+});
+
 it("uses only a confirmed same-context rule and never treats an undelivered projection as read", () => {
   const { session, log } = setup();
   const rule = "按已确认的步骤逐项核对。".repeat(120);

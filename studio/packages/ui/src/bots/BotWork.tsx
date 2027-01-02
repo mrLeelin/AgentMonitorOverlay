@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bell, BriefcaseBusiness, Check, ChevronDown, CornerDownRight, Search, X } from "lucide-react";
-import { CHECK_MODES, CHECK_TRIGGERS, BOT_FOLLOW_WHEN, ownsBotWork, botItemClosed, type BotFollow, type BotFollowWhen, type BotItem,
+import { CHECK_MODES, CHECK_TRIGGERS, BOT_FOLLOW_WHEN, ownsBotWork, botItemClosed, sessionExecutionMode, type BotFollow, type BotItem,
   type BotWorkBoard, type BotWorkCard, type StudioBot } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -22,6 +22,7 @@ import { watchKey } from "./watchActivity.js";
 export { workGroup } from "./workDisplay.js";
 
 type Resource = { board?: BotWorkBoard; error?: string };
+type AfterAcceptance = { afterAcceptance: string; readOnly: boolean; useWorktree: boolean };
 const errorText = (err: unknown) => err instanceof Error ? err.message : String(err);
 
 export function useBotWork(link: HostLink, id: string, enabled = true, search?: string, workspaceId?: string, offset = 0) {
@@ -150,10 +151,10 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
       setPicked("");
     });
   }
-  function follow(card: BotWorkCard, when: BotFollowWhen, itemId: string, after: string) {
+  function follow(card: BotWorkCard, itemId: string, after: AfterAcceptance) {
     void perform(async () => {
-      await call(link, "POST /api/bots/:id/work/follow", { id: bot.id }, { taskId: card.taskId, sessionId, when,
-        ...(itemId ? { itemId } : {}), ...(after ? { afterAcceptance: after } : {}) });
+      await call(link, "POST /api/bots/:id/work/follow", { id: bot.id }, { taskId: card.taskId, sessionId, when: "accepted",
+        ...(itemId ? { itemId } : {}), ...after });
       navigate(ownsBotWork(card) ? "list" : "alerts"); setPicked(card.taskId);
     });
   }
@@ -207,7 +208,10 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
           {card.commission.error && <><br />{card.commission.error}</>}
           {card.commission.imageCount ? <><br />委托图片 · {card.commission.imageCount} 张</> : null}</p>}
         {f?.state === "watching" && !f.delivery && <div className="employee-follow"><Bell size={13} />{f.when === "review" && card.formalReview ? "提交交付时" : BOT_FOLLOW_WHEN[f.when]}通知你{item && ` · ${item.title}`}
-          {f.afterAcceptance && <p>通过后独立执行「{f.afterAcceptance}」{bot.preferences?.autonomousWork === false && " · 自主工作已关闭"}</p>}
+          {f.afterAcceptance && <p>通过后独立执行「{f.afterAcceptance}」
+            {f.readOnly !== undefined && (f.readOnly ? " · 本次只读" : " · 沿用项目权限")}
+            {f.useWorktree !== undefined && (f.useWorktree ? " · 独立工作树" : " · 项目原目录")}
+            {bot.preferences?.autonomousWork === false && " · 自主工作已关闭"}</p>}
           <button type="button" className="link-btn" title="不影响原任务" disabled={busy} onClick={() => act(f, "stop")}>{f.afterAcceptance ? "取消续办和提醒" : "取消提醒"}</button></div>}
         {f?.state === "notified" && <div className="employee-follow">{f.reportedAt && relativeTime(f.reportedAt)}{f.invalid ? "已失效" : f.delivery ? "汇报" : "提醒"}{!(f.delivery && (card.evidence || card.replyPreview)) && <Markdown source={f.report ?? ""}/>}
           {f.continuedTaskId && <button className="link-btn" type="button" onClick={() => onOpen(f.continuedTaskId!)}>后续任务</button>}
@@ -227,8 +231,8 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
         </details>}
         {f?.state !== "watching" && !closed(card) && card.formalReview && bot.preferences?.autonomousWork !== false && <details className="employee-refollow">
           <summary>验收后自动开工</summary>
-          <FollowForm key={card.taskId} items={items}
-            disabled={busy || !allow} submit={(when, itemId, after) => follow(card, when, itemId, after)} /></details>}
+          <FollowForm key={JSON.stringify([bot.id, card.taskId, card.workspaceId])} items={items} bot={bot} workspaceId={card.workspaceId}
+            disabled={busy || !allow} submit={(itemId, after) => follow(card, itemId, after)} /></details>}
       </div>}
     </div>;
   };
@@ -307,17 +311,32 @@ export function BotWorkList(props: Props & { station?: boolean; directory: LeadD
   </section>;
 }
 
-function FollowForm({ items, disabled, submit }: {
-  items: readonly BotItem[]; disabled: boolean; submit(when: BotFollowWhen, itemId: string, after: string): void;
+function FollowForm({ items, bot, workspaceId, disabled, submit }: {
+  items: readonly BotItem[]; bot: StudioBot; workspaceId: string; disabled: boolean;
+  submit(itemId: string, after: AfterAcceptance): void;
 }) {
   const [after, setAfter] = useState("");
   const [item, setItem] = useState("");
+  const [viewOnly, setViewOnly] = useState(true);
+  const [separate, setSeparate] = useState(false);
+  const policy = bot.assignmentPolicy;
+  const limited = bot.executionMode === "read-only" || policy?.mode === "read-only" ||
+    (policy?.mode === "project" ? !policy.workspaceIds.includes(workspaceId) :
+      !bot.executionMode && sessionExecutionMode({ permission: bot.permission ?? undefined }) === "read-only");
+  const readOnly = limited || viewOnly;
+  const useWorktree = !readOnly || separate;
   const open = items.filter(i => !botItemClosed(i.status) && i.status !== "needs_you");
   return <div className="employee-form">
     {open.length > 0 && <label>关联事项<select className="field" aria-label="关联事项" value={item} onChange={e => setItem(e.target.value)}>
       <option value="">不关联</option>{open.map(i => <option value={i.id} key={i.id}>{i.title}</option>)}</select></label>}
     <label><span><CornerDownRight size={13} />本人验收后独立执行</span>
-      <textarea className="field" placeholder="填写后续工作。确认后按已有权限在本项目原目录开工。" rows={2} maxLength={4000} value={after} onChange={e => setAfter(e.target.value)} /></label>
-    <button type="button" className="btn-primary small" disabled={disabled || !after.trim()} onClick={() => submit("accepted", item, after.trim())}>授权验收后开工</button>
+      <textarea className="field" placeholder="填写后续工作和验收要求" rows={2} maxLength={4000} value={after} disabled={disabled} onChange={e => setAfter(e.target.value)} /></label>
+    <div className="employee-actions">
+      <label className="bot-tree-choice"><input type="checkbox" checked={readOnly} disabled={disabled || limited} onChange={e => setViewOnly(e.target.checked)}/>本次只读</label>
+      <label className="bot-tree-choice"><input type="checkbox" checked={useWorktree} disabled={disabled || !readOnly} onChange={e => setSeparate(e.target.checked)}/>创建独立工作树</label>
+    </div>
+    <p>{limited ? "机器人在此项目仅能读取。" : "沿用项目已有权限，不会扩大写入范围。"}
+      {!readOnly ? "需要修改时只在独立工作树中操作。" : useWorktree ? "只查看当前提交，不含未提交的改动。" : "只查看项目原目录，包含未提交的改动。"}</p>
+    <button type="button" className="btn-primary small" disabled={disabled || !after.trim()} onClick={() => submit(item, { afterAcceptance: after.trim(), readOnly, useWorktree })}>授权验收后开工</button>
   </div>;
 }

@@ -56,6 +56,8 @@ export interface OutcomeTransfer {
   taskId: string;
   versionId: string;
   botId?: string;
+  /** New Bot tasks only. Continuing an existing session keeps its original permission. */
+  readOnly?: boolean;
   title?: string;
   text: string;
   operationId: string;

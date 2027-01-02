@@ -1,4 +1,5 @@
 .bot-home-work-hint { display: block; margin: 4px 9px; color: var(--attention); font-size: 12px; }
+.bot-ticket-options { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 8px; }
 .bot-home-work-message details { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-dim); }
 .bot-home-work-message summary { cursor: pointer; color: var(--text); }
 .bot-home-context { margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; user-select: text; }

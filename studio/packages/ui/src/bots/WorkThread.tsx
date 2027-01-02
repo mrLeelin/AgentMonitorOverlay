@@ -9,7 +9,7 @@ import { finished, personal, progressOf, roleText, runningTime, stepText, watchi
 
 import { Markdown } from "../lib/markdown.js";
 import { FileLinks, viewFile } from "../files/FileLinks.js";
-import type { TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
+import { matchesDelivery, progressDelivery, type TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 
 type Details = {
   cards: readonly BotWorkCard[]; sessionId?: string; botId: string; tasks: readonly Task[];
@@ -22,23 +22,22 @@ export const WorkThread = createContext<Details | null>(null);
 export const PresentedDeliveries = createContext<ReadonlySet<string>>(new Set());
 export const AttachedRequests = createContext<ReadonlyMap<string, ReactNode[]>>(new Map());
 const ActiveRequests = createContext<ReadonlyMap<string, number>>(new Map());
-const ReturnDrafts = createContext<ReadonlyMap<string,NonNullable<TranscriptDeliveryCard["returnDraft"]>>>(new Map());
+const VisibleDeliveries = createContext<readonly Pick<TranscriptDeliveryCard,"id"|"progress"|"returnDraft">[]>([]);
 
 /** Match the exact version shown in this conversation. A transfer or a failed load keeps the old navigation available. */
-export function BotDeliveryScope({ cards, children }: { cards?: readonly Pick<TranscriptDeliveryCard,"id"|"requestFor"|"pending"|"returnDraft">[]; children: ReactNode }) {
+export function BotDeliveryScope({ cards, children }: { cards?: readonly Pick<TranscriptDeliveryCard,"id"|"requestFor"|"pending"|"returnDraft"|"progress">[]; children: ReactNode }) {
   const work = useContext(WorkThread);
   const presented = useMemo(() => new Set(cards?.map(card => card.id)), [cards]);
-  const returns=useMemo(()=>new Map(cards?.flatMap(card=>card.returnDraft ? [[card.id,card.returnDraft] as const] : [])),[cards]);
   const requests = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of cards ?? []) if (c.requestFor && c.pending) counts.set(c.requestFor, (counts.get(c.requestFor) ?? 0) + 1);
     return counts;
   }, [cards]);
   if (!work) return children;
-  return <PresentedDeliveries.Provider value={presented}><ActiveRequests.Provider value={requests}><ReturnDrafts.Provider value={returns}>
+  return <PresentedDeliveries.Provider value={presented}><ActiveRequests.Provider value={requests}><VisibleDeliveries.Provider value={cards ?? []}>
     {work.report?.()}
     {children}
-  </ReturnDrafts.Provider></ActiveRequests.Provider></PresentedDeliveries.Provider>;
+  </VisibleDeliveries.Provider></ActiveRequests.Provider></PresentedDeliveries.Provider>;
 }
 
 export function RunClock({ card }: { card: BotWorkBrief }) {
@@ -215,18 +214,34 @@ function WorkerAnswer({card,details}:{card:BotWorkCard;details:Details}) {
 
 export function BotConversationReply({item}:{item:Extract<SessionItem,{type:"notice"}>}) {
   const work=useContext(WorkThread);
-  const returns=useContext(ReturnDrafts);
+  const deliveries=useContext(VisibleDeliveries);
   const reply=item.botConversation;
   if (!work || !reply || work.botId!==reply.botId || work.sessionId!==item.sessionId) return null;
-  const card=reply.kind!=="clarify" && work.cards.find(c=>c.taskId===reply.taskId && c.sourceSessionId===item.sessionId && c.workspaceId===reply.workspaceId);
-  const detail=card && (card.decision?.question || card.evidence?.summary || card.plan?.current || card.replyPreview || card.latestNote?.text);
+  const card=reply.kind!=="clarify" && reply.kind!=="answer" && work.cards.find(c=>c.taskId===reply.taskId && c.sourceSessionId===item.sessionId && c.workspaceId===reply.workspaceId);
+  const revision=card && reply.kind==="revision" ? deliveries.find(d=>d.id===reply.resultId && d.progress?.taskId===card.taskId && d.progress.workspaceId===card.workspaceId) : undefined;
+  const change=reply.kind==="append" && reply.returned;
+  const label=change ? reply.resultVersion ? `已收到第 ${reply.resultVersion} 版的修改要求` : "已收到修改要求" :
+    reply.kind==="append" ? "已追加到" : reply.kind==="revision" ? "修改意见" : reply.kind==="progress" && reply.recognized ? "交付反馈" : "最新进展";
+  const report=card && reply.kind==="progress" && progressDelivery(deliveries,card,item.createdAt,reply.resultVersion);
+  const modelReply=card && (reply.kind==="append" || reply.kind==="progress") && (!reply.resultVersion ||
+    deliveries.some(d=>d.progress && matchesDelivery(d.progress,card,item.createdAt,reply.resultVersion))) && reply.reply;
+  const detail=card && (card.decision?.question || card.plan?.current || card.replyPreview || card.latestNote?.text);
   return <div className="bot-conversation-reply" data-testid="bot-conversation-reply">
     <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>
-    {reply.kind==="clarify" ? <p>{reply.question}</p> : card ? <>
-      <div>{reply.kind==="append" ? "已追加到" : reply.kind==="revision" ? "修改意见" : "最新进展"} <button type="button" className="link-btn" onClick={()=>work.open(card.taskId)}>{card.title}</button>
-        <WorkStatus card={card}/></div>
-      {reply.kind==="revision" && card.evidence?.id===reply.resultId && returns.get(reply.resultId)?.(reply.requirement??item.message,reply.attachments)}
-      {reply.kind==="progress" && <><WorkProgress card={card}/>{card.conversationReply ? <WorkerAnswer card={card} details={work}/> : detail && <p>{detail}</p>}</>}
+    {reply.kind==="answer" ? <Markdown source={reply.reply}/> : reply.kind==="clarify" ? <p>{reply.question}</p> : card ? <>
+      <div>{label} <button type="button" className="link-btn" onClick={()=>work.open(card.taskId)}>{card.title}</button>
+        {!change && reply.kind!=="revision" && !(reply.kind==="progress" && reply.recognized) && <WorkStatus card={card}/>}</div>
+      {modelReply && <Markdown source={modelReply}/>}
+      {reply.kind==="revision" && (!revision?.progress ? <p>暂时看不到对应的交付版本，请从原任务核对。</p> :
+        revision.progress.closedReview ? <p>第 {revision.progress.version} 版 · {revision.progress.closedReview}。这条意见只对应当时的版本。</p> :
+        card.evidence?.id!==reply.resultId ? <p>当前交付已变化，请从原任务核对。</p> :
+        revision.returnDraft?.(reply.requirement??item.message,reply.attachments))}
+      {reply.kind==="progress" && reply.recognized && !modelReply && <p>暂时看不到对应的交付版本，请从原任务核对。</p>}
+      {reply.kind==="progress" && !reply.recognized && <>
+        <WorkProgress card={card}/>
+        {report}
+        {!report && !reply.reply && (card.conversationReply ? <WorkerAnswer card={card} details={work}/> : detail && <p>{detail}</p>)}
+      </>}
     </> : <p>暂时看不到原任务，请核对工作范围。</p>}
   </div>;
 }

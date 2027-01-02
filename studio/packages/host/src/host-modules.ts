@@ -18,7 +18,7 @@ import { WorkOrder, workOrder } from "./store/work-order.js";
 import { HostError } from "./core/shared.js";
 import type { DeliveryVerification } from "./features/orchestration/service.js";
 import { TEAM_TASKS_ENABLED_KEY } from "./store/work-order-keys.js";
-import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./features/orchestration/playmode.js";
+import { assertPlayModeEntry, assertPlayModeScope } from "./features/orchestration/playmode.js";
 import { independentChanges } from "./features/unityproject/unity-layout.js";
 import { isOrderOwnedTask, isOrderSession } from "./store/work-order-identity.js";
 import { assertLocalMessage, GROUP_MENTION } from "./core/platform-messages.js";
@@ -277,7 +277,7 @@ export class ModuleAccess {
       if (!this.unity && entry !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
       if (this.unity) assertPlayModeEntry(entry, checks);
     },
-    assertScope: assertPlayModeScope, pendingRunNotice, independent: independentChanges,
+    assertScope: assertPlayModeScope, independent: independentChanges,
     assertFinal: (id, result) => {
       if (this.ordersPlatform) this.ordersPlatform.planeBots.assertSharedUnityAcceptance(id, result);
       else if (isOrderOwnedTask(this.store, id) || result.planeBotVerification) throw new HostError("read_only", "请在装配团队工单的工作台确认这次交付。");

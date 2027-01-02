@@ -1,4 +1,4 @@
-import { captureOrigin, freezeBrief, repairChecks } from "../botdata/task-brief.js";
+import { captureOrigin, freezeBrief, repairChecks, type RepairContract } from "../botdata/task-brief.js";
 import { workActivitySnapshot } from "./work-activity.js";
 import { parseTestScope, setTaskOwnership } from "../../store/task-ownership.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,9 +16,10 @@ import { checkingDelivery, EXECUTION_HINTS, EXECUTION_LABELS, NEW_BOT_CONVERSATI
 import { pendingRequests } from "../../store/pending-requests.js";
 import { currentTightenEpoch, isTaskEffectivelyReadOnly, projectExecutionRule, saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { botWorkOptions, botsEnabled, homeModel } from "../botdata/data.js";
-import { hasHomeProjectReference, homeIntent, homeProjects, homeTargetIds, homeWorkLocation, homeWorkSubject, targetHomeProject } from "./home-intent.js";
-import { homeContext, recentPersonalProject, resolveConversation, simplePersonalInput, type HomeChoice } from "./home-conversation.js";
-import { commissionReply } from "./commission-reply.js";
+import { homeContext, resolveConversation, workMessage, type HomeChoice } from "./home-conversation.js";
+import { assertLocalCommitAvailable, markLocalCommit } from "../botdata/group-dispatch.js";
+import { commissionReply, displayAnswer } from "./commission-reply.js";
+import { trialInstruction } from "../botdata/proposal-trial.js";
 import type { BotsFeature } from "./service.js";
 import { botDeliverySource, registerBotDelivery } from "../checkout/bot-delivery-state.js";
 import { commitContainsDelivery } from "../checkout/local-apply.js";
@@ -32,7 +33,7 @@ const text = (value: string, max: number) => value.replace(/\s+/gu, " ").trim().
 const date = () => new Date().toISOString();
 export const workSearchKey = (v: string) => v.normalize("NFKC").toLowerCase().replace(/[\s._-]+/gu, "");
 const normal = workSearchKey;
-type Start = Pick<BotWorkStart, "operationId" | "sessionId" | "sourceItemId" | "workspaceId" | "testScope"> & {
+type Start = Pick<BotWorkStart, "operationId" | "sessionId" | "sourceItemId" | "workspaceId" | "testScope" | "readOnly"> & {
   worktreeCommit?: string;
   taskId: Id; autonomous: boolean; fingerprint: string; sourceTaskId?: Id; resultId?: Id;
   /**
@@ -50,7 +51,8 @@ type Follow = BotFollow & { baseline: string; grant?: string };
 type Supplement = { operationId: Id; fingerprint: string; taskId: Id; destination: Id; previousInput?: Id; state: "unknown" | "started" | "delivered" };
 type HomeGrant = { workspaceId: Id; kind: "execute" | "lead"; scope: string; token?: string; readOnly?: boolean; useWorktree?: boolean };
 type HomeReceipt = { operationId: Id; binding: string; sessionId: Id; taskId: Id } &
-  ({ kind: "execute" | "lead"; sourceItemId?: Id; grantToken?: string; onceScope?:string } | { kind: "append"; title: string; requirement?:string; attachments?:Id[] });
+  ({ kind: "execute" | "lead"; sourceItemId?: Id; grantToken?: string; onceScope?:string } | { kind: "append"; title: string; requirement?:string; attachments?:Id[]; readOnly?:boolean;
+    reopened?:{resultId:Id;queued?:boolean} });
 type Saved = { follows: Follow[]; starts: Start[]; supplements?: Supplement[]; homeGrants?: HomeGrant[]; homeReceipts?: HomeReceipt[];
   manualLeads?: { taskId: Id; workspaceId: Id; sessionId: Id; sourceItemId: Id }[] };
 type Principal = Pick<StudioBot, "id" | "taskId" | "homeSessionId" | "preferences" | "workspaceId" | "profileId" | "permission" | "executionMode" | "assignmentPolicy" | "enabled">;
@@ -60,6 +62,7 @@ type Callbacks = {
   profile(id: Id): ModelProfile;
   append(sessionId: Id, data: BotAssignment, check: () => void, source?:Extract<SessionItem,{type:"user"}>["responsibilityFollowUp"]): Promise<{ mode: string }>;
   imageAvailable(id: Id): boolean;
+  images(ids: Id[]): import("@amo-studio/protocol").Attachment[];
   latest(id: Id): TaskResult | undefined;
   accepted(task: Task, result: TaskResult, tasks: Task[]): boolean;
   projectHead(workspaceId: Id): Promise<string | null>;
@@ -114,14 +117,15 @@ export function workActivity(task: Task, sessions: readonly Session[], result: T
     return { activity: "waiting", status: "等你处理" };
   if (accepted) return { activity: "accepted", status: "验收通过" };
   if (result?.state === "manual" && task.column === "done") return { activity: "done", status: "用户手动完成" };
-  if (result?.state === "delivered" && task.column === "done") return { activity: "done", status: "已交付" };
+  if (result?.state === "delivered" && task.column === "done") return { activity: "done", status: result.recognizedAt ? "已认可" : "已交付" };
   if (checkingDelivery(result)) return { activity: "waiting", status: "核对交付中" };
   if (result?.state === "submitted" && task.column === "review")
     return { activity: "review", status: task.managerTaskId ? "等主控验收" : "等你验收" };
   if (sessions.some(s => s.status === "running")) return { activity: "running", status: "执行中" };
   if (latest?.status === "error" || latest?.status === "interrupted") return { activity: "error", status: latest.status === "error" ? "执行失败" : "已中断" };
   if (result?.recheck?.targetResultId) return { activity: "idle", status: "依据已更新，待复验" };
-  if (result?.state === "returned" && !result.withdrawn) return { activity: "returned", status: "已退回" };
+  if (result?.state === "returned" && !result.withdrawn) return result.chatRevision ?
+    {activity:"idle",status:"已提出修改"} : {activity:"returned",status:"已退回"};
   if (task.column === "done") return hasFormalReview(task) ? { activity: "error", status: "交付需复核" } : { activity: "done", status: "已完成" };
   if (hasFormalReview(task) && (task.column === "review" || independentBotWork(task) && task.column === "doing" && latest && !result))
     return { activity: "idle", status: "尚未提交交付" };
@@ -150,14 +154,16 @@ function publicFollow({ baseline, grant: savedGrant, ...follow }: Follow): BotFo
 
 /** Work is a projection. Only commitments and their delivery receipts live here, never a second task status. */
 export class BotWork {
-  private readonly decisions=new Map<string,{botId:string;binding:string;stamp:string;choice:HomeChoice;until:number}>();
-  private readonly resolving=new Map<string,AbortController>();
+  private readonly decisions=new Map<string,{botId:string;binding:string;stamp:string;workspaceId?:string;sessionId:string;requestKey:string;materialStamp?:string;choice:HomeChoice;until:number}>();
+  private readonly resolving=new Map<string,{botId:Id;sessionId:Id;controller:AbortController}>();
   cancelResolution(id:Id, requestId:unknown) {
-    this.resolving.get(assignmentFingerprint([id,boundedText(requestId,"消息编号",100)]))?.abort();
+    const key=assignmentFingerprint([id,boundedText(requestId,"消息编号",100)]);
+    this.resolving.get(key)?.controller.abort();
+    for (const [token,decision] of this.decisions) if (decision.requestKey===key) this.decisions.delete(token);
     return {ok:true as const};
   }
   stopResolutions() {
-    for (const controller of this.resolving.values()) controller.abort();
+    for (const {controller} of this.resolving.values()) controller.abort();
     this.decisions.clear();
   }
   private readonly subscribed = new Map<Id, Set<Id>>();
@@ -346,26 +352,19 @@ export class BotWork {
     return id;
   }
 
-  /** Resolve before filtering by access so a restricted name cannot redirect work to the default. */
-  directTarget(bot: Principal, request: string) {
-    if (!legacyDirect(bot)) return;
-    const projects = this.store.listWorkspaces().filter(w => !w.builtin);
-    const target = targetHomeProject(projects, request) ?? (!homeProjects(projects, request).length && !hasHomeProjectReference(request)
-      ? projects.find(w => w.id === bot.workspaceId) : undefined);
-    return target && botCanSeeProject(bot, target) ? target.id : undefined;
+  directTarget(bot:Principal) {
+    if (!legacyDirect(bot) || !bot.workspaceId) return;
+    const project=this.store.getWorkspace(bot.workspaceId);
+    return project && !project.builtin && !project.archivedAt && botCanSeeProject(bot,project) ? project.id : undefined;
   }
 
-  private assertDirectWork(bot: Principal, data: BotWorkStart, createdId?: Id) {
+  private assertDirectWork(bot: Principal, data: BotWorkStart) {
     if (!data.sourceItemId) return;
     if (!legacyDirect(bot)) throw new HostError("read_only", "请在主聊天确认开工，或在工作页交办任务。");
     const message = data.sessionId && data.sessionId === bot.homeSessionId && directWorkMessage(this.store, data.sessionId);
     if (!message || message.id !== data.sourceItemId || message.text !== data.text || message.images)
       throw new HostError("read_only", "主聊天委托已变化，请核对本人最新一条文字消息。");
-    if (this.directTarget(bot, message.text) !== data.workspaceId)
-      throw new HostError("read_only", "无法确认目标项目。请在同一条委托中写明一个可见项目的全名或编号，同名时请使用编号。未指定时只能用可见的默认项目。");
-    const intent = homeIntent(message.text, this.store.getWorkspace(data.workspaceId));
-    if (intent.kind !== "execute" || this.homeMatches(data.workspaceId, message.text, intent.title, createdId).length)
-      throw new HostError("read_only", "这条消息没有明确委托新的独立工作，请先核对原任务或在输入框确认交办。");
+    this.project(bot,data.workspaceId);
   }
 
   private homeDraft(raw: Record<string, unknown>): BotHomeWorkDraft {
@@ -394,6 +393,8 @@ export class BotWork {
     if (!session || session.archivedAt || session.botLeadTerm || session.holderRetired || session.writer!=="workbench" ||
         personalChatContact(this.store,sessionId)?.id!==id || !this.bots.localPeerTask(session.taskId)) return false;
     const first=this.store.findItems(sessionId,"user",{},{limit:1})[0];
+    const [opening]=this.store.findItems(sessionId,"notice",{"botConversation.botId":id},{limit:1});
+    if (opening?.type==="notice" && opening.id.startsWith("bot-dialogue:") && (opening.botConversation?.kind==="answer" || opening.botConversation?.kind==="clarify") && (!first || opening.seq<first.seq)) return true;
     return first?.type==="user" && first.id.startsWith("bot-chat:") && first.desktopInput && first.fromPerson && !first.queuedFromDevice ||
       this.read(id).homeReceipts?.some(r=>r.kind!=="append" && r.sessionId===sessionId && !!r.onceScope);
   }
@@ -411,6 +412,21 @@ export class BotWork {
     return "bot-dialogue:"+assignmentFingerprint([id,draft.operationId]);
   }
 
+  private conversationContext(bot:StudioBot,draft:BotHomeWorkDraft,exclude?:Id) {
+    const history=this.read(bot.id);
+    const context=homeContext(this.store,bot,draft,exclude,task=>this.commissionAnswer(bot,task,draft.sessionId,history,
+      this.store.listSessions({taskId:task.id}).filter(activeWorkSession))?.answer);
+    // Freeze the actual recipient before asking the model. Only recompute this opaque fact on later checks.
+    const recipients=context.jobs.filter(job=>job.pending || job.delivered).map(job=>{
+      try {
+        const result=this.cb.latest(job.id);
+        const target=result && this.bots.chatRevisionTarget?.(job.id,result.id);
+        return target && !target.team ? target.revision : null;
+      } catch { return null; }
+    });
+    return {...context,stamp:assignmentFingerprint([context.stamp,recipients])};
+  }
+
   // Only the send action calls this method. Typing previews never contact the model.
   // The renderer can refer to a decision by its key, but cannot supply its scope or handoff.
   async resolveHome(id:Id,raw:Record<string,unknown>):Promise<BotHomeWorkPreview> {
@@ -420,173 +436,79 @@ export class BotWork {
     if (!opening && this.bots.bot(id).homeSessionId!==draft.sessionId && !this.temporaryChat(id,draft.sessionId)) return {kind:"chat"};
     const bot=this.personalBot(id,draft.sessionId);
     const main=bot.homeSessionId===draft.sessionId;
-    const fallback=()=>main && !draft.attachments ? this.planHomeWork(id,draft) : {kind:"chat" as const};
     const saved=this.read(id).homeReceipts?.some(r=>r.operationId===draft.operationId);
     if (saved || this.store.getItem(this.dialogueId(id,draft))) return this.planHomeWork(id,draft);
-    const host=this.cb.workflow,session=opening ? undefined : this.store.getSession(draft.sessionId);
-    const profile=this.cb.profile(main ? bot.profileId : session?.profileId??bot.profileId);
-    if (host.stopping || !host.runtime.replyOnly || profile.unavailable || profile.hidden || !supportsIsolatedReply(profile.runtime) ||
-        !simplePersonalInput(draft.text) || homeTargetIds(draft.text).size || session?.status==="running" || session?.goal?.status==="active") return fallback();
-    const projects=this.store.listWorkspaces().filter(w=>!w.builtin);
-    const project=recentPersonalProject(this.store,bot,draft,projects)??this.conversationProject(bot,draft,projects);
-    if (!project || !botCanSeeProject(bot,project)) return fallback();
-    const context=homeContext(this.store,bot,draft,project,projects);
-    const controller=new AbortController();
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(60000)]);
     const key=assignmentFingerprint([id,raw.requestId===undefined?randomUUID():boundedText(raw.requestId,"消息编号",100)]);
     if (this.resolving.has(key)) throw new HostError("conflict","正在核对这条消息，请勿重复发送。");
-    this.resolving.set(key,controller);
+    // Another window can send a correction before either message is persisted. An unsent decision must not survive that send.
+    if (!opening) {
+      for (const pending of this.resolving.values()) if (pending.botId===id && pending.sessionId===draft.sessionId) pending.controller.abort();
+      for (const [token,pending] of this.decisions) if (pending.botId===id && pending.sessionId===draft.sessionId) this.decisions.delete(token);
+    }
+    const host=this.cb.workflow,session=opening ? undefined : this.store.getSession(draft.sessionId);
+    const profile=this.cb.profile(main ? bot.profileId : session?.profileId??bot.profileId);
+    if (host.stopping) throw staleConversation();
+    // A native chat can take queued input or use its own tools. No text classifier runs on that path.
+    if (!host.runtime.replyOnly || profile.unavailable || profile.hidden || !supportsIsolatedReply(profile.runtime) || session && session.runtime!==profile.runtime ||
+        session?.status==="running" || session?.goal?.status==="active") return {kind:"chat"};
+    const context=this.conversationContext(bot,draft);
+    const images=draft.attachments?.length ? this.cb.images(draft.attachments) : undefined;
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(60000)]);
+    this.resolving.set(key,{botId:id,sessionId:draft.sessionId,controller});
     const check=()=>{
       signal.throwIfAborted();
       const current=this.personalBot(id,draft.sessionId);
-      const fresh=this.project(current,project.id);
-      if (host.stopping || current.profileId!==bot.profileId || homeContext(this.store,current,draft,fresh,projects).stamp!==context.stamp)
+      if (host.stopping || current.profileId!==bot.profileId || this.conversationContext(current,draft).stamp!==context.stamp)
         throw staleConversation();
     };
     try {
       const result=await host.trackWorkflow(()=>resolveConversation(context,draft,async(instructions,input)=>{
         check();
-        return host.runtime.replyOnly!({cwd:host.commonWorkspace().path,profileId:profile.id,signal,
+        return host.runtime.replyOnly!({cwd:host.commonWorkspace().path,profileId:profile.id,signal,images,
           options:session && !main ? {model:session.options.model,effort:session.options.effort} :
             {model:bot.model??undefined,effort:bot.effort??undefined},instructions,text:JSON.stringify(input)}).catch(error=>{
             if (signal.aborted || error instanceof HostError) throw error;
-            // A channel without isolated text replies can still answer normally. No
-            // fallback may supply missing evidence in the second, independent check.
-            return "";
+            throw new HostError("conflict","本次没有收到模型答复，未发出委托。草稿已保留。");
           });
       }));
       check();
-      if (!result) return fallback();
-      if (result==="chat" || opening && result.kind!=="execute" && result.kind!=="lead") return {kind:"chat"};
+      if (!result) throw new HostError("conflict","本次没有收到可用的模型决定，未发出委托。草稿已保留。");
+      if (result==="project") return {kind:"project"};
+      if (result==="chat") return {kind:"chat"};
       const conversationId=randomUUID();
       for (const [key,d] of this.decisions) if (d.until<Date.now() || this.decisions.size>=128) this.decisions.delete(key);
-      this.decisions.set(conversationId,{botId:id,binding:conversationBinding(draft),stamp:context.stamp,choice:result,until:Date.now()+15*60_000});
-      return {...this.planHomeWork(id,{...draft,conversationId}),conversationId};
+      const materialStamp=this.materialStamp(bot,result.workspaceId,result.choice);
+      this.decisions.set(conversationId,{botId:id,sessionId:draft.sessionId,requestKey:key,materialStamp,binding:conversationBinding(draft),stamp:context.stamp,...result,until:Date.now()+15*60_000});
+      return {...this.planHomeWork(id,this.homeDraft({...draft,conversationId})),conversationId};
     } catch(error) {
       if (signal.aborted) throw new HostError("conflict",controller.signal.aborted ? "这条消息已取消。" : "核对超时，未发送消息。草稿已保留。");
       throw error;
     } finally { this.resolving.delete(key); }
   }
 
-  private conversationProject(bot:StudioBot,draft:BotHomeWorkDraft,projects:Workspace[]) {
-    const session=this.store.getSession(draft.sessionId);
-    return targetHomeProject(projects,draft.text,draft.workspaceId) ??
-      (!draft.workspaceId && !homeProjects(projects,draft.text).length && !hasHomeProjectReference(draft.text)
-        ? projects.find(w=>w.id===(bot.homeSessionId===draft.sessionId || draft.sessionId===NEW_BOT_CONVERSATION ? bot.workspaceId : session?.workspaceId)) : undefined);
+  // Validate every original file block separately. Adding a summary to the end of the message must not hide a reference.
+  private materialStamp(bot:StudioBot,workspaceId:Id|undefined,choice:HomeChoice) {
+    if (!workspaceId || !("materials" in choice)) return;
+    const workspace=this.project(bot,workspaceId);
+    const profile=this.cb.profile(bot.profileId);
+    const files=choice.materials.map((text,i)=>validateMaterials(workspace,{text,attachments:i===0 ? choice.attachments:undefined},profile,bot.model,this.cb.imageAvailable));
+    return assignmentFingerprint(files);
   }
 
-  private decision(bot:StudioBot,draft:BotHomeWorkDraft,projects:Workspace[],exclude?:Id) {
+  private decision(bot:StudioBot,draft:BotHomeWorkDraft,exclude?:Id) {
     if (!draft.conversationId) return;
     const current=this.decisions.get(draft.conversationId);
-    const standalone=this.conversationProject(bot,draft,projects);
-    const project=recentPersonalProject(this.store,bot,draft,projects,exclude)??standalone;
-    if (!current || current.until<Date.now() || current.botId!==bot.id || current.binding!==conversationBinding(draft) ||
-        !project || !botCanSeeProject(bot,project) || current.stamp!==homeContext(this.store,bot,draft,project,projects,exclude).stamp)
-      throw staleConversation();
-    const choice=current.choice;
-    if ((choice.kind==="execute" || choice.kind==="lead") && !choice.context) {
-      if (!standalone || !botCanSeeProject(bot,standalone)) throw new HostError("read_only","请说明这项新工作的目标项目。");
-      return {choice,project:standalone,checkProject:standalone.id!==project.id};
-    }
-    return {choice,project};
-  }
-
-  private homeMatches(workspaceId: Id, request: string, title?: string, exclude?: Id) {
-    const wanted = title && normal(title);
-    const subject = title && normal(homeWorkSubject(title));
-    const normalized = normal(request);
-    return this.store.listTasks().filter(task => {
-      if (task.id === exclude || task.botId || task.remote || task.archivedAt || task.workspaceId !== workspaceId ||
-        task.topicId && this.store.getTopic(task.topicId)?.archivedAt) return false;
-      const key = normal(task.title);
-      const existing = normal(homeWorkSubject(task.title));
-      return request.includes(task.id) || key === wanted || !!subject && existing === subject ||
-        key.length >= 4 && normalized.includes(key) && (!!wanted || key.length >= 5);
-    });
+    if (!current || current.until<Date.now() || current.botId!==bot.id || current.binding!==conversationBinding(draft)) throw staleConversation();
+    const fresh=this.conversationContext(bot,draft,exclude);
+    const project=fresh.projects.find(w=>w.id===current.workspaceId);
+    if ((!project && current.choice.kind!=="clarify" && current.choice.kind!=="answer") || current.stamp!==fresh.stamp) throw staleConversation();
+    if (current.materialStamp!==this.materialStamp(bot,current.workspaceId,current.choice)) throw staleConversation();
+    return {choice:current.choice,project};
   }
 
   private homeOperation(id: Id, operationId: Id) {
     return homeItem + assignmentFingerprint([id, operationId]);
-  }
-
-  private originalTasks(bot: StudioBot, draft: BotHomeWorkDraft, projects: Workspace[], contextual: boolean, exclude?: Id): BotHomeWorkPreview | undefined {
-    const visible = new Map(projects.filter(w => botCanSeeProject(bot, w)).map(w => [w.id, w]));
-    const refs = homeTargetIds(draft.text);
-    const mixed = (draft.text.match(/\btask-[\w-]+/gu)?.length ?? 0) > refs.size;
-    // Match the object being changed, never the requested addition (e.g. “再加一个折扣”).
-    const request = normal(draft.text.split(/再加|再补|顺便|追加|补充|改成|改为|换成|调整为|[，,。\n]/u, 1)[0]!);
-    const topics = new Set(this.store.listTopics().filter(t => !t.archivedAt).map(t => t.id));
-    const named: Task[] = [], open: Task[] = [], complete: Task[] = [];
-    const full = normal(draft.text);
-    for (const task of this.store.listTasks()) {
-      if (task.id === exclude || !visible.has(task.workspaceId) || task.botId || task.remote || task.archivedAt ||
-          task.topicId && !topics.has(task.topicId)) continue;
-      if (refs.size) {
-        if (refs.has(task.id)) named.push(task);
-        continue;
-      }
-      const title = normal(task.title), subject = normal(homeWorkSubject(task.title).replace(/^(?:一套|一个|完整的?)+/u, ""));
-      // A mention in the requested addition is not the title of the work being continued.
-      const start = full.indexOf(title);
-      if (title.length >= 2 && start >= 0 && start < request.length) complete.push(task);
-      if (title.length >= 2 && request.includes(title) ||
-          subject.length >= 2 && request.includes(subject)) named.push(task);
-      if (!task.managerTaskId && task.holderBot?.id === bot.id && (task.column === "doing" || task.column === "review" || task.column === "done" && !!this.cb.latest(task.id))) {
-        const contact = collaborationContact(this.store, task, draft.sessionId);
-        if (contact.kind === "bot" && contact.id === bot.id && contact.sessionId === draft.sessionId) open.push(task);
-      }
-    }
-    // A stale id must not fall through to a different task, even if the latter is the only open one.
-    const recent = this.read(bot.id).starts.filter(s => s.sessionId === draft.sessionId);
-    const rank = new Map(recent.map(s => [s.taskId, s.createdAt]));
-    open.sort((a, b) => (rank.get(b.id) ?? b.createdAt).localeCompare(rank.get(a.id) ?? a.createdAt));
-    const exact = complete.filter(t => !complete.some(other => normal(other.title).length > normal(t.title).length && normal(other.title).includes(normal(t.title))));
-    // A shared title fragment may narrow the choices, never authorize an automatic send.
-    const subject = request.slice(-100);
-    const related = subject.length>=5 ? open.filter(t=>{
-      const label=normal(t.title.split(/[，,。\n]/u,1)[0]!);
-      // Allow a shortened name with one omitted character inside the title.
-      // The two fragments must be in order and adjacent in the user's description.
-      for (let i=0;i+5<=subject.length;i++) {
-        if (label.includes(subject.slice(i,i+5))) return true;
-        if (i+6>subject.length) continue;
-        for (let n=2;n<=4;n++) {
-          const left=subject.slice(i,i+n), right=subject.slice(i+n,i+6);
-          for (let p=label.indexOf(left);p>=0;p=label.indexOf(left,p+1)) {
-            if (label.startsWith(right,p+n+1)) return true;
-          }
-        }
-      }
-      return false;
-    }) : [];
-    const matches = exact.length ? exact : refs.size || named.length ? named : related.length ? related : open;
-    if (!matches.length && contextual && !refs.size) return;
-    const candidates = matches.slice(0, 12).map(task => {
-      const project = visible.get(task.workspaceId)!;
-      const { target, reason } = this.appendTarget(bot, task, { operationId: this.homeOperation(bot.id, draft.operationId),
-        workspaceId: project.id, text: draft.text, title: task.title, attachments: [] });
-      const result = task.column === "done" && !task.managerTaskId && task.holderBot?.id === bot.id ? this.cb.latest(task.id) : undefined;
-      const origin = result && collaborationContact(this.store, task, draft.sessionId);
-      const reopenResultId = result && !result.reopened && !result.withdrawn && (result.state === "delivered" || result.state === "accepted") &&
-        origin?.kind === "bot" && origin.id === bot.id && origin.sessionId === draft.sessionId ? result.id : undefined;
-      return { taskId: task.id, title: task.title, project: project.name, workspaceId: project.id, canAppend: !!target,
-        ...(reopenResultId ? { reopenResultId, reason: "原任务已完成，确认后重新开工。此前的交付保留在历史记录中。" } : { reason }),
-        binding: [target?.revision, homeScope(this.store, bot, project)] };
-    });
-    const only = (!exact.length || named.length === 1 && named[0] === exact[0]) && matches.length === 1 && candidates[0]?.canAppend ? matches[0] : undefined;
-    const contact = only && collaborationContact(this.store, only, draft.sessionId);
-    const last = only && !named.length && contextual && only.workspaceId === bot.workspaceId
-      ? this.store.listItems(draft.sessionId, this.store.lastItemSeq(draft.sessionId) - 1)[0] : undefined;
-    const adjacent = last?.type === "notice" && last.id === "bot-assignment:" + only?.id &&
-      Date.now() - Date.parse(last.createdAt) < 10 * 60_000 && !/(?:继续|接着|其他|另外|别的|另一个)/u.test(draft.text);
-    const direct = !mixed && !(related.length && !exact.length && !named.length) && !/[\n，,。！？!；;]\s*\S/u.test(draft.text) &&
-      (refs.size === 1 || !refs.size && (named.length === 1 || adjacent));
-    const appendTaskId = direct && only && !only.managerTaskId && contact?.kind === "bot" && contact.id === bot.id &&
-      contact.sessionId === draft.sessionId ? only.id : undefined;
-    const project = matches.length && matches.every(t => t.workspaceId === matches[0]!.workspaceId) ? visible.get(matches[0]!.workspaceId) : undefined;
-    return { kind: "existing", ...(project && { project: { id: project.id, name: project.name } }), appendTaskId,
-      revision: assignmentFingerprint([bot.id, draft, appendTaskId, matches.length, candidates]),
-      candidates: candidates.map(({ binding, ...candidate }) => candidate) };
   }
 
   homePreview(id: Id, raw: Record<string, unknown>): BotHomeWorkPreview {
@@ -602,16 +524,18 @@ export class BotWork {
     });
   }
 
-  currentCommission(id:Id,taskId:Id,sessionId:Id) {
+  currentCommission(id:Id,taskId:Id,sessionId:Id,operation:string) {
     const saved=this.read(id);
     const receipt=saved.homeReceipts?.find(r=>r.taskId===taskId && r.sessionId===sessionId && r.kind!=="append");
     const task=this.store.getTask(taskId);
-    if (!task || !receipt || receipt.kind==="append") return false;
+    if (!task || !receipt || receipt.kind==="append" || this.homeOperation(id,receipt.operationId)!==operation) return false;
     const bot=this.personalBot(id,sessionId);
     const scope=homeScope(this.store,bot,this.project(bot,task.workspaceId));
     if (receipt.onceScope ? receipt.onceScope!==scope : !saved.homeGrants?.some(g=>g.scope===scope && g.token===receipt.grantToken && g.kind===receipt.kind)) return false;
-    const latest=this.store.db.prepare("SELECT id FROM items WHERE session_id=? AND (type='user' OR id LIKE 'bot-assignment:%' OR id LIKE 'bot-dialogue:%') ORDER BY seq DESC LIMIT 1").get(sessionId);
-    return latest?.id==="bot-assignment:"+taskId;
+    // The in-flight message may change the assignment. Later completed exchanges belong in the model's context.
+    if ([...this.resolving.values()].some(p=>p.botId===id && p.sessionId===sessionId)) return false;
+    const origin=this.store.getItem("bot-assignment:"+taskId);
+    return origin?.type==="notice" && origin.sessionId===sessionId && (!receipt.sourceItemId || receipt.sourceItemId===origin.id);
   }
 
   revokeHomeGrant(id: Id, input: Record<string, unknown>) {
@@ -629,9 +553,11 @@ export class BotWork {
     const bot=draft.conversationId || previous || dialogue ? this.personalBot(id,draft.sessionId) : this.homeBot(id,draft.sessionId);
     if (dialogue && !previous) {
       if (dialogue.type!=="notice" || !dialogue.botConversation || dialogue.botConversation.binding!==homeBinding(draft) ||
-          dialogue.sessionId!==draft.sessionId || dialogue.botConversation.botId!==id) throw staleConversation();
-      this.project(bot,dialogue.botConversation.workspaceId);
-      return {kind:"reply",receipt:{taskId:bot.taskId!,repeated:true}};
+          draft.sessionId!==NEW_BOT_CONVERSATION && dialogue.sessionId!==draft.sessionId || dialogue.botConversation.botId!==id) throw staleConversation();
+      if (dialogue.botConversation.workspaceId) this.project(bot,dialogue.botConversation.workspaceId);
+      if (draft.sessionId===NEW_BOT_CONVERSATION) this.personalBot(id,dialogue.sessionId);
+      const answer=dialogue.botConversation;
+      return {kind:"reply",receipt:{taskId:answer.kind==="append" && answer.returned || answer.kind==="progress" && answer.recognized ? answer.taskId : bot.taskId!,repeated:true,...(draft.sessionId===NEW_BOT_CONVERSATION?{contactSessionId:dialogue.sessionId}:{})}};
     }
     if (previous) {
       if (previous.binding !== homeBinding(draft)) throw new HostError("conflict", "操作编号已用于其他要求。");
@@ -639,8 +565,14 @@ export class BotWork {
       if (!task || task.archivedAt || task.remote) throw missing();
       this.project(bot, task.workspaceId);
       if (previous.kind === "append") {
+        if (previous.reopened) {
+          const contact=collaborationContact(this.store,task,draft.sessionId);
+          if (contact.kind!=="bot" || contact.id!==id || contact.sessionId!==draft.sessionId) throw staleConversation();
+          const state=previous.reopened.queued===undefined ? "unknown" : previous.reopened.queued ? "started" : "delivered";
+          return {kind:"existing",receipt:{taskId:task.id,repeated:true,state,status:state==="unknown"?"重开请求已登记，请在原任务核对送达情况。":undefined}};
+        }
         const { receipt } = this.preview(id, { ...draft, workspaceId: task.workspaceId, operationId: this.homeOperation(id, draft.operationId),
-          title: previous.title, text:previous.requirement??draft.text, attachments: previous.attachments??draft.attachments??[] });
+          title: previous.title, text:previous.requirement??draft.text, attachments: previous.attachments??draft.attachments??[],readOnly:previous.readOnly });
         return { kind: "existing", receipt };
       }
       const original = saved.starts.find(s => s.taskId === task.id);
@@ -648,89 +580,82 @@ export class BotWork {
       return { kind: previous.kind, receipt: { taskId: task.id, repeated: true, ...(draft.sessionId===NEW_BOT_CONVERSATION ? {contactSessionId:previous.sessionId} : {}),
         ...(original ? this.stateOf(original) : { state: "carded" }) } };
     }
-    const projects = this.store.listWorkspaces().filter(w => !w.builtin);
-    const resolved=this.decision(bot,draft,projects,exclude);
+    const resolved=this.decision(bot,draft,exclude);
     const choice=resolved?.choice;
     if (draft.attachments && !choice) return {kind:"chat"};
-    if (resolved && (choice?.kind==="clarify" || choice?.kind==="progress"))
+    if (choice?.kind==="clarify" || choice?.kind==="answer") return {kind:"reply",revision:assignmentFingerprint([id,draft,choice])};
+    if (!resolved?.project) return {kind:"chat"};
+    if (choice?.kind==="progress" || choice?.kind==="recognize")
       return {kind:"reply",project:{id:resolved.project.id,name:resolved.project.name},revision:assignmentFingerprint([id,draft,choice])};
     if (resolved && choice?.kind==="append") {
       const task=this.store.getTask(choice.taskId);
       if (!task || task.workspaceId!==resolved.project.id || task.holderBot?.id!==id) throw staleConversation();
-      const pending=task.column==="review" && this.cb.latest(task.id);
-      if (pending && pending.state==="submitted" && !pending.withdrawn && !pending.reopened && !checkingDelivery(pending))
-        return {kind:"reply",project:{id:task.workspaceId,name:resolved.project.name},revision:assignmentFingerprint([id,draft,choice,pending.id])};
+      const restricted=isTaskEffectivelyReadOnly(this.store,task.id);
+      const report=this.cb.latest(task.id);
+      if (report && (task.column==="review" && report.state==="submitted" || task.column==="done" && report.state==="delivered") &&
+          !report.withdrawn && !report.reopened && !checkingDelivery(report) && restricted!==choice.changesAllowed) {
+        const target=this.bots.chatRevisionTarget?.(task.id,report.id);
+        if (!target || target.team || target.bot?.id!==id) throw staleConversation();
+        return {kind:"reply",project:{id:task.workspaceId,name:resolved.project.name},revision:assignmentFingerprint([id,draft,choice,report.id,target.revision])};
+      }
       const {target,reason}=this.appendTarget(bot,task,{operationId:this.homeOperation(id,draft.operationId),workspaceId:task.workspaceId,
-        title:task.title,text:choice.requirement??draft.text,attachments:choice.attachments??[]});
+        title:task.title,text:choice.requirement??draft.text,attachments:choice.attachments??[],readOnly:!choice.changesAllowed});
       const latest=task.column==="done" && !choice.attachments?.length ? this.cb.latest(task.id) : undefined;
       const reopenResultId=latest && !latest.reopened && !latest.withdrawn && (latest.state==="delivered" || latest.state==="accepted") ? latest.id : undefined;
-      const readOnly=choice.changesAllowed && (isTaskEffectivelyReadOnly(this.store,task.id) ||
-        !task.lead && target && sessionExecutionMode(this.store.getSession(target.sessionId)?.options??{})==="read-only");
-      const canAppend=!!target && !readOnly;
+      const readOnly=restricted || !task.lead && !!target && sessionExecutionMode(this.store.getSession(target.sessionId)?.options??{})==="read-only";
+      const conflict=choice.changesAllowed && readOnly ? "原任务只读，无法追加项目改动。" :
+        !choice.changesAllowed && !readOnly ? "原任务允许写入。要保留只读限制，请单独交办只读工作。" : undefined;
+      const canAppend=!!target && !conflict;
       const candidate={taskId:task.id,title:task.title,canAppend,workspaceId:task.workspaceId,project:resolved.project.name,
-        reopenResultId:readOnly ? undefined : reopenResultId,reason:readOnly ? "原任务只读，无法追加项目改动。" :
-          reopenResultId ? "原任务已交付，确认后在原卡重新开工。" : reason};
+        reopenResultId:conflict ? undefined : reopenResultId,reason:conflict??(reopenResultId ? "原任务已交付，确认后在原卡重新开工。" : reason)};
       return {kind:"existing",project:{id:task.workspaceId,name:resolved.project.name},candidates:[candidate],context:choice.requirement,
         appendTaskId:canAppend ? task.id : undefined,revision:assignmentFingerprint([id,draft,choice,candidate,target?.revision])};
     }
     const work=choice?.kind==="execute" || choice?.kind==="lead" ? choice : undefined;
-    const targets = homeTargetIds(draft.text);
-    const referencedTask = !draft.workspaceId && targets.size === 1 && [...targets][0];
-    const referencedWorkspace = referencedTask ? this.store.getTask(referencedTask)?.workspaceId : undefined;
-    const workspace = resolved?.project ?? targetHomeProject(projects, draft.text, draft.workspaceId ?? referencedWorkspace) ??
-      (!draft.workspaceId && !homeProjects(projects, draft.text).length && !hasHomeProjectReference(draft.text)
-        ? projects.find(w => w.id === bot.workspaceId) : undefined);
-    const possiblyNamed = targetHomeProject(projects, draft.text) ?? homeProjects(projects, draft.text)[0];
-    let intent = work ? {kind:work.kind,title:work.title} : homeIntent(draft.text, workspace ?? possiblyNamed, true);
-    if (intent.kind === "existing") {
-      const scoped = draft.workspaceId || referencedTask || possiblyNamed || hasHomeProjectReference(draft.text) ||
-        /(?:当前|默认|这个|本)(?:项目|工程|仓库)/u.test(draft.text);
-      if (scoped && (!workspace || !botCanSeeProject(bot, workspace))) return { kind: "project" };
-      const original = this.originalTasks(bot, draft, scoped ? [workspace!] : projects, !!intent.contextual, exclude);
-      if (original) return original;
-      intent = homeIntent(draft.text, workspace ?? possiblyNamed);
-    }
-    if (intent.kind === "chat") return { kind: "chat" };
-    if (!workspace || !botCanSeeProject(bot, workspace)) return { kind: "project" };
+    // Preview replays a previously chosen action. An unsubmitted draft cannot infer a task.
+    if (!work) return {kind:"chat"};
+    const workspace=resolved.project;
     const project = { id: workspace.id, name: workspace.name };
-    const matches = this.homeMatches(workspace.id, draft.text, intent.title, exclude);
+    const matches=this.store.listTasks().filter(t=>t.id!==exclude && !t.botId && !t.remote && !t.archivedAt && t.workspaceId===workspace.id &&
+      t.column!=="done" && normal(t.title)===normal(work.title) && (!t.topicId || !this.store.getTopic(t.topicId)?.archivedAt));
     const scope = homeScope(this.store, bot, workspace);
     const revision = (choice: string, basis: unknown) => assignmentFingerprint([id, draft, project, scope, choice,
       bot.profileId, bot.model, bot.effort, bot.fast, bot.routingGroupId, basis]);
-    if (intent.kind === "existing" || matches.length) {
-      const candidates = matches.map(task => {
-        const assignment = { operationId: this.homeOperation(id, draft.operationId), workspaceId: workspace.id,
-          text: draft.text, title: task.title, attachments: draft.attachments??[] };
-        const target = draft.sessionId===NEW_BOT_CONVERSATION ? undefined : this.appendTarget(bot, task, assignment).target;
-        return { taskId: task.id, title: task.title, canAppend: !!target, binding: target?.revision };
+    if (matches.length) {
+      // A title collision grants neither access nor permission to turn a new job into a follow-up.
+      const candidates=matches.flatMap(task=>{
+        const contact=collaborationContact(this.store,task,draft.sessionId);
+        return !task.managerTaskId && task.holderBot?.id===id && contact.kind==="bot" && contact.id===id && contact.sessionId===draft.sessionId
+          ? [{taskId:task.id,title:task.title,canAppend:false,reason:"有同名工作。可在原对话中继续，或换个标题新建。"}] : [];
       });
-      return { kind: "existing", project, duplicateTitle:true, revision: revision("existing", candidates),
-        candidates: candidates.slice(0, 12).map(({ binding, ...candidate }) => candidate) };
+      return {kind:"existing",project,duplicateTitle:true,revision:revision("existing",candidates),candidates};
     }
     // Intent decides the action. A prior approval only determines whether to ask before that action.
-    const kind = intent.kind;
-    // Both kinds of new work start isolated. Only the person's own draft can override the location.
-    const execution = { path: workspace.path, ...homeWorkLocation(draft.text, true), ...worktreeChoice(draft) };
-    if (work && !work.changesAllowed) execution.readOnly=true;
+    const kind=work.kind;
+    const execution={path:workspace.path,readOnly:!work.changesAllowed,useWorktree:draft.useWorktree??work.useWorktree??work.changesAllowed};
+    if (work?.trial && (!execution.useWorktree || execution.readOnly)) throw new HostError("conflict","试稿需要在独立工作树内生成文件，不会改用原项目目录。");
     if (work?.localCommit) {
+      assertLocalCommitAvailable(this.store,workspace.id,exclude);
       if (draft.useWorktree || execution.readOnly) throw new HostError("conflict","本地提交只能在有写入权限的原项目目录进行。");
       execution.useWorktree=false;
     }
-    const once=bot.homeSessionId!==draft.sessionId || !!work?.localCommit || !!resolved?.checkProject;
-    if (work) validateMaterials(workspace,{text:draft.text,attachments:work.attachments},this.cb.profile(bot.profileId),bot.model,this.cb.imageAvailable);
+    const separate=bot.homeSessionId!==draft.sessionId || !!work?.localCommit;
     // An audit in the source directory cannot authorize future writes or a different checkout.
     // Legacy grants were made for ordinary tasks or leads in separate worktrees.
-    const active = once ? undefined : saved.homeGrants?.find(g => g.workspaceId === workspace.id && g.kind === kind && g.scope === scope &&
+    const active = separate ? undefined : saved.homeGrants?.find(g => g.workspaceId === workspace.id && g.kind === kind && g.scope === scope &&
       (g.readOnly ?? false) === execution.readOnly && (g.useWorktree ?? (kind === "lead")) === execution.useWorktree);
+    // An existing grant covers a smaller trial. A first trial never grants later implementation.
+    const once=separate || !!work?.trial && !active;
     const mode = kind === "lead" ? bot.executionMode ?? projectExecutionRule(this.store, workspace.id)?.mode :
       sessionExecutionMode(botWorkOptions(this.store, bot, workspace.id, this.cb.profile(bot.profileId).runtime));
+    if (work?.trial && mode==="read-only") throw new HostError("read_only","我在这个项目只有查看权限，不能生成试稿文件。可以在项目群里让有权限的成员试做。");
     const fileAccess = execution.readOnly ? "只读审查，执行任务不能修改文件。" : kind === "lead"
       ? "主控只负责管理与验收。下级按各自的权限执行。"
       : mode === "read-only" ? "只读。此机器人在该项目只能查看，不能修改文件。" :
         mode ? EXECUTION_LABELS[mode] + "。" + EXECUTION_HINTS[mode] : "项目未设置文件权限，沿用原有限制。";
-    return { kind, project, title: intent.title, confirmation: !active, fileAccess, execution,
-      ...(work?.preview ? {context:work.preview} : {}),...(once ? {once:true} : {}),
-      revision: revision(kind, [intent.title, !active, active?.token, fileAccess, execution,...(work ? [work] : [])]) };
+    return { kind, project, title: work.title, confirmation: !active, fileAccess, execution,
+      ...(work?.preview ? {context:work.preview} : {}),...(once ? {once:true} : {}),...(work?.trial ? {trial:true} : {}),
+      revision: revision(kind, [work.title, !active, active?.token, fileAccess, execution,...(work ? [work] : [])]) };
   }
 
   dispatchHome(id: Id, raw: Record<string, unknown>, appoint: (input: BotLeadAppointmentInput, record: (receipt: BotLeadOperationReceipt) => void) => BotLeadOperationReceipt) {
@@ -741,39 +666,90 @@ export class BotWork {
       if (plan.receipt) return plan.receipt;
       const action = raw.action;
       const allowed = plan.kind === action && (action === "execute" || action === "lead" || action==="reply") || plan.kind === "existing" && action === "append";
-      const candidate = action === "append" ? plan.candidates?.find(row => row.taskId === raw.taskId && row.canAppend) : undefined;
+      const candidate = action === "append" ? plan.candidates?.find(row => row.taskId === raw.taskId &&
+        (row.canAppend && raw.reopenResultId===undefined || raw.confirm===true && !!row.reopenResultId && row.reopenResultId===raw.reopenResultId)) : undefined;
       const projectId = candidate?.workspaceId ?? plan.project?.id;
-      if (!allowed || !projectId || raw.revision !== plan.revision || plan.confirmation && raw.confirm !== true)
+      if (!allowed || raw.revision !== plan.revision || plan.confirmation && raw.confirm !== true)
         throw new HostError("conflict", "发送后果或授权已变化，请重新核对主聊天草稿。");
       const owner=this.personalBot(id,draft.sessionId);
+      const current=draft.conversationId ? this.decisions.get(draft.conversationId) : undefined;
+      const choice=current?.choice;
+      if (action==="reply" && (choice?.kind==="clarify" || choice?.kind==="answer")) {
+        const opening=draft.sessionId===NEW_BOT_CONVERSATION;
+        const sessionId=opening ? (await this.bots.startCommissionChat(id,draft.text)).id : draft.sessionId;
+        if (opening && this.planHomeWork(id,draft).revision!==plan.revision) throw staleConversation();
+        const row=this.store.appendItem({type:"notice",id:this.dialogueId(id,draft),sessionId,level:"info",createdAt:date(),message:draft.text,
+          botConversation:{botId:id,workspaceId:current?.workspaceId,binding:homeBinding(draft),...choice,attachments:draft.attachments}});
+        this.cb.notify(row);
+        return {taskId:this.bots.bot(id).taskId!,repeated:false,...(opening?{contactSessionId:sessionId}:{})};
+      }
+      if (!projectId) throw staleConversation();
       const initialScope = homeScope(this.store, owner, this.project(owner, projectId));
-      const choice=draft.conversationId && this.decisions.get(draft.conversationId)?.choice;
-      const dialogue=(answer:{kind:"progress"|"append";taskId:string}|{kind:"clarify";question:string;attachments?:string[]}|{kind:"revision";taskId:string;resultId:string;attachments?:string[];requirement?:string})=>{
+      const dialogue=(answer:{kind:"progress"|"append";taskId:string;resultVersion?:number;reply?:string;returned?:true;recognized?:true})=>{
         const row=this.store.appendItem({type:"notice",id:this.dialogueId(id,draft),sessionId:draft.sessionId,level:"info",createdAt:date(),message:draft.text,
+          ...(choice?.kind==="append" && {botContextIds:choice.contextIds}),
           botConversation:{botId:id,workspaceId:projectId,binding:homeBinding(draft),...answer}});
         this.cb.notify(row);
       };
       if (action==="reply") {
-        if (choice && choice.kind==="append") {
-          const pending=this.cb.latest(choice.taskId);
-          if (!pending || pending.state!=="submitted" || pending.withdrawn || pending.reopened || checkingDelivery(pending)) throw staleConversation();
-          dialogue({kind:"revision",taskId:choice.taskId,resultId:pending.id,attachments:choice.attachments,requirement:choice.requirement});
-        } else if (choice && choice.kind==="clarify") dialogue({...choice,attachments:draft.attachments});
-        else if (choice && choice.kind==="progress") dialogue(choice);
+        if (choice?.kind==="append" || choice?.kind==="recognize") {
+          const report=this.cb.latest(choice.taskId);
+          if (!report || report.withdrawn || report.reopened || checkingDelivery(report)) throw staleConversation();
+          const task=this.store.getTask(choice.taskId);
+          const target=this.bots.chatRevisionTarget?.(choice.taskId,report.id);
+          const contact=task && collaborationContact(this.store,task,draft.sessionId);
+          if (!task || !target || target.team || target.bot?.id!==id ||
+              contact?.kind!=="bot" || contact.id!==id || contact.sessionId!==draft.sessionId) throw staleConversation();
+          const job=this.conversationContext(owner,draft).jobs.find(job=>job.id===task.id);
+          if (!job?.version || !job.pending && !job.delivered) throw staleConversation();
+          const version=job.version;
+          if (choice.kind==="recognize") {
+            if (!job.delivered || version!==choice.resultVersion || !this.bots.recognizeDelivery) throw staleConversation();
+            this.bots.recognizeDelivery(task.id,report.id,target.revision,()=>dialogue({
+              kind:"progress",taskId:task.id,resultVersion:version,recognized:true,reply:`第 ${version} 版已认可。`}));
+            return {taskId:task.id,repeated:false};
+          }
+          if (!this.bots.requestChatRevision) throw staleConversation();
+          const body=choice.requirement??draft.text,images=choice.attachments??[];
+          for (const text of choice.materials) this.bots.validateChatMaterials(this.project(owner,projectId),{text,attachments:images},target.model);
+          this.bots.requestChatRevision(task.id,report.id,target.revision,body,images,()=>{
+            dialogue({kind:"append",taskId:task.id,resultVersion:version,returned:true});
+            this.recordAddition(id,task.id,body,draft.sessionId);
+          });
+          return {taskId:task.id,repeated:false};
+        } else if (choice && choice.kind==="progress") dialogue(choice);
         else throw staleConversation();
         return {taskId:owner.taskId!,repeated:false};
       }
       if (action === "append") {
-        if (!candidate) throw new HostError("conflict", "原任务不能接收追加，请打开原卡核对。");
-        const supplement=choice && choice.kind==="append" ? choice : undefined;
-        const assignment = { operationId, workspaceId: projectId, title: candidate.title, text: supplement?.requirement??draft.text, attachments: supplement?.attachments??draft.attachments??[] };
+        if (!candidate || !choice || choice.kind!=="append" || choice.taskId!==candidate.taskId) throw new HostError("conflict", "原任务不能接收追加，请打开原卡核对。");
+        const supplement=choice;
+        if (candidate.reopenResultId) {
+          const resultId=candidate.reopenResultId;
+          if (!this.bots.reopenPersonalWork || choice.attachments?.length) throw staleConversation();
+          const sent=await this.bots.reopenPersonalWork(id,draft.sessionId,choice.taskId,resultId,assignmentFingerprint([id,draft.operationId]),
+            choice.requirement??draft.text,()=>{
+              const saved=this.read(id);
+              (saved.homeReceipts??=[]).push({kind:"append",taskId:choice.taskId,title:candidate.title,sessionId:draft.sessionId,
+                operationId:draft.operationId,binding:homeBinding(draft),reopened:{resultId}});
+              this.save(id,saved);
+            });
+          const fresh=this.read(id), previous=fresh.homeReceipts?.find(r=>r.operationId===draft.operationId);
+          if (previous?.kind==="append" && previous.reopened) {
+            previous.reopened.queued=sent.queued;
+            this.save(id,fresh);
+          }
+          if (owner.homeSessionId!==draft.sessionId) this.recordAddition(id,choice.taskId,choice.requirement??draft.text,draft.sessionId);
+          return {taskId:choice.taskId,repeated:false,state:sent.queued?"started":"delivered",status:sent.queued?"追加要求已排队":"已发给原任务负责人"};
+        }
+        const assignment = { operationId, workspaceId: projectId, title: candidate.title, text: supplement.requirement??draft.text, attachments: supplement.attachments??draft.attachments??[],readOnly:!supplement.changesAllowed };
         const preview = this.preview(id, assignment);
         const receipt=await this.dispatch(id, { ...assignment, revision: preview.revision, appendTo: candidate.taskId }, saved => {
           if (this.planHomeWork(id,draft).revision!==plan.revision) throw staleConversation();
           (saved.homeReceipts ??= []).push({ kind: "append", title: assignment.title, operationId: draft.operationId,
             binding: homeBinding(draft), sessionId: draft.sessionId, taskId: candidate.taskId,
-            ...(supplement?.requirement?{requirement:supplement.requirement,attachments:supplement.attachments}:{}) });
-        },choice && choice.kind==="append" ? draft.sessionId : undefined);
+            readOnly:!supplement.changesAllowed,requirement:supplement.requirement,attachments:supplement.attachments });
+        },draft.sessionId);
         if (receipt.state==="started" || receipt.state==="delivered") {
           this.recordAddition(id,candidate.taskId,assignment.text,draft.sessionId);
           if (choice && !receipt.repeated) dialogue({kind:"append",taskId:candidate.taskId});
@@ -786,10 +762,10 @@ export class BotWork {
       };
       if (!plan.title || (action !== "execute" && action !== "lead")) throw new HostError("conflict", "工作内容已变化。");
       const work=choice && (choice.kind==="lead" || choice.kind==="execute") ? choice : undefined;
-      const instruction=work?.localCommit ? "仅提交本人指定的本地改动，先核对分支、暂存区和范围。不得推送、改写历史或丢弃其他改动。完成后核对结果并提交交付。" :
+      const instruction=work?.trial ? trialInstruction(work.trial) : work?.localCommit ? "仅提交本人指定的本地改动，先核对分支、暂存区和范围。不得推送、改写历史或丢弃其他改动。完成后核对结果并提交交付。" :
         plan.execution?.readOnly ? "只执行本人要求的只读工作，不修改项目。需要画面时交付实际取得的截图。核对结果并提交交付。" :
         "只完成本人明确交办的工作。不得自行提交 Git、推送或发布。核对结果后提交正式交付，说明改动和验证情况。";
-      const message=work ? [draft.text,work.context,instruction].filter(Boolean).join("\n\n") : draft.text;
+      const message=work ? workMessage(draft.text,[work.context??"",instruction],work.materials) : draft.text;
       if (message.length>20000) throw new HostError("bad_request","本次要求连同上文过长，请精简后发送。");
       if (action === "lead" && plan.execution?.useWorktree && !(await this.cb.projectHead(projectId))) throw new HostError("conflict", "项目没有可用的 Git 提交，无法创建独立工作树。请改用原项目目录。");
       const opening=draft.sessionId===NEW_BOT_CONVERSATION;
@@ -803,10 +779,12 @@ export class BotWork {
         const bot = this.personalBot(id, draft.sessionId);
         const workspace = this.project(bot, projectId);
         const saved = this.read(id);
-        if (plan.execution?.readOnly) saveTaskExecutionSetting(this.store, this.store.getTask(taskId)!, { choice: "read-only", includeChildren: true });
         if (action === "lead") {
           const created = this.store.getTask(taskId);
-          if (created) freezeBrief(this.store, created, captureOrigin(this.store, contactSessionId, projectId, draft.text));
+          if (created) {
+            const origin=captureOrigin(this.store,contactSessionId,projectId,draft.text,work?.answerId);
+            freezeBrief(this.store,created,origin,repairChecks(work?.contract,origin));
+          }
         }
         if (plan.confirmation && !plan.once) {
           saved.homeGrants = (saved.homeGrants ?? []).filter(g => g.workspaceId !== projectId || g.kind !== action);
@@ -827,18 +805,18 @@ export class BotWork {
             if (homeScope(this.store, bot, workspace) !== initialScope ||
               !plan.once && !this.read(id).homeGrants?.some(g => g.kind === action && g.workspaceId === projectId && g.scope === initialScope && g.token === token))
               throw new HostError("read_only", "自动开工授权已撤销，请核对原任务。");
-          },work ? {kind:"personal",readOnly:!!plan.execution?.readOnly,original:draft.text} : undefined);
+          },work ? {kind:"personal",readOnly:!!plan.execution?.readOnly,original:draft.text,contract:work.contract,answerId:work.answerId,contextIds:work.contextIds,localCommit:work.localCommit} : undefined);
         if (work && !work.localCommit && !plan.execution?.readOnly && !receipt.repeated && !receipt.startupFailed && receipt.state!=="unknown")
           this.bots.completion.watch(receipt.taskId,operationId,message);
         return opening ? {...receipt,contactSessionId} : receipt;
       }
       recheck();
       const receipt = appoint({ intent: "create", operationId, source: { kind: "manual" }, sourceUse: "new-goal",
-        useWorktree: plan.execution?.useWorktree,
+        useWorktree: plan.execution?.useWorktree, readOnly: plan.execution?.readOnly,
         botId: id, workspaceId: projectId, topic: { topicTitle: plan.title }, title: plan.title,
         description: draft.text.slice(0, TASK_DESCRIPTION_MAX), firstMessage: message, firstMessageAttachments:work?.attachments, start: true }, result => {
         source = this.store.appendItem({ type: "notice", id: "bot-assignment:" + result.taskId, sessionId: contactSessionId,
-          level: "info", message: draft.text, createdAt: date() });
+          level: "info", message: draft.text, botContextIds:work?.contextIds, createdAt: date() });
         record(result.taskId);
         this.cb.notify(source);
       });
@@ -1202,12 +1180,17 @@ export class BotWork {
   }
 
   private chatAnswer(bot:Principal,task:Task,card:BotWorkCard,history:Saved,sessions:Session[]) {
-    if (!card.sourceSessionId || card.evidence || card.decision || card.activity==="running" || card.activity==="error" ||
-        !card.formalReview || task.managerTaskId || task.holderSwitch || task.holderBot?.id!==bot.id || task.column!=="doing") return;
-    const contact=collaborationContact(this.store,task,card.sourceSessionId);
-    if (contact.kind!=="bot" || contact.id!==bot.id || contact.sessionId!==card.sourceSessionId) return;
+    if (!card.sourceSessionId || card.evidence || card.decision || card.activity==="running" || card.activity==="error" || !card.formalReview) return;
+    const current=this.commissionAnswer(bot,task,card.sourceSessionId,history,sessions);
+    if (current) return {text:displayAnswer(current.answer),sessionId:current.main.id,cwd:current.main.cwd??undefined};
+  }
+
+  private commissionAnswer(bot:Principal,task:Task,sourceSessionId:Id,history:Saved,sessions:Session[]) {
+    if (!hasFormalReview(task) || task.managerTaskId || task.holderSwitch || task.holderBot?.id!==bot.id || task.column!=="doing") return;
+    const contact=collaborationContact(this.store,task,sourceSessionId);
+    if (contact.kind!=="bot" || contact.id!==bot.id || contact.sessionId!==sourceSessionId) return;
     const [main,other]=sessions.filter(s=>s.kind==="main" && !s.parentId && s.writer==="workbench" && !s.holderRetired);
-    if (!main || other || main.workspaceId!==task.workspaceId || main.status!=="idle") return;
+    if (!main || other || main.workspaceId!==task.workspaceId || main.taskId!==task.id) return;
     const receipt=history.homeReceipts?.find(r=>r.kind!=="append" && r.taskId===task.id && r.sessionId===contact.sessionId);
     if (!receipt) return;
     const operation=this.homeOperation(bot.id,receipt.operationId);
@@ -1219,7 +1202,7 @@ export class BotWork {
       return follow?.kind==="bot" && follow.id===bot.id && follow.rootId===task.id && !!history.homeReceipts?.some(r=>
         r.kind==="append" && r.taskId===task.id && r.sessionId===contact.sessionId && follow.operationId===assignmentFingerprint([bot.id,r.operationId]));
     });
-    if (answer) return {text:answer,sessionId:main.id,cwd:main.cwd??undefined};
+    if (answer) return {answer,main};
   }
 
   board(id: Id, options: { search?: string; workspaceId?: string; taskId?: string; offset?: number; onlyWatches?: boolean; versioned?: boolean;conversationReplies?:boolean } = {}): BotWorkBoard & { revision?: string } {
@@ -1297,6 +1280,9 @@ export class BotWork {
     const card = this.board(id, { taskId }).cards[0];
     if (!card) throw missing();
     if (when === "accepted" && !card.formalReview) throw new HostError("bad_request", "普通任务没有正式验收，请选择待审阅或移到完成时通知。");
+    if (raw.readOnly!==undefined && typeof raw.readOnly!=="boolean") throw new HostError("bad_request","请核对后续工作的只读权限。");
+    const {useWorktree}=worktreeChoice(raw);
+    const readOnly=raw.readOnly===true;
     const after = raw.afterAcceptance === undefined ? undefined : boundedText(raw.afterAcceptance, "验收后工作", 4000);
     if (after && (when !== "accepted" || sourceItemId || bot.preferences?.autonomousWork === false)) throw new HostError("read_only", "请由本人开启自主工作，指定验收通过后要执行的独立任务。");
     const item = raw.itemId === undefined ? undefined : this.bots.items.list(id).find(i => i.id === raw.itemId || i.number === raw.itemId);
@@ -1304,7 +1290,7 @@ export class BotWork {
     const saved = this.read(id);
     const existing = saved.follows.find(f => f.taskId === taskId && f.workspaceId === card.workspaceId);
     if (existing && existing.state !== "stopped") {
-      if (existing.when === when && (!after || existing.afterAcceptance === after) && (!item || existing.itemId === item.id) &&
+      if (existing.when === when && (!after || existing.afterAcceptance===after && !!existing.readOnly===readOnly && existing.useWorktree===useWorktree) && (!item || existing.itemId === item.id) &&
           (existing.state === "watching" || sourceItemId && existing.sourceItemId === sourceItemId || existing.baseline === stamp(card) && when !== "change")) return publicFollow(existing);
       if (existing.state === "watching") throw new HostError("conflict", "已在跟进这张卡。要换条件，请先停止原跟进。");
     }
@@ -1314,7 +1300,7 @@ export class BotWork {
     if (saved.follows.filter(f => f.state === "watching").length >= 50) throw new HostError("conflict", "已有 50 项跟进，请先结束部分工作。");
     const follow: Follow = { id: randomUUID(), taskId, workspaceId: card.workspaceId, when, state: "watching", baseline: stamp(card), createdAt: date(),
       ...(sessionId ? { sessionId } : {}), ...(sourceItemId ? { sourceItemId } : {}), ...(item ? { itemId: item.id } : {}),
-      ...(after ? { afterAcceptance: after, grant: grant(bot, this.project(bot, card.workspaceId).path) } : {}) };
+      ...(after ? { afterAcceptance: after, readOnly, useWorktree, grant: grant(bot, this.project(bot, card.workspaceId).path) } : {}) };
     if (after && reached(follow, card)) throw new HostError("conflict", "此任务已经通过，请直接交办下一项工作。");
     saved.follows = [follow, ...saved.follows.filter(f => f.taskId !== taskId)];
     this.save(id, saved);
@@ -1386,8 +1372,10 @@ export class BotWork {
     const mains = this.store.listSessions({ taskId: owner.id }).filter(s => activeWorkSession(s) && !s.parentId && s.kind === "main" &&
       s.writer === "workbench" && (!term || s.id === term.sessionId));
     const session = mains.length === 1 ? mains[0] : undefined;
-    if (!session || session.workspaceId !== task.workspaceId || !["running", "idle"].includes(session.status))
+    if (!session || session.workspaceId !== task.workspaceId || !["running", "idle", "completed"].includes(session.status))
       return { reason: "无法唯一确定可用会话，请打开原卡选择。" };
+    if (data.readOnly && !isTaskEffectivelyReadOnly(this.store,owner.id) && (owner.lead || sessionExecutionMode(session.options)!=="read-only"))
+      return {reason:"原工作允许写入。要保留本次只读限制，请选择只读任务或单独开工。"};
     try {
       if (owner.holderBot) {
         const receiver = this.principal(owner.holderBot.id);
@@ -1413,7 +1401,7 @@ export class BotWork {
     if (previous || supplement) {
       const task = this.store.getTask((previous ?? supplement)!.taskId);
       if (!task || task.archivedAt || task.remote || task.workspaceId !== workspace.id || task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw missing();
-      if (previous && (!!previous.worktreeCommit !== !!data.useWorktree || previous.testScope !== data.testScope || previous.text !== data.text || previous.title !== data.title || previous.topicId !== data.topicId ||
+      if (previous && (!!previous.readOnly!==!!data.readOnly || !!previous.worktreeCommit !== !!data.useWorktree || previous.testScope !== data.testScope || previous.text !== data.text || previous.title !== data.title || previous.topicId !== data.topicId ||
         JSON.stringify(previous.attachments ?? []) !== JSON.stringify(data.attachments)) || supplement && supplement.fingerprint !== assignmentFingerprint(data))
         throw new HostError("conflict", "操作编号已用于其他要求，请核对原卡。");
       const original = previous && this.stateOf(previous);
@@ -1489,7 +1477,7 @@ export class BotWork {
     });
   }
 
-  async start(id: Id, raw: Record<string, unknown>, continuation?: { followId: Id; source: BotWorkCard }, verify?: () => void, onCreated?: (task: Task) => void, beforeDispatch?: () => void, source?: { kind: "group" | "check" | "outcome"; readOnly: boolean; localCommit?:boolean } | {kind:"personal";readOnly:boolean;original:string}): Promise<BotWorkStartReceipt> {
+  async start(id: Id, raw: Record<string, unknown>, continuation?: { followId: Id; source: BotWorkCard }, verify?: () => void, onCreated?: (task: Task) => void, beforeDispatch?: () => void, source?: { kind: "group" | "check" | "outcome"; readOnly: boolean; localCommit?:boolean; contract?:RepairContract } | {kind:"personal";readOnly:boolean;original:string;answerId?:string;contextIds:string[];contract?:RepairContract;localCommit?:true}): Promise<BotWorkStartReceipt> {
     return this.serial(id, async () => {
       const fromGroup = source?.kind === "group";
       const bot = this.bots.bot(id);
@@ -1499,8 +1487,10 @@ export class BotWork {
       const sessionId = fromGroup ? undefined : continuation && requestedSession && !this.store.getSession(requestedSession) ? bot.homeSessionId ?? undefined : requestedSession ?? bot.homeSessionId ?? undefined;
       if (sessionId && (!bot.taskId || this.store.getSession(sessionId)?.taskId !== bot.taskId)) throw new HostError("read_only", "请使用自己的聊天。");
       if (raw.attachments !== undefined && (!Array.isArray(raw.attachments) || raw.attachments.some(id => typeof id !== "string"))) throw new HostError("bad_request", "任务附件无效。");
+      if (raw.readOnly!==undefined && typeof raw.readOnly!=="boolean") throw new HostError("bad_request","请核对本次只读选项。");
       const data: BotWorkStart = {
         ...worktreeChoice(raw),
+        ...(raw.readOnly===true ? {readOnly:true} : {}),
         ...(raw.testScope !== undefined && { testScope: parseTestScope(raw.testScope) }),
         ...(raw.topicId !== undefined ? { topicId: boundedText(raw.topicId, "专题编号", 200), linkedProject: raw.linkedProject === true } : {}),
         ...(Array.isArray(raw.attachments) && raw.attachments.length ? { attachments: raw.attachments } : {}),
@@ -1508,7 +1498,7 @@ export class BotWork {
         title: boundedText(raw.title, "标题", 100), text: boundedText(raw.text, "工作要求", 20_000), sessionId,
         ...(raw.sourceItemId ? { sourceItemId: boundedText(raw.sourceItemId, "来源消息", 200) } : {}) };
       this.assertDirectWork(bot, data);
-      const fingerprint = createHash("sha256").update(JSON.stringify([data.workspaceId, data.title, data.text, requestedSession, data.sourceItemId, ...(data.topicId || data.attachments ? [data.topicId, data.attachments] : []), ...(data.testScope ? [{ testScope: data.testScope }] : []), ...(data.useWorktree ? [{ useWorktree: true }] : [])])).digest("hex");
+      const fingerprint = createHash("sha256").update(JSON.stringify([data.workspaceId, data.title, data.text, requestedSession, data.sourceItemId, ...(data.topicId || data.attachments ? [data.topicId, data.attachments] : []), ...(data.testScope ? [{ testScope: data.testScope }] : []), ...(data.useWorktree ? [{ useWorktree: true }] : []), ...(data.readOnly ? [{readOnly:true}] : [])])).digest("hex");
       const history = this.read(id);
       if (history.supplements?.some(s => s.operationId === data.operationId)) throw new HostError("conflict", "该操作已经用于追加要求。");
       const already = history.starts.find(s => s.operationId === data.operationId);
@@ -1531,15 +1521,14 @@ export class BotWork {
       const basis = continuation?.source;
       // Only the actual assignment can request a read-only audit. Group quotes and the
       // previous task's evidence must never turn a writable request into in-place work.
-      const location = homeWorkLocation(data.text, false);
       // A read-only successor cannot create its own checkout. Never silently redirect an explicitly pinned request.
-      const readOnly = source?.readOnly ?? (location.readOnly || !!continuation &&
-        botWorkOptions(this.store, bot, workspace.id, this.cb.profile(bot.profileId).runtime).executionMode === "read-only");
+      const readOnly = source?.readOnly ?? (!!data.readOnly || !!continuation &&
+        sessionExecutionMode(botWorkOptions(this.store, bot, workspace.id, this.cb.profile(bot.profileId).runtime)) === "read-only");
       const autonomous = !!(source && source.kind!=="personal" || continuation || data.sourceItemId);
       // Only a Host-verified local commit needs the original index. Never infer this from a quote or raw request.
-      const localCommit=fromGroup && source.localCommit && !readOnly;
+      const localCommit=!!source?.localCommit && !readOnly;
       // Group verification can require both a separate checkout and a read-only session.
-      const isolate = autonomous ? !localCommit && (!readOnly || fromGroup && data.useWorktree || continuation && location.useWorktree) : data.useWorktree;
+      const isolate = autonomous ? !localCommit && (!readOnly || fromGroup && data.useWorktree || continuation && data.useWorktree) : data.useWorktree;
       if (basis?.evidence) {
         data.text += `\n\n【前置交付，仅供核对】\n原任务 ${basis.title}（${basis.taskId}）已验收，交付版本 ${basis.evidence.id}。请复核该版本是否仍然有效，原任务的管理权和写入权限不会转移。`;
       }
@@ -1563,8 +1552,9 @@ export class BotWork {
       if (isolate && !worktreeCommit) throw new HostError("conflict", "项目没有可用的 Git 提交，无法创建独立工作树。未在原目录开工。");
       await this.cb.create(bot, { ...data, worktreeCommit }, task => {
         // The callback runs in the new task's transaction, before a session can be started.
-        const origin = fromGroup ? undefined : basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id, data.text, data.sourceItemId);
-        const required = repairChecks(data.text, origin);
+        if (localCommit) markLocalCommit(this.store,task.id);
+        const origin = fromGroup ? undefined : basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id,source?.kind==="personal" ? source.original : data.text,source?.kind==="personal" ? source.answerId : data.sourceItemId);
+        const required = repairChecks(source?.contract, origin);
         freezeBrief(this.store, task, origin, required);
         if (!fromGroup) rememberContact(this.store, task.id, { kind: "bot", id, sessionId });
         if (readOnly) saveTaskExecutionSetting(this.store, task, { choice: "read-only", includeChildren: true });
@@ -1580,20 +1570,21 @@ export class BotWork {
         if (verify && activeBot.model !== bot.model) throw new HostError("conflict", "机器人模型已变化，请重新核对。");
         const currentFiles = validateMaterials(activeProject, data, this.cb.profile(current.profileId), activeBot.model, this.cb.imageAvailable);
         if (assignmentFingerprint(currentFiles) !== assignmentFingerprint(files)) throw new HostError("conflict", "材料已变化，请重新核对。");
-        this.assertDirectWork(current, data, task.id);
+        this.assertDirectWork(current, data);
         this.checkTopic(data, task.id);
         if (saved.starts.some(s => s.operationId === data.operationId)) throw new HostError("conflict", "这项工作已经登记，请从工作台打开。");
         // A manual assignment belongs in the transcript without sending another model input or copying private material.
         if (!continuation && requestedSession && !data.sourceItemId) {
           notice = this.store.appendItem({ type: "notice", id: "bot-assignment:" + task.id, sessionId: requestedSession,
-            level: "info", message: source?.kind==="personal" ? source.original : data.operationId.startsWith(homeItem) ? data.text : "已创建机器人任务", createdAt: date() });
+            level: "info", message: source?.kind==="personal" ? source.original : data.operationId.startsWith(homeItem) ? data.text : "已创建机器人任务",
+            ...(source?.kind==="personal" && {botContextIds:source.contextIds}),createdAt: date() });
         }
-        saved.starts.unshift({ taskId: task.id, workspaceId: workspace.id, sessionId, sourceItemId: data.sourceItemId ?? notice?.id, operationId: data.operationId, autonomous: !!continuation, fingerprint, worktreeCommit,
+        saved.starts.unshift({ taskId: task.id, workspaceId: workspace.id, sessionId, sourceItemId: data.sourceItemId ?? notice?.id, operationId: data.operationId, autonomous: !!continuation, fingerprint, worktreeCommit,...(data.readOnly?{readOnly:true}:{}),
           title: data.title, text: data.text, ...(data.testScope && { testScope: data.testScope }), ...(data.attachments ? { attachments: data.attachments } : {}), ...(data.topicId ? { topicId: data.topicId } : {}), createdAt: date(),
           ...(basis?.evidence ? { sourceTaskId: basis.taskId, resultId: basis.evidence.id } : {}) });
-        // Every new personal commission has a versioned result. Do not reinterpret historical ordinary replies or group contracts.
-        this.store.setKv(BOT_COMMISSION_PREFIX + task.id, !fromGroup || localCommit || worktreeCommit || data.testScope || required.length && origin?.summary ? "1" : "ordinary");
-        // The personal contact already receives the versioned timeline and its requests. Keep the fallback for jobs with no chat.
+        // A read-only group commission can deliver a report without a checkout. Keep the same version history as in private chat.
+        this.store.setKv(BOT_COMMISSION_PREFIX + task.id, "1");
+        // Keep the fallback for launch failures and blocked work outside a personal chat.
         if (!sessionId) saved.follows.unshift({ id: randomUUID(), workspaceId: task.workspaceId, taskId: task.id, sessionId, sourceItemId: data.sourceItemId,
           when: "review", state: "watching", baseline: "", delivery: true, createdAt: date() });
         if (continuation) {
@@ -1849,9 +1840,14 @@ export class BotWork {
         continue;
       }
       if (follow.delivery && card.activity === "done" && card.evidence?.state === "delivered") {
-        if (follow.state !== "notified" || follow.baseline !== card.evidence.id)
-          this.record(id, follow.id, "已交付 · " + card.evidence.summary, card);
-        continue;
+        // The original chat owns the unread version. Clear any obsolete review/error banner below,
+        // without hiding explicit subscriptions or creating a second notification in the bot's private chat.
+        const task=this.store.getTask(card.taskId);
+        if (task && collaborationContact(this.store,task,follow.sessionId??"").kind==="task") {
+          if (follow.state !== "notified" || follow.baseline !== card.evidence.id)
+            this.record(id, follow.id, "已交付 · " + card.evidence.summary, card);
+          continue;
+        }
       }
       if (follow.delivery && follow.state === "notified") {
         // An old review banner must disappear on a return or acceptance. A resubmission gets its own receipt.
@@ -1888,7 +1884,7 @@ export class BotWork {
         if (bot.preferences?.autonomousWork === false) continue;
         const message = follow.afterAcceptance;
         void this.cb.workflow.trackWorkflow(() => this.start(id, { workspaceId: follow.workspaceId, title: text(message, 80), text: message,
-          operationId: "after-" + follow.id, sessionId: follow.sessionId }, { followId: follow.id, source: card })).catch(error => {
+          operationId: "after-" + follow.id, sessionId: follow.sessionId,readOnly:follow.readOnly,useWorktree:follow.useWorktree }, { followId: follow.id, source: card })).catch(error => {
           if (this.cb.workflow.stopping) return;
           this.record(id, follow.id, error instanceof MissingPredecessor ? error.message : "后续工作未能启动，请核对原卡与权限后处理。", card);
           this.cb.log(`Bot continuation failed for ${follow.id}: ${String(error)}`);

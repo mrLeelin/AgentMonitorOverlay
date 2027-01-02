@@ -88,7 +88,11 @@ describe("kv keys", () => {
 
   it("keeps shared resource state out of task cleanup and retains legacy cleanup prefixes", () => {
     const grouped = [...ORDER_JOBS, ...TEAM_SETTINGS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE, ...UNITY_RETENTION, ...UNITY_REVIEWS];
-    expect(grouped).toHaveLength(33);
+    const operations=new Set(["plane-board-return:","plane-report-submit:","plane-report-reopen:","plane-intake-at:",
+      "plane-delivery-target:","plane-delivery-push:","plane-delivery-repair:"]);
+    expect(grouped).toHaveLength(33+operations.size);
+    expect(new Set(ORDER_JOBS.filter(item=>item.scope==="operation").map(item=>item.key))).toEqual(operations);
+    expect(KV_KEYS.find(item=>item.key==="session.independent:")?.scope).toBe("operation");
     expect(UNITY_REVIEWS).toContainEqual(expect.objectContaining({ key: "unity.acceptance.editor-events", module: "unity", scope: "global" }));
     expect(TEAM_SETTINGS.map(k => k.key)).toContain("settings:team-board-badge");
     expect(KV_KEYS.filter(k => k.module === "teamPlatform").map(k => k.key)).toEqual(
@@ -106,7 +110,7 @@ describe("kv keys", () => {
     const task = kvPrefixes("task");
     expect(new Set(grouped.filter(item => item.scope === "task").map(item => item.key))).toEqual(scoped);
     for (const item of grouped) {
-      expect(item.scope).toBe(scoped.has(item.key) ? "task" : "global");
+      expect(item.scope).toBe(scoped.has(item.key) ? "task" : operations.has(item.key) ? "operation" : "global");
       expect(task.includes(item.key)).toBe(scoped.has(item.key));
     }
     expect(task).toEqual(expect.arrayContaining(["editor-receipts:", "plane-bot.shared-unity:", "plane-bot.shared-tree:", "remote.review-comments:"]));

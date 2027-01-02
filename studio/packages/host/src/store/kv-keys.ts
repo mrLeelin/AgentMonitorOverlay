@@ -89,6 +89,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "execution.lead-fixed:", scope: "session", owner: "store/execution-policy.ts", what: "主控会话固定只读" },
   { key: "codex-lead-turn:", scope: "session", owner: "store/lead-turn.ts", what: "主控当前写入回合的工作树占用记录" },
   { key: "task.brief:", scope: "task", owner: "features/botdata/task-brief.ts", what: "任务来源、交接摘要及冻结的必须验收项" },
+  { key: "task.local-commit:", scope: "task", owner: "features/botdata/group-dispatch.ts", what: "机器人在原项目目录提交 Git，同一项目一次只允许一项本地提交工作" },
+  { key: "session.independent:", scope: "operation", owner: "features/sessions/service.ts", what: "按来源会话和原始操作编号保留独立工作回执，避免重发" },
   { key: "task.execution-permission:", scope: "task", owner: "store/task-execution-permission.ts", what: "主控授予执行卡的文件权限" },
   { key: "task.execution-network:", scope: "task", owner: "store/task-execution-permission.ts", what: "Codex 执行卡的联网授权，记录授予它的主控" },
   { key: "task.assignment:", scope: "task", owner: "store/task-dispatch-route.ts", what: "本地交付详情中的原始派工要求" },

@@ -2,7 +2,7 @@ import type { SessionItem } from "@amo-studio/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { deliveryTimeline, type TranscriptDeliveryCard } from "./deliveryTimeline.js";
+import { deliveryTimeline, progressDelivery, type TranscriptDeliveryCard } from "./deliveryTimeline.js";
 import { Transcript } from "./Transcript.js";
 import { buildTranscript } from "./turns.js";
 
@@ -16,6 +16,32 @@ const time = (sec: number) => new Date(sec * 1000).toISOString();
 const card = (id: string, sec: number, turnItemId?: string): TranscriptDeliveryCard => ({
   id, at: time(sec), ...(turnItemId ? { turnItemId } : {}), content: id,
 });
+
+const owner = { taskId:"original", workspaceId:"project" };
+const delivery = (version: number, content: string, task = owner): TranscriptDeliveryCard => ({
+  ...card(content,version*10),progress:{...task,version,createdAt:time(version*10),content},
+});
+
+it("pins a progress reply to its version and resolves old replies only as of the question",()=>{
+  const cards=[delivery(1,"first"),delivery(2,"second")];
+  const read=(sec:number,version?:number)=>progressDelivery(cards,owner,time(sec),version);
+  expect(read(15)).toBe("first");
+  expect(read(20)).toBe("second");
+  expect(read(40,1)).toBe("first");
+  expect(read(40,2)).toBe("second");
+  expect(read(40,0)).toContain("提问时没有可用的交付");
+  expect(read(5)).toContain("提问时没有可用的交付");
+  expect(read(40,8)).toContain("无法在这里显示第 8 版");
+});
+
+it("never substitutes a visible report from another task or workspace for an unavailable delivery",()=>{
+  const unrelated=[delivery(1,"other task",{...owner,taskId:"another"}),delivery(1,"other project",{...owner,workspaceId:"elsewhere"})];
+  expect(progressDelivery([],owner,time(30))).toBeUndefined();
+  expect(progressDelivery(unrelated,owner,time(30))).toBeUndefined();
+  expect(progressDelivery(unrelated,owner,time(30),1)).toContain("无法在这里显示第 1 版");
+  expect(progressDelivery([delivery(1,"correct"),...unrelated],owner,time(30),1)).toBe("correct");
+});
+
 function round(start: number, queued = false): SessionItem[] {
   const turnId = "turn-" + start;
   const base = (seq: number) => ({

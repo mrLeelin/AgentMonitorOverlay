@@ -7,7 +7,6 @@ import { HostError } from "../../core/shared.js";
 import { botPermissionOptions, dispatchPermissionId } from "../../runtime/permissions.js";
 import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_PEER_RULE, SPARSE_RULE } from "../checkout/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
-import { lessonConflicts } from "./lessons.js";
 import { cardMemory, selectProjectNote } from "./memory-card.js";
 import { botCanSeeProject, executionPermissionId, narrowerExecutionMode, sessionExecutionMode, type ExecutionMode } from "@amo-studio/protocol";
 import { effectiveTaskExecution, executionGrant, isTaskEffectivelyReadOnly, projectExecutionRule, type WriteMode } from "../../store/execution-policy.js";
@@ -317,7 +316,7 @@ const conflictWarning = "\n适用规则有冲突时列出原文并请求确认�
 export function botInstructions(bot: { name: string; purpose: string; memory?: string }, query?: string): string {
   const selected = cardMemory(bot.memory ?? "", query);
   return [`你是 ${bot.name}。`, `【职责】\n${bot.purpose.trim() || "尚未设置专门职责。"}`,
-    `【记忆】\n${selected || (bot.memory?.trim() ? "本轮未附常驻记忆。" : "目前没有保存的长期记忆。")}${bot.memory && lessonConflicts(bot.memory, bot.memory).length ? conflictWarning : ""}`].join("\n\n");
+    `【记忆】\n${selected || (bot.memory?.trim() ? "本轮未附常驻记忆。" : "目前没有保存的长期记忆。")}`].join("\n\n");
 }
 
 // Older held cards froze a larger memory block. Only shorten the unambiguous generated format at dispatch.

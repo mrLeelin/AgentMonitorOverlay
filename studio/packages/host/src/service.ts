@@ -15,7 +15,7 @@ import { ClaudeAccountsFeature } from "./features/claudeaccounts/service.js";
 import { TasksFeature } from "./features/tasks/service.js";
 import { TopicsFeature } from "./features/topics/service.js";
 import { SessionsFeature } from "./features/sessions/service.js";
-import { continueGroupWork, followUp, validateFollowUp } from "./features/responsibility/follow-up.js";
+import { continueGroupWork, followUp, groupJobFacts, recognizeGroupDelivery, validGroupRevision, validateFollowUp } from "./features/responsibility/follow-up.js";
 import { PlanReviews } from "./features/sessions/plan-reviews.js";
 import { PlanningFeature } from "./features/planning/service.js";
 import { CollabFeature } from "./features/collab/service.js";
@@ -354,8 +354,26 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     for (const module of this.hooks) module.register();
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.bots.startGroupWork = job => new GroupWork(this,job.groupId).startAutomatic(job);
+    this.devices.groupWork = (id,check) => new GroupWork(this,id,undefined,check);
+    this.bots.deviceInput = (binding,id,session) => this.devices.botInput(binding,id,session);
+    this.bots.deviceRoleChanged = id => this.devices.roleChanged(id);
+    this.orchestration.canSendDeviceReturn = (taskId,resultId,origin) => this.devices.canSendReturn(taskId,resultId,origin);
     this.bots.continueGroupWork = job => continueGroupWork(this,job);
+    this.bots.chatRevisionTarget = (taskId,resultId)=>this.orchestration.chatRevisionTarget(taskId,resultId);
+    this.bots.recognizeDelivery = (taskId,resultId,revision,record)=>this.orchestration.recognizeDelivery(taskId,resultId,revision,record);
+    this.bots.recognizeGroupDelivery = job=>recognizeGroupDelivery(this,job);
+    this.bots.requestChatRevision = (taskId,resultId,revision,text,images,record)=>
+      this.orchestration.requestChatRevision(taskId,resultId,revision,text,images,{record});
+    this.orchestration.validGroupRevision=(source,taskId,session)=>validGroupRevision(this,source,taskId,session);
+    this.bots.groupJobFacts = (groupId,workspaceId,posts) => groupJobFacts(this,groupId,workspaceId,posts);
+    this.bots.groupAssignmentOptions = (groupId,workspaceId) => new GroupWork(this,groupId).assignmentOptions(workspaceId);
     this.bots.sendTaskReply = (id,work,source) => followUp(this,"bot",id,{...work,reopen:false},source);
+    this.bots.reopenPersonalWork = async (id,sessionId,taskId,resultId,operationId,text,reserve)=>{
+      const chain=new ResponsibilitySnapshot(this).view("bot",id).chains.find(c=>c.rootId===taskId);
+      if (chain?.contact.kind!=="bot" || chain.contact.id!==id || chain.contact.sessionId!==sessionId ||
+          !chain.followUp?.reopen || chain.outcome?.id!==resultId) throw new HostError("conflict","原会话或交付版本已变化，未重新开工。");
+      return followUp(this,"bot",id,{rootId:taskId,revision:chain.followUp.revision,reopen:true,operationId,text},undefined,reserve);
+    };
     this.bots.personalWorkRoute = (id,sessionId,taskId) => {
       const chain=new ResponsibilitySnapshot(this).view("bot",id).chains.find(c=>c.rootId===taskId);
       if (chain?.contact.kind==="bot" && chain.contact.sessionId===sessionId && chain.followUp && !chain.followUp.reopen)
@@ -431,7 +449,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     };
     this.sessions.inbox.workerProgress = (item, decision) => this.orchestration.workerProgress(item, decision);
     this.sessions.inbox.validateProducerMessage = (item) => {
+      this.devices.validateQueued(item);
       validateFollowUp(this, item);
+      this.releasePlans.validateProducerMessage(item);
       this.bots.completion.validate(item);
       this.planReviews.validate(item);
       this.integrations.validateProducer(item);

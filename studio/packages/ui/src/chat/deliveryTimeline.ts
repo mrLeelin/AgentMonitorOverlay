@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
+import type { BotWorkCard, DeliveryTimelineEntry } from "@amo-studio/protocol";
 import type { Segment } from "./turns.js";
+
+type DeliveryVersion = Pick<DeliveryTimelineEntry,"taskId"|"workspaceId"|"version"|"createdAt">;
+type DeliveryOwner = Pick<BotWorkCard,"taskId"|"workspaceId">;
 
 export interface TranscriptDeliveryCard {
   id: string;
@@ -12,7 +16,23 @@ export interface TranscriptDeliveryCard {
   pending?: boolean;
   requestFor?: string;
   returnDraft?(text:string,attachments?:string[]):ReactNode;
+  /** Read-only projection of a visible delivery. Never attach the review controls to a progress reply. */
+  progress?: DeliveryVersion & { content: ReactNode; closedReview?: string };
   content: ReactNode;
+}
+
+/** Zero records that no current delivery was available. Only legacy messages need the submission-time fallback. */
+export function matchesDelivery(row: DeliveryVersion, work: DeliveryOwner, askedAt: string, version?: number) {
+  return row.taskId === work.taskId && row.workspaceId === work.workspaceId &&
+    (version === undefined ? row.createdAt <= askedAt : row.version === version);
+}
+
+export function progressDelivery(cards: readonly Pick<TranscriptDeliveryCard,"progress">[], work: DeliveryOwner, askedAt: string, version?: number) {
+  const card = cards.findLast(c => c.progress && matchesDelivery(c.progress,work,askedAt,version));
+  if (card?.progress) return card.progress.content;
+  if (version) return `暂时无法在这里显示第 ${version} 版交付，请从原任务核对。`;
+  if (cards.some(c => c.progress?.taskId===work.taskId && c.progress.workspaceId===work.workspaceId))
+    return "提问时没有可用的交付，可从交付记录查看其他版本。";
 }
 
 /** Draw reports between whole turns. The index -1 is before the first turn in a complete history. */

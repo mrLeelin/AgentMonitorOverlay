@@ -1,4 +1,4 @@
-import { supportsGoal, coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
+import { supportsGoal, acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { EXECUTION_HINTS, EXECUTION_LABELS, executionModeRank, executionRule, modelExecution, sessionExecutionMode, type TaskExecutionChoice } from "@amo-studio/protocol";
 import { ComposerPermission } from "../chat/PermissionPicker.js";
@@ -22,6 +22,7 @@ import { EffortPicker, useUltraGuard, withEffort } from "../chat/EffortPicker.js
 import { SandboxHint } from "../settings/SandboxHint.js";
 import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft } from "./draft.js";
 import { writeSessionDraft } from "../task/sessionDraft.js";
+import { writeStoredJson } from "../lib/stored.js";
 import { rememberInput } from "../task/inputHistory.js";
 import { Modal } from "../lib/Modal.js";
 import { ModelDrawer, tilePicks } from "./ModelRow.js";
@@ -34,7 +35,7 @@ import { useDraftChoices } from "./useDraftChoices.js";
 import { MentionList, useComposerMentions } from "../attach/useMentions.js";
 import { FileSelector } from "../attach/FileSelector.js";
 import { PromptTemplateDialog } from "../attach/PromptTemplateDialog.js";
-import { sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
+import { recipientSendKey, recipientSettings, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
 import { joinBotDrop } from "../bots/botDrag.js";
 import { useAttachments } from "../attach/useAttachments.js";
 import { AttachmentInput } from "../attach/AttachmentInput.js";
@@ -258,8 +259,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     inlineFiles: true,
     routingConfig: localLead || draft.goal ? undefined : routingConfig,
   });
-  const targets = useBotRecipients(link, recipients, mentions.bots(draft.text), busy, { draft: draft.text });
-  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions,
+  const picked = mentions.bots(draft.text);
+  const targets = useBotRecipients(link, recipients, picked, busy, { draft: draft.text, canDelegate: picked.length > 1, destinationsKey: "amo.botDestinations:new-task" });
+  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: mentions.change, actions: mentions.actions,
     goal: goalDisabled ? undefined : { select: () => { if (!draft.goal) toggleGoal(); } },
     onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
@@ -311,12 +313,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     const routingIssue = mentions.routingError(draft.text);
     if (routingIssue || (draft.goal && mentions.routing(draft.text).length)) return setError(routingIssue ?? "目标模式不支持指定子会话派工组。");
     const { recipients, delegated } = targets;
-    const chain = !file && canMentionCapability && !draft.goal && coordinatedMessage(draft.text);
     if (recipients.length) {
-      if (!chain && targets.dispatch?.error) return setError(targets.dispatch.error);
       if (file || !canMentionCapability) return setError("给机器人发消息需要直接开始普通任务。");
       if (targets.input.botMentions.length !== recipients.length) return setError("机器人已改名或不可用，请重新选择。");
-      if (!attach.empty || mentions.routing(draft.text).length) return setError("给机器人发消息只支持文字，请将附件或派工组提及另发。");
+      if (mentions.routing(draft.text).length) return setError("请将派工组提及另发。");
       if (!targets.requestText(draft.text)) return setError("请输入要交给机器人的事。");
     }
     if (draft.goal && file) return setError("Goal 需要直接开始，不能放进待办；关闭 Goal 后可以存为待办。");
@@ -349,23 +349,24 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       // 草稿会跨页面复用，点击位置只属于本次打开的专题。
       const center = scope.kind === "topic" && scope.id === draft.topicId ? canvasCenter : undefined;
       const at = Date.now();
-      const created = await submitDraft(link, { ...rest, title: title || (chain || recipients.length ? draft.text.trim().slice(0, 60) : ""), text: chain || recipients.length ? "" : text, localLead, canvasCenter: center }, file, chain ? [] : images, resume?.id, runtime, worktree, dialog?.create);
-      if (created.session && chain) {
-        try {
-          await call(link,"POST /api/sessions/:id/messages",{id:created.session.id},{text,attachments:images});
-          rememberInput(created.session.id,draft.text,new Map(Object.entries(draft.refs ?? {})),{at,sent:text});
-        } catch (err) {
-          writeSessionDraft(created.session.id,draft.text);
-          showToast({text:"已创建任务，接力要求未送达，文字已保留在原会话。"+String(err)});
-        }
-      } else if (created.session && recipients.length) {
+      const created = await submitDraft(link, { ...rest, title: title || (recipients.length ? draft.text.trim().slice(0, 60) : ""), text: recipients.length ? "" : text, localLead, canvasCenter: center }, file, recipients.length ? [] : images, resume?.id, runtime, worktree, dialog?.create);
+      if (created.session && recipients.length) {
         const sourceSessionId = created.session.id;
         const id = crypto.randomUUID();
-        rememberInput(sourceSessionId, draft.text, new Map(Object.entries(draft.refs ?? {})), { at, routing: { recipients, delegated } });
+        const picks = new Map(Object.entries(draft.refs ?? {}));
         try {
-          await sendBotRequests(link, id, recipients, recipients.length > 1 ? text : targets.requestText(text), sourceSessionId, targets.dispatch?.messages);
+          if (delegated) await call(link, "POST /api/bot-mentions", {}, { id, sourceSessionId, text, recipients, ...(images.length ? { attachments: images } : {}) });
+          else {
+            const direct = recipients.length > 1 ? text : resourceMessage(mentions.preview(targets.requestText(draft.text)), attach.images).text;
+            await sendBotRequests(link, id, recipients, direct, sourceSessionId, images);
+          }
+          rememberInput(sourceSessionId, draft.text, picks, { at, routing: { recipients, delegated }, ...(delegated ? { sent: text } : {}) });
         } catch (err) {
-          showToast({ text: "任务已创建，机器人消息发送失败：" + String(err) });
+          // Keep the same receipt key and destinations when the new thread retries a partial send.
+          writeSessionDraft(sourceSessionId, draft.text, at, false, "", picks);
+          writeStoredJson("amo.botDestinations:" + sourceSessionId, recipientSettings(picked, recipients, delegated));
+          writeStoredJson("amo.botSend:" + sourceSessionId, { id, key: recipientSendKey(sourceSessionId, draft.text, images, picked, recipients, delegated), resolved: true });
+          showToast({ text: "任务已创建，机器人消息未确认送达。草稿已保留在新会话。" + String(err) });
         }
       } else if (created.session) rememberInput(created.session.id, draft.text, new Map(Object.entries(draft.refs ?? {})), { at, sent: text });
       setResume(null);
@@ -699,7 +700,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               {attach.images.length > 0 && <span>目标暂不支持图片，可以引用文件。</span>}
             </div>}
             {targets.menu}
-            {canMentionCapability && coordinatedMessage(draft.text) ? <div className="composer-notice coordinated-message">发送后自动安排接力，前一步验收后再启动下一步。</div> : targets.preview}
+            {targets.preview}
             <AttachmentInput
               {...targets.input}
               dropBot={busy ? undefined : mentions.dropBot}
@@ -709,9 +710,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               rows={3}
               aria-label="第一句话"
               placeholder={draft.goal ? "描述要完成的目标，含引用最多 4000 字。开始后会持续执行。" : resume ? "接过来后先说的话，可以不写。打 @ 引用项目、任务或文件。" : `比如：导入器遇到网络错误直接崩，给 fetch 加上失败重试，最多 3 次。打 @ ${canMentionCapability ? "给机器人发消息、添加协作，或" : ""}引用项目、任务或文件。`}
-              onChange={(text) => {
-                update({ text });
-              }}
+              onChange={mentions.change} mentionOffsets={mentions.offsets}
               onSelect={(selection) => { mentions.track(selection); slash.track(selection); }}
               mentions={mentions.names}
               mentionKinds={mentions.kinds} routingIds={mentions.routingIds}

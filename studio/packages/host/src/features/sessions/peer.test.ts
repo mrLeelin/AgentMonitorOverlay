@@ -1190,7 +1190,7 @@ describe("session_start (开会话)", () => {
     });
   });
 
-  it("keeps original assignments and follow-ups available across restart while sending only marked background once", async () => {
+  it("keeps original assignments and follow-ups available across restart while folding verbatim repetitions", async () => {
     const body = "检查重试逻辑\n【日志】\n" + "测试样本".repeat(1800) + "\n\n【边界】\n用户未授权推送。";
     const peer = await service.sessions.startPeer(caller.id, { text: body, title: "只读检查" });
     await until(() => store.getSession(peer.id)?.status === "idle");
@@ -1208,7 +1208,7 @@ describe("session_start (开会话)", () => {
       expect(row.text).not.toContain(body);
       expect(() => service.orchestration.readReply(caller.id, row.id)).toThrow();
     }
-    expect(received[2]).toMatchObject({ text: expect.stringContaining("背景同前") });
+    expect(received[2]).toMatchObject({ text: expect.stringContaining("重复内容同前") });
     const first = received[0]!, text = service.orchestration.readReply(peer.id, first.id);
     expect(text.nextOffset).toBe(6000);
     const restored = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });

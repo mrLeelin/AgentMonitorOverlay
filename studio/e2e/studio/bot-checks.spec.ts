@@ -1,11 +1,17 @@
 import { test, expect } from "@playwright/test";
+import { defaultScript } from "@amo-studio/testkit";
 import type { CheckBoard, StudioBot, Workspace, WorkCheck } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { resultIn } from "../support/bot-lead-local.js";
 import { submitLegacyCommission } from "../support/legacy-commission.js";
 
 test("工作卡与 Focus 合并同一版检查，补证据与已读不替代验收，摘要可单独关闭", async () => {
-  const studio = await launchStudio();
+  let reviews=0;
+  const studio = await launchStudio({mockScript:req=>{
+    if (!req.lastUserText.includes('"截图核对":true')) return defaultScript(req);
+    reviews++;
+    return {kind:"text",text:JSON.stringify({action:"check",items:[{criterion:"背包界面深色",images:[],width:320,height:350,observed:false,detail:"本版缺少暗色状态的原图。"}]})};
+  }});
   const { page, app } = studio;
   try {
     const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Jellybean") });
@@ -22,22 +28,36 @@ test("工作卡与 Focus 合并同一版检查，补证据与已读不替代验�
     });
     await submitLegacyCommission(studio, taskId, payload);
     const result = await resultIn(studio, taskId, "submitted", 30000);
+    // The work card exposes check management only for an existing rule.
+    const scope = { botId: bot.id, taskId };
+    const initial = await studio.api<CheckBoard>("POST", "/api/bot-checks/board", scope);
+    await studio.api("POST", "/api/bot-checks/change", { ...scope, revision: initial.revision, action: "rule",
+      rule: { mode: "analyze", enabled: true, trigger: "delivery" } });
     await page.getByTestId("bot-tab-home").click();
     const work = page.getByRole("region", { name: "机器人工作清单" });
+    // Wait for the asynchronous first check to refresh the row before opening its details.
+    await expect(work.getByText("1 项需核对", { exact: true })).toBeVisible();
     await work.getByText("背包界面联调", { exact: true }).first().click();
     await work.getByText("自动工作与检查记录").click();
     await work.getByRole("button", { name: "检查与授权" }).click();
     const panel = page.locator(".wc-panel");
     const enable = panel.getByRole("button", { name: "启用规则" });
-    await panel.getByLabel("允许动作").selectOption("execute");
-    await expect(enable).toBeDisabled();
-    await panel.getByLabel("允许动作").selectOption("analyze");
-    await enable.click();
     await expect(panel.getByText("3 份旧存档通过")).toBeVisible();
     await panel.getByLabel("触发条件").selectOption("screen");
+    await panel.getByLabel("允许动作").selectOption("execute");
+    await expect(enable).toBeDisabled();
+    await panel.getByLabel("授权工作内容").fill("核对版本");
+    await panel.getByLabel(/执行上述工作/).check();
+    await expect(enable).toBeEnabled();
+    await panel.getByLabel(/允许在独立工作树/).check();
+    await expect(enable).toBeDisabled();
+    await screenshot(app, "studio", "bot-checks-scope", page);
     await panel.getByLabel("允许动作").selectOption("analyze");
+    await expect(panel).toContainText("只读核对任务要求");
     await enable.click();
     await expect(panel.locator("article")).toHaveCount(2);
+    await expect(panel).toContainText("本版缺少暗色状态的原图");
+    expect(reviews).toBe(1);
     await expect(panel).toContainText("仍需处理 · 1");
     await screenshot(app, "studio", "bot-checks-rules", page);
     await panel.getByText("补图或说明未测原因").click();

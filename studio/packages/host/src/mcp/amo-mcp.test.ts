@@ -619,13 +619,19 @@ describe("AMO MCP", () => {
     const client = await connect(MCP_TOKEN, token);
     const args = { requestId: "a".repeat(64), botId: "peer", text: "你在吗？" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_duty_add", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_search", "plan_review"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["amo_whoami", "bot_collaborate", "bot_contact", "bot_duty_add", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_save", "memory_search", "plan_review"]);
       expect(await call(client, "bot_group_ask", args)).toMatchObject({ isError: true });
-      const bot = service.bots.save({ name: "团队工具测试", purpose: "检查工具作用域", profileId: "p-ds", memory: "", enabled: true, workspaceId: null });
+      expect(await text(client, "amo_whoami")).toMatchObject({ isError: true });
+      const bot = service.bots.save({ name: "团队工具测试", purpose: "检查工具作用域\nAPI Key = private-fixture", profileId: "p-ds", memory: "私有记录", enabled: true, workspaceId: null });
       const chat = await service.bots.home(bot.id);
       try {
         identities.bind(token, chat.id);
-        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_duty_add", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_search", "plan_review"]);
+        const identity = (await text(client, "amo_whoami")).text;
+        expect(identity).toContain("团队工具测试");
+        expect(identity).toContain("检查工具作用域");
+        expect(identity).toContain("本人主聊天");
+        expect(identity).not.toMatch(/private-fixture|私有记录|task_submit_result/);
+        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["amo_whoami", "bot_collaborate", "bot_contact", "bot_duty_add", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_save", "memory_search", "plan_review"]);
         expect((await call(client, "bot_peers", {})).data).toEqual(expect.any(Array));
         service.bots.save({ ...bot, preferences: { allowPeerCollaboration: false, allowGroupAsk: true, inactiveDays: 7, notifications: { approval: false, completed: false, failed: false } } }, bot.id);
         expect((await call(client, "bot_peers", {})).content[0]?.text).toContain("开启主动协作");
@@ -692,24 +698,24 @@ describe("AMO MCP", () => {
     const bot = service.bots.save({ name: "项目助理", purpose: "整理发布说明", profileId: "p-ds", workspaceId: importTask.workspaceId, memory: "", enabled: true, preferences });
     const chat = await service.bots.home(bot.id);
     const client = await connect(MCP_TOKEN, identities.tokenFor(chat.id, true));
-    const start = (request: string, workspaceId = configTask.workspaceId) => call(client, "bot_work_start", { workspaceId, title: "制作发布说明", request });
+    const start = (request: string, workspaceId = configTask.workspaceId) => call(client, "bot_work_start", { workspaceId, title: "制作发布说明", request, readOnly:false });
     const assign = (id: string, text: string) => store.appendItem({ sessionId: chat.id, type: "user", createdAt: chat.createdAt, id, text, fromPerson: true });
     try {
-      for (const [index, text] of ["请制作发布说明", "请在 betamax 项目制作发布说明", "请为 alpha 和 beta 制作发布说明", "请在 beta 先讨论发布说明", "不要在 beta 制作发布说明"].entries()) {
-        assign("reject-beta-" + index, text);
-        expect((await start(text)).isError).toBe(true);
+      // Selecting a project is a model operation. A tool may only use a visible id and the exact latest message.
+      for (const [index,text] of ["请制作发布说明","请在 betamax 项目制作发布说明","请为 alpha 和 beta 制作发布说明","请在 beta 先讨论发布说明","不要在 beta 制作发布说明"].entries()) {
+        assign("scene-"+index,text);
+        expect((await call(client,"bot_work_find")).data.projects.map((p:{id:string})=>p.id)).toEqual(expect.arrayContaining([importTask.workspaceId,configTask.workspaceId]));
+        expect((await start(text,"not-visible")).isError).toBe(true);
+        expect((await start("其他人的要求")).isError).toBe(true);
       }
-      assign("unknown-target", "请在 gamma 项目制作发布说明");
-      expect((await start("请在 gamma 项目制作发布说明", importTask.workspaceId)).isError).toBe(true);
       const request = "请在 beta 项目独立制作一份发布说明";
       assign("assign-beta", request);
-      expect((await call(client, "bot_work_find", { search: "beta" })).data).toMatchObject({ defaultProject: importTask.workspaceId, startProjectId: configTask.workspaceId, canStartIndependently: true });
-      expect((await start(request, importTask.workspaceId)).isError).toBe(true);
+      expect((await call(client, "bot_work_find", { search: "beta" })).data).toMatchObject({ defaultProject: importTask.workspaceId, startProjectId: importTask.workspaceId, canStartIndependently: true });
+      expect((await call(client,"bot_work_start",{workspaceId:configTask.workspaceId,title:"制作发布说明",request})).isError).toBe(true);
       expect((await start("请在 beta 项目制作其他内容")).isError).toBe(true);
       service.bots.save({ changes: { preferences: { ...preferences, workProjectIds: [importTask.workspaceId] } } }, bot.id);
-      expect((await call(client, "bot_work_find")).data.canStartIndependently).toBe(false);
+      expect((await call(client, "bot_work_find")).data.projects.map((p:{id:string})=>p.id)).toEqual([importTask.workspaceId]);
       expect((await start(request)).isError).toBe(true);
-      expect((await start(request, importTask.workspaceId)).isError).toBe(true);
       service.bots.save({ changes: { preferences } }, bot.id);
       expect(store.listTasks().some(t => t.holderBot?.id === bot.id)).toBe(false);
       const created = await start(request);
@@ -764,9 +770,9 @@ describe("AMO MCP", () => {
       change.title = "制作导入说明";
       store.appendItem({ ...home, id: "assign-work", text: change.request, fromPerson: true });
       expect((await call(client, "bot_work_start", { ...change, request: "另一条要求" })).isError).toBe(true);
-      const created = await call(client, "bot_work_start", change);
+      const created = await call(client, "bot_work_start", {...change,readOnly:true});
       expect(created.data).toMatchObject({ repeated: false });
-      expect((await call(client, "bot_work_start", change)).data).toEqual({ taskId: created.data.taskId, repeated: true });
+      expect((await call(client, "bot_work_start", {...change,readOnly:true})).data).toEqual({ taskId: created.data.taskId, repeated: true });
       expect(store.getTask(created.data.taskId)?.holderBot?.id).toBe(bot.id);
       store.appendItem({ ...home, id: "later-request" });
       expect((await call(client, "bot_work_find")).isError).toBe(true);
@@ -786,7 +792,7 @@ describe("AMO MCP", () => {
     const submit = vi.spyOn(service.teamTasks.planeFeedback, "submit").mockResolvedValue("root");
     const args = { jobId: "job", resultId: "result", request: "再看王工的反馈" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_collaborate", "bot_contact", "bot_duty_add", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_search", "plan_review", "team_bot_feedback", "team_bot_orders"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["amo_whoami", "bot_collaborate", "bot_contact", "bot_duty_add", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_read_message", "bot_suggest", "bot_suggestion_status", "bot_task_get", "bot_topic_propose", "bot_work_find", "bot_work_follow", "bot_work_start", "memory_read", "memory_save", "memory_search", "plan_review", "team_bot_feedback", "team_bot_orders"]);
       expect((await call(client, "team_bot_orders")).data).toEqual([]);
       const item = { sessionId: chat.id, type: "user" as const, createdAt: new Date().toISOString(), text: args.request };
       store.appendItem({ ...item, id: "relay-feedback", raw: { runtime: "codex", method: "user/inbox" } });
@@ -1112,6 +1118,15 @@ describe("AMO MCP", () => {
     service.collab.answerDecision(asked.id, "3 次");
     const read = (await call(client, "mailbox_read")).data as { messages: Array<{ text: string; from: unknown }> };
     expect(read.messages).toMatchObject([{ text: "针对你的问题「重试几次？」，我的决定：3 次", from: "person" }]);
+    const address={kind:"session",sessionId:mainSessionId};
+    const same="传话已送达";
+    for (const origin of ["person","relay","dispatch","manager","plane-requester"] as const)
+      service.collab.sendMail(null,address,same,undefined,origin);
+    const legacy=service.collab.sendMail(null,address,same);
+    store.putMail({...legacy,origin:undefined});
+    const delivered=(await call(client,"mailbox_read")).data as {messages:Array<{from:string;text:string}>};
+    expect(delivered.messages.map(m=>m.from).sort()).toEqual(["dispatch","manager","person","plane-requester","relay","unknown"]);
+    expect(delivered.messages.every(m=>m.text===same)).toBe(true);
     await client.close();
   });
 
@@ -1313,7 +1328,7 @@ describe("AMO MCP", () => {
     try {
       const catalog = (await client.listTools()).tools;
       const restricted = (await managed.listTools()).tools;
-      const input = { sessionId: requester.id, type: "user" as const, createdAt: new Date().toISOString(), text: "先归档主控，再归档这个专题", fromPerson: true };
+      const input = { sessionId: requester.id, type: "user" as const, createdAt: new Date().toISOString(), text: "先归档主控，再归档这个专题", fromPerson: true, desktopInput:true as const };
       store.appendItem({ ...input, id: "archive-relay", relayFromSessionId: worker.id });
       expect((await text(client, "task_archive", { taskId: lead.id })).text).toContain("本人最新");
       store.appendItem({ ...input, id: "archive-person" });

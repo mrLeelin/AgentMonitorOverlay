@@ -1,8 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ClipboardList, Search, SquarePlus, X } from "lucide-react";
-import { botTaskExecution, homeWorkLocation, topicWorkspaceIds, type BotWorkStart, type StudioBot } from "@amo-studio/protocol";
-import { replaceResources } from "../attach/inlineResources.js";
+import { topicWorkspaceIds, type BotWorkStart, type StudioBot } from "@amo-studio/protocol";
 import { IconArrowUp } from "../chat/icons.js";
 import { call, type HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
@@ -127,22 +126,23 @@ export async function startIndependentTask(link: HostLink, botId: string, body: 
   return result;
 }
 
-export function useAssignWork(focus: () => void, draft: string) {
+export function useAssignWork(focus: () => void) {
   const work = useContext(WorkThread);
   const scope = JSON.stringify([work?.botId, work?.sessionId]);
   const destinationKey = "amo.lastTaskDestination." + work?.botId;
-  const [selection, setSelection] = useState<{ scope: string; target?: Target; tree?: boolean }>();
+  const [selection, setSelection] = useState<{ scope: string; target?: Target; tree?: boolean; lead?: boolean; readOnly?: boolean }>();
   const [picker, setPicker] = useState<string>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const target = selection?.scope === scope ? selection.target : undefined;
+  const selected = selection?.scope === scope ? selection : undefined;
+  const target = selected?.target;
   const project = work?.projects?.find(p => p.id === target?.workspaceId);
-  const instruction = replaceResources(draft, () => " ").trim();
-  const lead = !!target && botTaskExecution(instruction, project) === "lead";
-  const useWorktree = selection?.tree ?? homeWorkLocation(instruction, lead).useWorktree;
+  const lead = !!selected?.lead;
+  const readOnly = !!selected?.readOnly;
+  const useWorktree = !!selected?.tree;
   const topic = work?.topics.find(t => t.id === target?.topicId && !t.archivedAt);
   const anchor = useRef<HTMLSpanElement>(null);
-  const active = selection?.scope === scope;
+  const active = !!selected;
   const open = picker === scope;
   const valid = !!work?.enabled && !!project && (!target?.topicId || !!topic && destinations(work).some(c => c.topicId === target.topicId && (!target.linkedProject || c.linkedProject) && c.options.some(p => p.id === project.id)));
   const label = valid ? topic ? "专题 · " + topic.title + " / " + project.name : "项目 · " + project.name : target ? "项目已失效，请重新选择" : "选择专题或项目";
@@ -161,7 +161,7 @@ export function useAssignWork(focus: () => void, draft: string) {
   function close(next?: Target, restoreFocus = true) {
     if (next) {
       writeStoredJson(destinationKey, next);
-      setSelection({ scope, target: next });
+      setSelection({ ...selected, scope, target: next });
     }
     setPicker(undefined);
     if (restoreFocus) requestAnimationFrame(focus);
@@ -176,7 +176,7 @@ export function useAssignWork(focus: () => void, draft: string) {
       prepareTeam(target);
       return false;
     }
-    const body = { ...target, sessionId: work.sessionId, title, text, attachments, useWorktree };
+    const body = { ...target, sessionId: work.sessionId, title, text, attachments, useWorktree, readOnly };
     pending.current = true;
     setBusy(true);
     try {
@@ -198,7 +198,6 @@ export function useAssignWork(focus: () => void, draft: string) {
       return true;
     } catch (err) {
       work.reload();
-      if (err instanceof Error && /项目|专题|工作范围|权限/.test(err.message)) setPicker(scope);
       throw err;
     } finally {
       pending.current = false;
@@ -211,8 +210,10 @@ export function useAssignWork(focus: () => void, draft: string) {
     <button type="button" disabled={busy} aria-label="取消创建任务" onClick={() => { setSelection(undefined); close(); }}><X size={13}/></button>
   </span>;
   const dialog = open && active && work && <Destination work={work} anchor={anchor} initial={target} close={close} />;
-  return { action: work?.enabled ? { name: "创建任务", description: "可直接写明由谁做、怎么分工", select } : undefined, tag, dialog, busy, active, blocked: active && (!valid || open), send,
-    lead, target, useWorktree, changeTree: (tree: boolean) => setSelection({ scope, target, tree }),
+  return { action: work?.enabled ? { name: "创建任务", description: "选择项目、专题和执行方式", select } : undefined, tag, dialog, busy, active, blocked: active && (!valid || open), send,
+    lead, target, useWorktree, changeTree: (tree: boolean) => setSelection({ ...selected, scope, tree }),
+    changeLead: (lead: boolean) => setSelection({ ...selected, scope, lead }),
+    readOnly, changeReadOnly: (readOnly: boolean) => setSelection({ ...selected, scope, readOnly }),
     clear: () => { setSelection(undefined); work?.reload(); } };
 }
 
@@ -222,22 +223,26 @@ export function DispatchBar({ bot, assignment }: {
   const work = useContext(WorkThread);
   if (!assignment.active || !work?.enabled || work.botId !== bot.id) return null;
   return <div className="bot-dispatch-bar" role="status">
-    {!assignment.target ? "选择任务所在的项目或专题。" : assignment.lead ? "由它带队分工，发送后先核对分支和工作目录。" : <>
+    <label className="bot-tree-choice"><input type="checkbox" disabled={assignment.busy} checked={assignment.lead}
+      onChange={e => assignment.changeLead(e.currentTarget.checked)}/>由它带队分工</label>
+    <label className="bot-tree-choice" title="不勾选时沿用现有项目权限"><input type="checkbox" disabled={assignment.busy} checked={assignment.readOnly}
+      onChange={e => assignment.changeReadOnly(e.currentTarget.checked)}/>本次只读</label>
+    {!assignment.target ? "选择任务所在的项目或专题。" : assignment.lead ? "发送后先核对分支和工作目录。" : <>
       <label className="bot-tree-choice"><input type="checkbox" disabled={assignment.busy} checked={assignment.useWorktree}
         onChange={e => assignment.changeTree(e.currentTarget.checked)}/>创建独立工作树</label>
-      {assignment.useWorktree ? "从当前提交创建，不含未提交改动。" : "使用原目录，含未提交改动。"}
+      {assignment.useWorktree ? "独立执行，从当前提交创建，不含未提交改动。" : "独立执行，使用原目录，含未提交改动。"}
     </>}
   </div>;
 }
 
 /** The primary button always takes the same route as Enter, including the preview and draft checks. */
-export function DispatchActions({ recipients, requiresPreview, prepared, disabled, label, title, onPreview, onSend }: {
-  recipients: number; requiresPreview: boolean; prepared: boolean; disabled: boolean;
+export function DispatchActions({ recipients, delegated, requiresPreview, prepared, disabled, label, title, onPreview, onSend }: {
+  recipients: number; delegated?: boolean; requiresPreview: boolean; prepared: boolean; disabled: boolean;
   label: string; title?: string; onPreview(): void; onSend?: () => void;
 }) {
   const primary = prepared ? "发送交办" : recipients > 0 && requiresPreview ? "预览交办" : undefined;
   return <>
-    {!prepared && recipients > 1 && <span className="dispatch-count" role="status">{requiresPreview ? "交给" : "分别发给"} {recipients} 位</span>}
+    {!prepared && recipients > 1 && <span className="dispatch-count" role="status">{requiresPreview ? "交给" : delegated ? "请 AI 协调" : "分别发给"} {recipients} 位</span>}
     {!primary && recipients > 0 && <button type="button" className="dispatch-preview" disabled={disabled} onClick={onPreview}
       title="核对要求后，为每位机器人新建任务或追加到原任务。">
       <ClipboardList size={15} aria-hidden="true" />预览交办

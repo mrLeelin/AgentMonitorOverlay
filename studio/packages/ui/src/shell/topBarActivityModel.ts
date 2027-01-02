@@ -15,7 +15,7 @@ import { attentionLabels, type Attention } from "../board/navTasks.js";
 import { managementRoot } from "@amo-studio/protocol";
 import { modelBadge, type TaskModelBadge } from "../lib/task-models.js";
 import { needsPerson, SESSION_LOOK } from "../lib/status.js";
-import { planeBotNeedsAttention, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
+import { planeBotArchiveReason, planeBotNeedsAttention, planeBotNeedsReplan, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 
 export type ActivityOwner =
@@ -134,10 +134,11 @@ function ownerForTask(
 }
 
 function planeJobKind(job: PlaneBotAttention): Attention {
-  const status = planeBotStatus(job);
-  if (/失败|异常|出错|中断|对账/.test(status)) return "issue";
-  if (/审阅|审核|验收|交付/.test(status)) return "review";
-  return "decision";
+  if (planeBotArchiveReason(job)) return "decision";
+  if (job.unityEnvironment) return "issue";
+  if (planeBotNeedsReplan(job)) return "decision";
+  if (job.state === "failed") return "issue";
+  return job.state === "review" ? "review" : "decision";
 }
 
 /**
@@ -256,7 +257,7 @@ export function buildTopBarActivity(input: TopBarActivityInput): TopBarActivityD
       kinds.push("decision");
     }
     const managedOrBot = Boolean(owner);
-    const supplement = !root && !task.remote && task.lead && task.column === "done" && task.finalDelivery?.delivered && prerequisites.has(task.id);
+    const supplement = !root && !task.remote && task.lead && task.column === "done" && task.finalDelivery?.delivered && !task.finalDelivery.adoptionPending && prerequisites.has(task.id);
     if (
       reviewSession || supplement
       || (!root && !task.finalDelivery?.checking && (managedOrBot || task.personalReview) && (task.column === "review" || Boolean(task.finalDelivery?.pendingId) || Boolean(task.commissionedReview)))

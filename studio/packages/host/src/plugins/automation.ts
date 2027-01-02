@@ -4,12 +4,12 @@ import type { PluginOperation, PluginRegistration } from "./sdk.js";
 
 type Criterion = { criterion: string; detail: string; status: string };
 type Line = Omit<CheckLine, "supplement">;
+export type ScreenItem = { criterion:string; images:number[]; observed:boolean; detail:string; width?:number; height?:number };
 export type FailureStep = { kind: "failed" | "completed" | "reset"; step: string };
 declare module "./sdk.js" {
   interface PluginOperations {
     "automation.delivery": PluginOperation<{ criteria: Criterion[]; verification: string }, Line[]>;
-    "automation.screen": PluginOperation<{ criteria: Criterion[]; title: string; summary: string; verification: string;
-      snapshots: { name: string; size?: string }[] }, Line[]>;
+    "automation.screen": PluginOperation<{ items: ScreenItem[]; snapshots: { size?: string }[] }, Line[]>;
     "automation.failures": PluginOperation<{ steps: FailureStep[] }, { first: number; last: number; count: number } | null>;
     "automation.parallel": PluginOperation<{ parts: { file: number; status: TaskPatchPart["status"]; own: boolean }[] }, number[]>;
     "automation.daily": PluginOperation<{ resolved: (string | null)[]; today: string }, number[]>;

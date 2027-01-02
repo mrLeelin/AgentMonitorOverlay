@@ -1,5 +1,5 @@
 export type ReleaseRole = "fix" | "git" | "publish" | `job${number}`;
-export interface CollaborationJob { botId:string; instruction:string; write:boolean }
+export interface CollaborationJob { botId:string; instruction:string; write:boolean; contract?:"repair"|"archive-repair" }
 export function collaborationRoles(r:ReleaseRequest):ReleaseRole[] {
   if (r.jobs) return r.jobs.map((_,i)=>`job${i}` as const);
   const roles:ReleaseRole[]=["fix"];
@@ -10,6 +10,10 @@ export function collaborationRoles(r:ReleaseRequest):ReleaseRole[] {
 export interface ReleaseRequest {
   operation: string;
   request: string;
+  /** Pin an explicitly selected workspace and any deferred question to this relay. */
+  workspaceId?: string;
+  includePreviousAnswer?: true;
+  followUp?: string;
   managerId?: string;
   members: Record<ReleaseRole, string>;
   jobs?: CollaborationJob[];
@@ -44,7 +48,6 @@ export interface ReleaseDelegationRoutes {
   "GET /api/sessions/:id/release-plans": { req: void; res: ReleaseProgress[] };
   "POST /api/sessions/:id/release-plan": {
     req: { action:"preview" | "confirm"; input: ReleaseRequest; preview?: string } |
-      { action:"chat"; text:string; operation:string; members:ReleaseRequest["members"] } |
       { action:"status" | "stop" | "retry"; operation?:string };
     res: ReleaseProgress | null;
   };

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { startIndependentTask } from "./AssignWork.js";
-import { botTaskExecution, homeWorkLocation, isCommon, TASK_DESCRIPTION_MAX, type BotLeadAppointmentInput, type BotLeadUserSource, type SessionForkOptions, type StudioBot } from "@amo-studio/protocol";
+import { isCommon, TASK_DESCRIPTION_MAX, type BotLeadAppointmentInput, type BotLeadUserSource, type SessionForkOptions, type StudioBot } from "@amo-studio/protocol";
 import { AttachmentInput } from "../attach/AttachmentInput.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import { ComposerToolIcon } from "../attach/ComposerToolIcon.js";
@@ -23,12 +23,8 @@ export interface LocalBotTicketSeed {
   text?: string;
   source?: BotLeadUserSource;
   target?: { workspaceId: string; topicId?: string; linkedProject?: boolean };
-}
-
-export function ticketDraftText(text: string): string | null {
-  const trimmed = text.trimEnd();
-  const command = /\n[ \t]*转为任务[。！!]?$/u.exec(trimmed) ?? /[，,。；; \t][ \t]*转为任务[。！!]?$/u.exec(trimmed);
-  return command ? trimmed.slice(0, command.index).trim() || null : null;
+  lead?: boolean;
+  readOnly?: boolean;
 }
 
 export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, onClose, onCreated }: {
@@ -51,6 +47,8 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   const [loading, setLoading] = useState<{ id: string; git?: SessionForkOptions["git"]; error?: string }>();
   const [reload, setReload] = useState(0);
   const [tree, setUseWorktree] = useState<boolean>();
+  const [lead, setLead] = useState(!!seed.lead);
+  const [readOnly, setReadOnly] = useState(!!seed.readOnly);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ taskId: string; status?: string }>();
@@ -60,9 +58,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
   const [offset, setOffset] = useState(() => readDialogOffset(placementKey));
   const drag = useRef<{ startX: number; startY: number; x: number; y: number; next?: typeof offset }>(null);
   const project = projects.find((item) => item.id === projectId);
-  const instruction = replaceResources(text, () => " ").trim() || title;
-  const lead = botTaskExecution(instruction, project) === "lead";
-  const useWorktree = tree ?? homeWorkLocation(instruction, lead).useWorktree;
+  const useWorktree = tree ?? lead;
   const matches = projects.filter((item) => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const metadata = loading?.id === projectId ? loading : undefined;
   const git = metadata?.git;
@@ -80,7 +76,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
       (err: unknown) => { if (live) setLoading({ id: projectId, error: err instanceof Error ? err.message : String(err) }); },
     );
     return () => { live = false; };
-  }, [link.url, link.token, projectId, step, reload, lead]);
+  }, [link.url, link.token, projectId, step, reload]);
 
   function move(x: number, y: number) {
     const rect = box.current?.getBoundingClientRect();
@@ -116,7 +112,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
       const taskTitle = title.trim();
       if (!lead) {
         const result = await startIndependentTask(link, bot.id, {
-          ...seed.target, workspaceId: project.id, sessionId: sessionId ?? undefined, title: taskTitle, text: message.text || taskTitle, attachments: message.ids, useWorktree,
+          ...seed.target, workspaceId: project.id, sessionId: sessionId ?? undefined, title: taskTitle, text: message.text || taskTitle, attachments: message.ids, useWorktree, readOnly,
         });
         if (!result) { setError("已有同名任务。请回到原任务继续，或修改标题。"); return; }
         setStarted(true);
@@ -127,7 +123,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
       const description = splitFileRefItems(message.text).text.trim().slice(0, TASK_DESCRIPTION_MAX);
       const data = {
         intent: "create", botId: bot.id, workspaceId: project.id, source: seed.source ?? { kind: "manual" }, sourceUse: "new-goal", originChat: { botId: bot.id, sessionId },
-        topic: seed.target?.topicId ? { topicId: seed.target.topicId } : { topicTitle: taskTitle.slice(0, 100) }, title: taskTitle, start, useWorktree,
+        topic: seed.target?.topicId ? { topicId: seed.target.topicId } : { topicTitle: taskTitle.slice(0, 100) }, title: taskTitle, start, useWorktree, readOnly,
         ...(description ? { description } : {}), ...(message.text ? { firstMessage: message.text } : {}),
           ...(message.ids.length ? { firstMessageAttachments: message.ids } : {}), ...(git?.head && branch ? { startBranch: branch } : {}),
       } satisfies Omit<Extract<BotLeadAppointmentInput, { intent: "create" }>, "operationId">;
@@ -198,6 +194,10 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
               {project && !matches.some((item) => item.id === project.id) && <p className="side-note">保留已选项目：{project.name}</p>}
             </div>
             {project && <div className="plane-intake-execution">
+              <div className="bot-ticket-options">
+                <label className="plane-intake-worktree"><input type="checkbox" checked={lead} disabled={busy} onChange={(event) => { setLead(event.target.checked); setError(""); }} /><span>由它带队分工</span></label>
+                <label className="plane-intake-worktree" title="不勾选时沿用现有项目权限"><input type="checkbox" checked={readOnly} disabled={busy} onChange={(event) => setReadOnly(event.target.checked)} /><span>本次只读</span></label>
+              </div>
               {lead && <label className="plane-intake-branch"><span>起始分支</span><select className="field" value={branch} disabled={busy || !git?.branches.length} onChange={(event) => setBranches({ ...branches, [projectId]: event.target.value })}>
                 {!branch && <option value="">{metadata?.error ? "读取失败" : !metadata ? "正在读取分支…" : git?.head ? `当前提交 · ${git.head.slice(0, 7)}` : "项目没有 Git 提交"}</option>}
                 {branchMissing && <option value={branch} disabled>{branch}（已不存在）</option>}
@@ -216,7 +216,7 @@ export function LocalBotTicket({ directory, bot, workspaceId, sessionId, seed, o
         {step === "project" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setStep("content")}>上一步</button>}
         <button type="button" className="btn-ghost small" disabled={busy} onClick={onClose}>取消</button>
         {step === "content" ? <button type="button" className="btn-primary small" disabled={!title.trim() || !!editIssue} onClick={showProject}>下一步</button> : <>
-          <button type="button" className="btn-ghost small" disabled={!canStart} onClick={() => void submit(false)}>放进待办</button>
+          {lead && <button type="button" className="btn-ghost small" disabled={!canStart} onClick={() => void submit(false)}>放进待办</button>}
           <button type="button" className="btn-primary small" disabled={!canStart} onClick={() => void submit(true)}>{busy ? "正在创建…" : "创建并开始"}</button>
         </>}
       </footer>

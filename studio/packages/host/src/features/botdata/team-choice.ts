@@ -45,8 +45,8 @@ export function assignmentIssue(store: Store, manager: Id | null, project: Works
   if (blocked) return blocked;
   if (!project || (project.builtin !== "common" && !botCanSeeProject({ id, preferences: bot.preferences }, project)))
     return "该机器人不在项目的可接卡名单或工作范围内。";
-  // Respect explicit manual-only duties on profiles created before the structured preference existed.
-  if (bot.preferences?.manualAssignmentOnly || /仅在本人点名|仅限本人点名|禁止自动(?:调用|派工)|不得自动调用/u.test(bot.purpose))
+  // The lead reads the role description. Only the explicit assignment setting is an access control.
+  if (bot.preferences?.manualAssignmentOnly)
     return "仅限本人点名使用，请由本人在原卡选择。";
 }
 

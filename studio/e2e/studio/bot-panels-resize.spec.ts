@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { project, snapshot } from "../support/bot-lead-local.js";
+import { assign, composerModel } from "../support/bot-composer.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 async function dragBy(page: Page, locator: ReturnType<Page["locator"]>, dx: number, dy: number) {
@@ -15,7 +16,8 @@ async function dragBy(page: Page, locator: ReturnType<Page["locator"]>, dx: numb
 }
 
 test("bot home confirmation keeps the chosen size and its actions within the window", async () => {
-  const studio = await launchStudio({ taskSidebar: false });
+  const studio = await launchStudio({ taskSidebar: false, mockScript: composerModel(({ 本人 }) =>
+    assign(本人, "项目目录结构说明", { changesAllowed: false, useWorktree: false })) });
   try {
     const { page, app } = studio;
     const ws = await project(studio, "AmoStudio");

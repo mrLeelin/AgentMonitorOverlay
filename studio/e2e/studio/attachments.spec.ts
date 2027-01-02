@@ -626,7 +626,7 @@ test("@派工组 selects only the current message and can be recalled", async ()
   const tag = "@派工组·专项审查";
   await composer(page).locator(".mention-token").click();
   await expect(page.getByRole("heading", { name: "模型分工" })).toBeVisible();
-  await expect(page.locator('input[value="专项审查"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "切换或管理派工组" })).toContainText("专项审查");
   await screenshot(studio.app, "studio", "routing-chip-settings", page);
   await page.keyboard.press("Escape");
   await expect(composer(page).locator(".mention-token")).toHaveText(tag);
@@ -692,7 +692,25 @@ test("快速提交: from / or Ctrl+Shift+P, a choice of pushing too; the message
   await composer(page).press("ArrowUp");
   await expect(composer(page).locator(".mention-token")).toHaveText("@快速提交");
   await expect(page.getByTestId("commit-scope")).toContainText("并推送");
+  await expect(page.getByTestId("commit-scope")).toContainText("本次仅保留文字");
   await screenshot(studio.app, "studio", "history-commit", page);
   await composer(page).press("ArrowUp");
   await expect(composer(page)).toHaveText("hello");
+  await composer(page).press("ArrowDown");
+  await page.getByTestId("commit-scope").getByRole("button", { name: "重新选择" }).click();
+  await expect(dialog.getByRole("radio").first()).toBeChecked();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("commit-scope")).toContainText("不推送");
+  await expect(composer(page).locator(".mention-token")).toHaveCount(1);
+  await composer(page).press("Control+a");
+  await composer(page).evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "只是解释“@快速提交”四个字。");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByTestId("commit-scope")).toHaveCount(0);
+  await expect(composer(page).locator(".mention-token")).toHaveCount(0);
+  await composer(page).press("Enter");
+  await expect.poll(async () => (await studio!.api<Array<{ type: string; text?: string }>>("GET", `/api/sessions/${session.id}/items`))
+    .filter(i => i.type === "user").at(-1)?.text).toBe("只是解释“@快速提交”四个字。");
 });

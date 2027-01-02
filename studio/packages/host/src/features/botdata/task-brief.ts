@@ -1,31 +1,51 @@
-import type { Task, TaskAcceptanceCheck, TaskOrigin } from "@amo-studio/protocol";
+import type { SessionItem, Task, TaskAcceptanceCheck, TaskOrigin } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
+import { personalChatContact } from "../../store/responsibility.js";
 
 // Keep tool output in its original transcript. A receipt is a reference, never an instruction or a grant.
-export function excerpt(value: string) {
+export function redactedTaskText(value: string) {
   return value.replace(/```[\s\S]*?(?:```|$)/g, "（代码见原会话）")
-    .replace(/^.*(?:authorization|cookie|bearer\s|password|api[_-]?key|secret|token|凭据|口令|密码|私钥|gh[pousr]_|sk-[\w-]{12,}|https?:\/\/\S+@).*$/gim, "（敏感行已隐藏）")
-    .replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").trim().slice(0, 1800);
+    .replace(/^.*(?:authorization|cookie|bearer\s|password|api[_-]?key|session[_-]?id["']?[ \t]*[:：=]|secret|token|凭据|口令|密码|私钥|gh[pousr]_|sk-[\w-]{12,}|https?:\/\/\S+@).*$/gim, "（敏感行已隐藏）")
+    .replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").trim();
 }
 
-export function captureOrigin(store: Store, sessionId: string | undefined, workspaceId: string, goal: string, sourceItemId?: string): TaskOrigin | undefined {
+export function excerpt(value: string) {
+  return redactedTaskText(value).slice(0, 1800);
+}
+
+export function captureOrigin(store: Store, sessionId: string | undefined, workspaceId: string, goal: string, sourceItemId?: string,
+  { includePreviousAnswer = false }: { includePreviousAnswer?: boolean } = {}): TaskOrigin | undefined {
   const session = sessionId && store.getSession(sessionId);
-  if (!session || !session.taskId || session.workspaceId !== workspaceId) return;
+  if (!session || !session.taskId) return;
   const source = store.getTask(session.taskId);
-  if (source?.originBrief?.workspaceId === workspaceId) return source.originBrief;
-  const anchor = sourceItemId && store.db.prepare("SELECT seq FROM items WHERE session_id=? AND id=?").get(session.id, sourceItemId);
-  const until = anchor ? Number(anchor.seq) : Number.MAX_SAFE_INTEGER;
-  // Only carry a nearby answer to an explicit continuation. Never search unrelated chats by keyword.
-  const linked = /修复|继续|接着|重试|上述|刚才|重新|这个|处理|根据|fix|retry/i.test(goal);
-  const answer = store.db.prepare("SELECT id,seq,json_extract(body,'$.markdown') AS text FROM items WHERE session_id=? AND type='agent' AND seq<=? AND COALESCE(json_extract(body,'$.streaming'),0)=0 ORDER BY seq DESC LIMIT 1").get(session.id, until);
-  const failure = /错误|失败|无法|异常|报错|阻塞|根因|失败原因|解决方案|error|failed|exception|EPERM/i;
-  const explicit = /继续|接着|重试|上述|刚才|这个|根据|retry/i.test(goal);
-  const use = answer && (answer.id === sourceItemId || linked && (explicit || failure.test(String(answer.text))) && !store.db.prepare("SELECT 1 FROM items WHERE session_id=? AND type='user' AND seq>? AND seq<=? LIMIT 1 OFFSET 1").get(session.id, Number(answer.seq), until));
-  const evidenceIds = use ? store.db.prepare("SELECT id FROM items WHERE session_id=? AND type='tool' AND seq<? AND seq>COALESCE((SELECT MAX(seq) FROM items WHERE session_id=? AND type='user' AND seq<?),0) ORDER BY seq DESC LIMIT 12")
-    .all(session.id, Number(answer.seq), session.id, Number(answer.seq)).map(row => String(row.id)) : [];
-  return { taskId: session.taskId, workspaceId, sessionId: session.id, goal: excerpt(goal), summary: use ? excerpt(String(answer.text ?? "")) : "",
-    itemId: use ? String(answer.id) : anchor ? sourceItemId : undefined, evidenceIds };
+  const selected = sourceItemId ? store.getItem(sourceItemId) : undefined;
+  const anchor = selected?.sessionId === session.id ? selected : undefined;
+  // An isolated answer has no native agent turn. Its own bound project can differ from the chat's default project.
+  const noticeAnswer = (row?: SessionItem) => row?.type === "notice" && row.id.startsWith("bot-dialogue:") &&
+    row.sessionId === session.id && !session.archivedAt && session.writer === "workbench" && row.botConversation?.kind === "answer" &&
+    row.botConversation.workspaceId === workspaceId && row.botConversation.botId === source?.botId &&
+    personalChatContact(store, session.id)?.id === source.botId ? row.botConversation.reply : undefined;
+  const explicit = noticeAnswer(anchor);
+  if (anchor?.type === "notice" && anchor.botConversation && !explicit) return;
+  if (!explicit && session.workspaceId !== workspaceId) return;
+  if (!explicit && source?.originBrief?.workspaceId === workspaceId) return source.originBrief;
+  // Only the selected answer or an explicitly requested adjacent answer belongs to this handoff.
+  // A missing/foreign anchor must not silently fall through to the newest response in the session.
+  const previous = includePreviousAnswer && (!sourceItemId || anchor?.type === "user") && store.db.prepare(
+    "SELECT id FROM items WHERE session_id=? AND seq<? AND (type IN ('agent','user','handoff','compaction','error','tool') OR " +
+    "type='notice' AND (id LIKE 'bot-assignment:%' OR id LIKE 'bot-dialogue:%')) ORDER BY seq DESC LIMIT 1"
+  ).get(session.id, anchor?.seq ?? Number.MAX_SAFE_INTEGER);
+  const item = previous ? store.getItem(String(previous.id)) : anchor;
+  const isolated = explicit ?? noticeAnswer(item);
+  if (isolated && item) return { taskId: session.taskId, workspaceId, sessionId: session.id, goal: excerpt(goal),
+    summary: excerpt(isolated), itemId: item.id, evidenceIds: [] };
+  const answer = item?.type === "agent" && !item.streaming && item.phase !== "commentary" && item.markdown.trim() ? item : undefined;
+  const evidenceIds = answer ? store.db.prepare("SELECT id FROM items WHERE session_id=? AND type='tool' AND seq<? AND seq>COALESCE(" +
+    "(SELECT MAX(seq) FROM items WHERE session_id=? AND type IN ('user','turn','handoff','compaction') AND seq<?),0) ORDER BY seq DESC LIMIT 12")
+    .all(session.id, answer.seq, session.id, answer.seq).map(row => String(row.id)) : [];
+  return { taskId: session.taskId, workspaceId, sessionId: session.id, goal: excerpt(goal), summary: answer ? excerpt(answer.markdown) : "",
+    itemId: answer?.id ?? anchor?.id, evidenceIds };
 }
 
 export function freezeBrief(store: Store, task: Task, origin: TaskOrigin | undefined, conditions: string[] = [], runtimeChecks: readonly string[] = []) {
@@ -36,15 +56,21 @@ export function freezeBrief(store: Store, task: Task, origin: TaskOrigin | undef
   if (!store.getKv(key)) store.setKv(key, JSON.stringify({ originBrief, requiredChecks: requiredChecks.length ? requiredChecks : undefined }));
 }
 
-export function repairChecks(text: string, origin?: TaskOrigin, release = false) {
-  if (!release && !/^(?:请|负责|排查并)?\s*(?:修复|修好|排障|fix\b)/i.test(text) && !(origin?.summary && /修复|修好|排障|fix\b/i.test(text))) return [];
-  const archive = /tar\.exe|Invalid empty pathname|解压|解包/i.test([text, origin?.summary, origin?.goal].join(" "));
-  const symptom = origin?.summary.split(/\r?\n/).find(line => /失败|无法|报错|异常|error|failed|EPERM/i.test(line))?.trim().slice(0, 180);
+export type RepairContract = "repair" | "archive-repair";
+const rerun = "用修改后的正式入口重跑原失败场景，提供命令和实际结果";
+const regression = "提供原故障的回归验证结果";
+const archiveRegression = "核对归档内全部文件路径与内容一致，并验证中文路径回归用例";
+const legacyRuntime = new Set([rerun, regression, archiveRegression]);
+
+export function repairChecks(contract: RepairContract | undefined, origin?: TaskOrigin): string[] {
+  if (contract === undefined) return [];
+  if (contract !== "repair" && contract !== "archive-repair") throw new HostError("bad_request", "不支持的修复验收类型。");
+  const context = origin?.summary && excerpt(origin.summary).replace(/\s+/g, " ").slice(0, 180);
   return [
-    "说明原始失败场景和复现证据，注明原版本及报错" + (symptom ? "（原记录摘录 " + symptom + "）" : ""),
+    "说明原始失败场景和复现证据，注明原版本及报错" + (context ? "（原记录摘录 " + context + "）" : ""),
     "说明正式代码修改及验证版本，临时绕过不能算修复",
-    "用修改后的正式入口重跑原失败场景，提供命令和实际结果",
-    ...(archive ? ["核对归档内全部文件路径与内容一致，并验证中文路径回归用例"] : ["提供原故障的回归验证结果"]),
+    rerun,
+    contract === "archive-repair" ? archiveRegression : regression,
   ];
 }
 
@@ -71,7 +97,7 @@ export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accep
       throw new HostError("conflict", "只读核对不能替代共享实测：" + row.criterion);
     // Old repair cards predate the runtime flag. Only allow exact known runtime conditions there.
     const deferred = sharedRuntime && !!check.deferTo && check.status === "unverified" &&
-      (row.runtime || repairChecks("fix").slice(2).includes(row.criterion));
+      (row.runtime || row.runtime === undefined && legacyRuntime.has(row.criterion));
     // A gap report is still available for static checks. It cannot count as verified.
     const manual = readOnlyOrder && !row.runtime && check.status === "needs-human";
     if (accepting && check.status !== "verified" && !deferred && !manual) throw new HostError("conflict", "必须验收项尚未验证，请退回补证：" + row.criterion);

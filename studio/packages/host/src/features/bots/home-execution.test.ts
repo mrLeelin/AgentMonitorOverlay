@@ -1,51 +1,33 @@
-import { botTaskExecution, type Workspace } from "@amo-studio/protocol";
-import { describe, expect, it } from "vitest";
-import { homeIntent } from "./home-intent.js";
+import type { StudioBot, Workspace } from "@amo-studio/protocol";
+import { expect, it, vi } from "vitest";
+import { resolveConversation, type HomeContext } from "./home-conversation.js";
 
-describe("single-bot task execution", () => {
-  it.each([
-    ["你自己开发一套完整的商城系统", "execute"],
-    ["独立实现完整的商城系统", "execute"],
-    ["开发完整的商城系统，你自己做", "execute"],
-    ["请帮我开发完整的商城系统", "lead"],
-    ["帮我开发一个商城系统", "lead"],
-    ["你自己做，开发一个商城系统", "execute"],
-    ["开发一个商城系统，这个你自己做", "execute"],
-    ["我想让你自己开发一个商城系统", "execute"],
-    ["帮我开发一个商城系统，不要找其他机器人", "execute"],
-    ["帮我修改购物车，这次你来带队", "lead"],
-    ["你带队，把这个功能做完", "lead"],
-    ["你带队，把这个功能做好", "lead"],
-    ["帮我修复订单，你来带队", "lead"],
-    ["修改「你来带队」按钮", "execute"],
-    ["更新文档，示例为「修复订单，你来带队」", "execute"],
-    ["修改商城系统中的支付按钮", "execute"],
-    ["请制作独立测试报告", "execute"],
-  ])("matches the manual task route for %s", (text, kind) => {
-    expect(botTaskExecution(text)).toBe(kind);
-    expect(homeIntent(text).kind).toBe(kind);
-  });
+const bot={id:"b",name:"小禾",purpose:"统一测试"} as StudioBot;
+const project={id:"demo",name:"样例"} as Workspace;
+const context:HomeContext={bot,project,projects:[project],jobs:[],rounds:[],stamp:"stable"};
+const draft={sessionId:"chat",operationId:"op",text:"这次照我们商量的来。"};
 
-  it("respects explicit instructions after the project", () => {
-    const project = { id: "ws-shop", name: "Shop" } as Workspace;
-    for (const text of ["在 Shop 项目请你自己开发一套完整的商城系统", "在 Shop 项目请你来带队完成商城", "@ws-shop 你来带队完成商城", "在 @Shop 项目你负责带队完成商城"]) {
-      expect(botTaskExecution(text, project)).toBe(homeIntent(text, project).kind);
-    }
-    expect(homeIntent("在 Shop 项目请你自己开发一套完整的商城系统", project).kind).toBe("execute");
-    expect(homeIntent("在 Shop 项目请你来带队完成商城", project).kind).toBe("lead");
-  });
+it.each(["lead","execute"] as const)("accepts the model's chosen %s role and checkout for the same request",async kind=>{
+  for (const changesAllowed of [true,false]) for (const useWorktree of [true,false]) {
+    const decision={action:"assign",title:"检查发布版本",kind,changesAllowed,useWorktree};
+    const ask=vi.fn().mockResolvedValue(JSON.stringify(decision));
+    expect(await resolveConversation(context,draft,ask)).toMatchObject({choice:{kind,changesAllowed,useWorktree,title:decision.title}});
+    expect(ask).toHaveBeenCalledOnce();
+  }
+});
 
-  it("does not treat the person's own part as a restriction on the bot", () => {
-    expect(botTaskExecution("你负责带队，独立完成的部分交给我")).toBe("lead");
-  });
+it.each(["not-json",'{"action":"assign","changesAllowed":true}','{"action":"assign","kind":"commit","changesAllowed":false}',
+  '{"action":"assign","kind":"execute","changesAllowed":true,"member":2}','{"action":"assign","kind":"execute","changesAllowed":true,"workspaceId":"elsewhere"}'])
+("never falls back to a keyword-based task on an invalid choice %s",async response=>{
+  const ask=vi.fn().mockResolvedValue(response);
+  expect(await resolveConversation(context,{...draft,text:"请带队修复订单，转为任务"},ask)).toBeUndefined();
+  expect(ask).toHaveBeenCalledOnce();
+});
 
-  it("uses the same task defaults for manual creation", () => {
-    expect(botTaskExecution("修复购物车")).toBe("execute");
-    expect(botTaskExecution("修复购物车，这个你自己做")).toBe("execute");
-    expect(botTaskExecution("在 Shop 项目你独立实现商城系统", { name: "Shop", id: "ws-shop" })).toBe("execute");
-  });
-
-  it.each(["你带队，先讨论方案", "你带队，修复订单吗", "你带队，别开工", "你自己开发完整的商城系统，只讨论", "你带队，看看进展", "你自己做"])("does not authorize work for %s", text => {
-    expect(homeIntent(text)).toEqual({ kind: "chat" });
-  });
+it("rejects unseen, obsolete and cross-project references before transferring material",async()=>{
+  const ask=vi.fn().mockResolvedValue('{"action":"delegate","round":1,"kind":"execute","changesAllowed":true}');
+  await expect(resolveConversation(context,draft,ask)).rejects.toThrow("核对完整对话");
+  const rounds=[{id:"x",workspaceId:"other",question:"另一份需求",answer:"仅供参考",clarification:true,attachments:["photo"]}];
+  await expect(resolveConversation({...context,rounds},draft,ask)).rejects.toThrow("核对完整对话");
+  await expect(resolveConversation(context,draft,async()=>'{"action":"append","job":1,"changesAllowed":true}')).rejects.toThrow("当前聊天");
 });

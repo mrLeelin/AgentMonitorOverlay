@@ -1,8 +1,27 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { Session, Task, Workspace } from "@amo-studio/protocol";
+import type { Session, Task, TaskResult, Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { recordedWorktrees, worktreePathKey } from "../checkout/registry.js";
+
+/** Explicit local links and inline file references in the submitted record. Never fetch a URL or discover files from prose. */
+export function deliveryLinks(result:TaskResult) {
+  const refs=new Map<string,{path:string;image:boolean}>();
+  const fields=[result.summary,result.verification,result.deliveryBody,...(result.acceptanceChecks??[]).map(c=>c.detail)];
+  for (const field of fields) {
+    if (!field) continue;
+    for (const match of field.matchAll(/\[[^\]\r\n]*\]\(([^)\r\n]+)\)|\x60([^\x60\r\n]+)\x60/gu)) {
+      const value=(match[1]??match[2]!).replace(/^<|>$/g,"").split(/[?#]/)[0]!;
+      let raw=value;
+      try { raw=decodeURIComponent(value); } catch { /* A malformed URL can still be a literal local filename. */ }
+      const path=raw.replace(/^file:\/\/\/(?=[a-z]:)/iu,"").replace(/^\/(?=[a-z]:[\\/])/iu,"");
+      if (!/\.(png|jpe?g|webp|gif|md|markdown|html?)$/i.test(path)) continue;
+      refs.set(path,{path,image:/\.(png|jpe?g|webp|gif)$/i.test(path)});
+      if (refs.size>24) return [...refs.values()];
+    }
+  }
+  return [...refs.values()];
+}
 
 export function insideOutcomeRoot(root: string, full: string) {
   const path = relative(root, full);

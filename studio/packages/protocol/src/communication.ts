@@ -16,7 +16,7 @@ export interface CommunicationInput {
   /** Original business message only if a reference replaced part of it. */
   original?: string;
   /** Display fields from the reviewed report. Never inferred from pasted message text. */
-  deliveryReturn?: { version: number; by: "user" | "manager"; review: string };
+  deliveryReturn?: { version: number; by: "user" | "manager" | "chat"; review: string };
   sender?: Id;
   before: number;
   projected: number;

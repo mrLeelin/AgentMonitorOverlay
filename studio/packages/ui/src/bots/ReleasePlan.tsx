@@ -66,9 +66,6 @@ export function useChatCollaboration(directory:LeadDirectory|undefined,session:S
     } catch(e) {onError?.(e instanceof Error?e.message:String(e));return false;}
     finally {version.current++;setBusy(false);}
   }
-  function command(text:string):Command|undefined {
-    if (active && /^(停止|取消|恢复)协作[。！!]?$/.test(text)) return {action:text.startsWith("恢复")?"retry":"stop",operation:active.operation};
-  }
 
   const cards=new Map<string,ReactNode>();
   const [target,setTarget]=useState<HTMLElement|null>(null);
@@ -109,7 +106,7 @@ export function useChatCollaboration(directory:LeadDirectory|undefined,session:S
       {status.steps.length>1 && <span>已验收 {status.count}/{status.steps.length}</span>}
     </button>
   </div>;
-  return {send,command,busy,cards:session?cards:undefined,jumpBar};
+  return {cards:session?cards:undefined,jumpBar};
 }
 
 const icons={queued:Clock3,waiting:Hourglass,running:LoaderCircle,review:CirclePause,done:CircleCheck,blocked:CircleAlert,stopped:CircleStop};

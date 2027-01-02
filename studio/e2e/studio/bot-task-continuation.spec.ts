@@ -1,16 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 import { Store } from "../../packages/host/dist/store/store.js";
-import type { Session, TaskResult } from "@amo-studio/protocol";
+import type { BotWorkStartReceipt, Session, TaskResult } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { createBot, firstSession, items, project, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { composerModel } from "../support/bot-composer.js";
 
-async function start(studio: Studio, title: string, text: string) {
+async function start(studio: Studio, title: string, text: string, readOnly = false) {
   const ws = await project(studio, "SuperCards");
   const bot = await createBot(studio, ws, "项目助理");
   const home = await studio.api<Session>("POST", "/api/bots/" + bot.id + "/home", {});
   const { taskId } = await studio.api<{ taskId: string }>("POST", "/api/bots/" + bot.id + "/work/start",
-    { operationId: "direct", workspaceId: ws.id, sessionId: home.id, title, text });
+    { operationId: "direct", workspaceId: ws.id, sessionId: home.id, title, text, readOnly });
   const worker = await firstSession(studio, taskId);
   await studio.page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
   return { worker, taskId, bot, home };
@@ -120,17 +121,25 @@ test("continuing a delivery opens its current submitting session even when anoth
   } finally { await studio.close(); }
 });
 
-test("reopens the delivered version from its quoted title and retains the prior delivery", async () => {
-  const studio = await launchStudio({ taskSidebar: false });
+test("reopening a formally accepted version requires confirmation and retains the prior delivery", async () => {
+  const title = "整理一份项目目录结构说明，仅读取文件";
+  const first = "刚才的目录结构说明，再补充一下每个目录的具体用途，仅读取文件。";
+  const text = "继续之前的「" + title + "」任务，补充每个目录的具体用途。";
+  const decisions: string[] = [];
+  const studio = await launchStudio({ taskSidebar: false, mockScript: composerModel(({ 本人, 近期交办 }) => {
+    decisions.push(本人);
+    return { action: "append", job: 近期交办.find(job => job.标题 === title)?.编号, changesAllowed: false, evidence: 本人 };
+  }) });
   const { page, app } = studio;
   try {
-    const title = "整理一份项目目录结构说明，仅读取文件";
-    const { worker, taskId } = await start(studio, title, title);
+    const { worker, taskId, bot } = await start(studio, title, title, true);
+    await studio.api("PATCH", "/api/tasks/" + taskId + "/workflow/delivery-mode", { mode: "strict" });
     await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === worker.id)?.status).toBe("idle");
     const result = await studio.api<TaskResult>("POST", "/api/tasks/" + taskId + "/workflow/submit", {
       sessionId: worker.id, summary: "目录用途一览", verification: "已核对项目根目录。",
       acceptanceChecks: [{ criterion: "目录", status: "verified", detail: "已列出目录。" }],
     });
+    await studio.api("POST", "/api/tasks/" + taskId + "/workflow/user-review", { resultId: result.id, accept: true, review: "逐项核对目录后验收。" });
     await expect.poll(async () => (await snapshot(studio)).tasks.find(t => t.id === taskId)?.column).toBe("done");
     const inbox = page.getByTestId("delivery-inbox-trigger");
     await expect(inbox).toHaveAttribute("data-tone", "new");
@@ -148,20 +157,38 @@ test("reopens the delivered version from its quoted title and retains the prior 
     await page.keyboard.press("Escape");
     await expect(inbox).toHaveAttribute("data-tone", "seen");
     const input = page.getByRole("textbox", { name: "输入消息", exact: true });
-    await input.fill("刚才的目录结构说明，再补充一下每个目录的具体用途，仅读取文件。");
+    const endpoint = "/api/bots/" + bot.id + "/home-work/dispatch";
+    const sent: { body: Record<string, unknown>; status: number }[] = [];
+    await page.route("**" + endpoint, async route => {
+      const body = route.request().postDataJSON();
+      const response = await route.fetch();
+      sent.push({ body, status: response.status() });
+      // Lose only the HTTP response. The confirmation dialog must recover the committed operation's receipt.
+      await route.abort();
+    });
+    await input.fill(first);
     await input.press("Enter");
     const modal = page.locator(".bot-home-work-dialog");
     await expect(modal.locator(".bot-home-targets button")).toContainText(title);
     await modal.getByText("取消", { exact: true }).click();
-    const text = "继续之前的「" + title + "」任务，补充每个目录的具体用途。";
+    await expect(input).toHaveText(first);
+    expect((await snapshot(studio)).tasks.find(t => t.id === taskId)?.column).toBe("done");
     await input.fill(text);
     await input.press("Enter");
     await expect(modal.locator(".bot-home-targets button").filter({ hasText: title })).toHaveAttribute("aria-pressed","true");
     await expect(modal.getByRole("searchbox")).toHaveCount(0);
+    expect(sent).toHaveLength(0);
     await screenshot(app, "studio", "rc-1230/reopen", page);
     await modal.getByText("确认重开并发送").click();
-    await expect(modal).toHaveCount(0);
+    await expect.poll(() => sent.map(entry => entry.status)).toEqual([200]);
+    const body = sent[0]!.body;
+    expect(body).toMatchObject({ action: "append", taskId, reopenResultId: result.id, confirm: true, text });
+    await expect(modal).toHaveCount(0, { timeout: 15_000 });
+    await expect(input).toHaveText("");
+    expect(await studio.api<BotWorkStartReceipt>("POST", endpoint, body)).toMatchObject({ taskId, repeated: true });
+    expect(decisions).toEqual([first, text]);
     await expect.poll(async () => (await items(studio, worker.id)).filter(i => i.type === "user" && i.text.includes(text)).length).toBe(1);
+    expect((await items(studio, worker.id)).some(i => i.type === "user" && i.text.includes(first))).toBe(false);
     await expect(page.locator(".turn-work-card")).toContainText("补充每个目录的具体用途");
     await expect(page.getByTestId("delivery-chat-history")).toHaveCount(1);
     expect(result.taskId).toBe(taskId);

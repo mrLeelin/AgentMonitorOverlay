@@ -26,7 +26,10 @@ export interface MentionGroup {
 }
 
 /** A reference or AMO action that keeps "@name" in the text and adds its details to the message. */
-export type MentionPick =
+export type MentionBinding = { at: number; key: string; recalled?: true };
+export type MentionOffsets = ReadonlyMap<string, number>;
+export type MentionInsertion = { at: number; text: string; offsets: MentionOffsets };
+export type MentionPick = (
   | { kind: "team"; id: string; botIds: string[] }
   | { kind: "topic"; id: string }
   | { kind: "task"; id: string }
@@ -34,7 +37,75 @@ export type MentionPick =
   | { kind: "session"; id: string; taskId: string | null }
   | { kind: "project"; id: string; path: string }
   | { kind: "routing"; id: string }
-  | { kind: "commit"; push: boolean };
+  | { kind: "commit"; push: boolean }) & { binding?: MentionBinding };
+
+/** A recipient or action belongs to the selected chip, never to another copy of its visible text. */
+export const needsBinding = (p: MentionPick) => p.kind === "bot" || p.kind === "commit" || p.kind === "team";
+export function mentionAtOffset(text: string, name: string, at: number) {
+  return Number.isSafeInteger(at) && at >= 0 && !!name && text.startsWith("@" + name, at) &&
+    !/^[\p{L}\p{M}\p{N}_]/u.test(text.slice(at + name.length + 1));
+}
+export function boundMention(text: string, name: string, pick: MentionPick) {
+  const bound = pick.binding;
+  return !!bound && typeof bound.key === "string" && !!bound.key && mentionAtOffset(text, name, bound.at);
+}
+export function mentionPosition(text: string, name: string) {
+  const token = "@" + name;
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + token.length))
+    if (mentionAtOffset(text, name, at)) return at;
+  return -1;
+}
+export function bindMention(pick: MentionPick, at: number, recalled = false): MentionPick {
+  return { ...pick, binding: { at, key: crypto.randomUUID(), ...(recalled && { recalled: true as const }) } };
+}
+
+export function mentionOffsets(picks: ReadonlyMap<string, MentionPick>) {
+  const out = new Map<string, number>();
+  for (const [name, pick] of picks) if (pick.binding) out.set(name, pick.binding.at);
+  return out;
+}
+
+/** Shift intact chips through a known edit. Pasted text and undo snapshots contain no authority. */
+export function moveMentions(offsets: MentionOffsets, start: number, end: number, inserted: number) {
+  const out = new Map<string, number>();
+  for (const [name, at] of offsets) {
+    if (end <= at) out.set(name, at + inserted - (end - start));
+    else if (start >= at + name.length + 1) out.set(name, at);
+  }
+  return out;
+}
+
+export function retainedMentions(before: string, after: string, offsets: MentionOffsets) {
+  let prefix = 0, suffix = 0;
+  const length = Math.min(before.length, after.length);
+  while (prefix < length && before[prefix] === after[prefix]) prefix++;
+  while (suffix < length - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
+  return moveMentions(offsets, prefix, before.length - suffix, after.length - prefix - suffix);
+}
+
+export function editedPicks(before: string, after: string, picks: ReadonlyMap<string, MentionPick>, kept?: MentionOffsets) {
+  const out = new Map<string, MentionPick>();
+  for (const [name, pick] of picks) {
+    if (needsBinding(pick)) {
+      if (!boundMention(before, name, pick)) continue;
+      const at = kept ? kept.get(name) : pick.binding!.at;
+      if (at === undefined || !mentionAtOffset(after, name, at)) continue;
+      out.set(name, pick.binding!.at === at ? pick : { ...pick, binding: { ...pick.binding!, at } });
+    } else if (mentionPosition(after, name) >= 0) out.set(name, pick);
+  }
+  return out;
+}
+
+/** Restore the previous choice for inspection only. A recalled line is not permission to resend it. */
+export function recalledPicks(text: string, picks: ReadonlyMap<string, MentionPick>) {
+  const out = new Map<string, MentionPick>();
+  for (const [name, pick] of picks) {
+    if (!needsBinding(pick)) { out.set(name, pick); continue; }
+    const at = pick.binding ? pick.binding.at : mentionPosition(text, name);
+    if (mentionAtOffset(text, name, at)) out.set(name, bindMention(pick, at, true));
+  }
+  return out;
+}
 
 /** 快速提交 (10-26): the one name in the text; whether it pushes too was confirmed in its dialog. */
 export const QUICK_COMMIT = "快速提交";
@@ -164,7 +235,8 @@ export function mentionGroups(input: {
 export function withMentionRefs(message: string, picked: ReadonlyMap<string, MentionPick>): string {
   // Named in full: 「@快速提交吧」 does not also name 「快速提交」.
   const named = new Set(mentionSpans(message, [...picked.keys()]).flatMap((part) => (part.mention ? [part.text.slice(1)] : [])));
-  const refs = [...picked.entries()].filter(([name]) => named.has(name));
+  const refs = [...picked.entries()].filter(([name, pick]) => named.has(name) &&
+    (!needsBinding(pick) || boundMention(message, name, pick) && !pick.binding?.recalled));
   const topics = refs.flatMap(([name, p]) => p.kind === "topic" ? [`- @${name}：AMO 专题 ${p.id}`] : []);
   const projects = refs.flatMap(([name, p]) => (p.kind === "project" ? [`- @${name}：AMO 项目 ${p.id}，文件夹 ${p.path}（可以用 AMO 的 project_context 查看）`] : []));
   const tasks = refs.flatMap(([name, p]) => (p.kind === "task" ? [`- @${name}：AMO 任务 ${p.id}（可用当前会话的 AMO 任务查询工具查看）`] : []));
@@ -217,7 +289,7 @@ export function mentionSpans(text: string, names: readonly string[]): Array<{ te
   const out: Array<{ text: string; mention: boolean }> = [];
   let plain = "";
   for (let i = 0; i < text.length; ) {
-    const hit = text[i] === "@" ? tokens.find((t) => text.startsWith(t, i)) : undefined;
+    const hit = text[i] === "@" ? tokens.find(t => mentionAtOffset(text, t.slice(1), i)) : undefined;
     if (!hit) {
       plain += text[i++];
       continue;

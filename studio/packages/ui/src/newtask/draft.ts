@@ -112,7 +112,9 @@ function cleanRefs(refs: object): Record<string, MentionPick> {
   const out: Record<string, MentionPick> = {};
   for (const [name, p] of Object.entries(refs) as Array<[string, Partial<MentionPick> | null]>) {
     if (!p || typeof p !== "object" || !("id" in p) || typeof p.id !== "string") continue;
-    if (p.kind === "routing") out[name] = { kind: "routing", id: p.id };
+    if (p.kind === "bot" && p.binding && typeof p.binding.key === "string" && Number.isSafeInteger(p.binding.at))
+      out[name] = { kind: "bot", id: p.id, binding: p.binding };
+    else if (p.kind === "routing") out[name] = { kind: "routing", id: p.id };
     else if (p.kind === "task") out[name] = { kind: "task", id: p.id };
     else if (p.kind === "topic") out[name] = { kind: "topic", id: p.id };
     else if (p.kind === "session") out[name] = { kind: "session", id: p.id, taskId: typeof p.taskId === "string" ? p.taskId : null };

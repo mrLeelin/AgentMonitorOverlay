@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { listenInStudioRange } from "./ports.js";
-import { MOCK_ASK_QUESTIONS, MOCK_MARKDOWN, MOCK_PLAN } from "./mock-model.js";
+import { MOCK_ASK_QUESTIONS, MOCK_MARKDOWN, MOCK_PLAN, mockPersonalDecision } from "./mock-model.js";
 
 // Local stand-in for the Anthropic Messages API, used as ANTHROPIC_BASE_URL so the Claude Agent SDK (and the Claude
 // Code CLI it runs) can be exercised end to end without spending model budget. Same directives as the Responses mock.
@@ -98,6 +98,8 @@ export type ClaudeMockScript = (req: ClaudeMockRequest) => ClaudeMockReply;
  * Tool calls are only made when the request offers that tool, so side requests always get text.
  */
 export const defaultClaudeScript: ClaudeMockScript = (req) => {
+  const decision = mockPersonalDecision(req.lastUserText);
+  if (decision) return decision;
   // Goal's Stop evaluator is a separate structured request, not a normal assistant reply. Keep it local and bounded.
   const output = req.body.output_config as { format?: { schema?: { properties?: Record<string, unknown> } } } | undefined;
   if (!req.tools.length && output?.format?.schema?.properties?.ok && output.format.schema.properties.reason && req.lastUserText.startsWith("Based on the conversation transcript above, has the following stopping condition been satisfied?")) {

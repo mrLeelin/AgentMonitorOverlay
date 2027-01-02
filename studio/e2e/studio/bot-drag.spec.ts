@@ -2,7 +2,7 @@ import { expect, test, type Locator } from "@playwright/test";
 import type { BotRequest } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("drag bots to join a task or address separate instructions", async () => {
+test("drag bots to join a task or pass one complete request to the selected recipients", async () => {
   const studio = await launchStudio({ taskSidebar: false });
   const { page, app } = studio;
   try {
@@ -71,10 +71,34 @@ test("drag bots to join a task or address separate instructions", async () => {
     await page.keyboard.insertText("检查代码");
     await bot("小紫").dragTo(input);
     await page.keyboard.insertText("调整配色");
-    await page.locator(".bot-dispatch summary").click();
+    const review = page.locator(".bot-dispatch");
+    await expect(review).toContainText("由当前 AI 根据整条消息协调");
+    await review.locator("summary").click();
+    await expect(review.locator(".bot-avatar")).toHaveCount(2);
     await screenshot(app, "studio", "bot-drag-chat", page);
+    const delegated = page.waitForRequest("**/api/bot-mentions");
     await input.press("Enter");
-    await expect.poll(async () => (await requests()).map(r => [r.botName, r.text]).sort()).toEqual([["小紫", "检查界面"], ["小紫", "调整配色"], ["阿橙", "检查代码"]].sort());
+    const body = (await delegated).postDataJSON();
+    expect(body.text).toMatch(/@阿橙\s*检查代码\s*@小紫\s*调整配色/);
+    expect(body.recipients).toHaveLength(2);
+    await expect(input).toHaveText("");
+    expect(await requests()).toHaveLength(1);
+
+    // Only the explicit recipient setting can switch to sending the full text to each bot.
+    await bot("阿橙").dragTo(input);
+    await page.keyboard.insertText("检查代码");
+    await bot("小紫").dragTo(input);
+    await page.keyboard.insertText("调整配色。先讨论，不开单。");
+    await input.locator(".bot-mention-chip").first().click();
+    await page.getByRole("checkbox", { name: "由当前 AI 转交" }).uncheck();
+    await page.keyboard.press("Escape");
+    await expect(review).toContainText("每位收件人都会收到完整消息");
+    await input.press("Enter");
+    await expect.poll(requests).toHaveLength(3);
+    const direct = (await requests()).filter(row => row.text !== "检查界面");
+    expect(direct.map(row => row.botName).sort()).toEqual(["小紫", "阿橙"].sort());
+    for (const row of direct) expect(row.text).toMatch(/@阿橙\s*检查代码\s*@小紫\s*调整配色。先讨论，不开单。/);
+    await expect(input).toHaveText("");
     await panel.getByRole("button", { name: "＋ 添加" }).click();
     await panel.getByRole("button", { name: "添加小紫" }).dragTo(input);
     await expect(input.locator(".bot-mention-chip")).toHaveText("小紫");

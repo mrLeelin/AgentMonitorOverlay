@@ -2,7 +2,7 @@ export const CHECK_TRIGGERS = { delivery: "新版本交付", screen: "界面改�
 export const CHECK_MODES = { remind: "仅提醒", analyze: "自动分析", propose: "生成待确认方案", execute: "授权执行" } as const;
 export type CheckTrigger = keyof typeof CHECK_TRIGGERS;
 export type CheckMode = keyof typeof CHECK_MODES;
-export type CheckRule = { trigger: CheckTrigger; mode: CheckMode; instruction?: string; enabled: boolean };
+export type CheckRule = { trigger: CheckTrigger; mode: CheckMode; instruction?: string; readOnly?: boolean; enabled: boolean; screenModel?: true };
 export interface CheckLine {
   title: string; detail: string; state: "通过" | "有问题" | "未验证";
   supplement?: { reason?: string; image?: string; description?: string };

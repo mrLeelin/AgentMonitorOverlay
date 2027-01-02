@@ -3,10 +3,21 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StudioBot, Workspace } from "@amo-studio/protocol";
 import { firstSession, project, snapshot } from "../support/bot-lead-local.js";
+import { assign, composerModel } from "../support/bot-composer.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 test("bot chat can isolate read-only work or keep the source directory on each launch", async () => {
-  const studio = await launchStudio();
+  const reviewFolder = "在 SuperCards 项目里，整理一份项目目录结构说明，仅读取文件。";
+  const startup = "请整理启动流程，仅读取文件。";
+  const inventory = "请在独立工作树里整理工程清单，仅读取文件。";
+  const team = "你带队审查对决入场动画，仅读取文件。";
+  const decisions = new Map([
+    [reviewFolder, assign(reviewFolder, "项目目录结构说明", { changesAllowed: false, useWorktree: false })],
+    [startup, assign(startup, "整理启动流程", { changesAllowed: false, useWorktree: false })],
+    [inventory, assign(inventory, "整理工程清单", { changesAllowed: false, useWorktree: true })],
+    [team, assign(team, "审查对决入场动画", { kind: "lead", changesAllowed: false, useWorktree: false })],
+  ]);
+  const studio = await launchStudio({ mockScript: composerModel(({ 本人 }) => decisions.get(本人) ?? { action: "chat" }) });
   try {
     const { page, app } = studio;
     const ws = await project(studio, "SuperCards");
@@ -30,23 +41,23 @@ test("bot chat can isolate read-only work or keep the source directory on each l
       expect(dir !== ws.path).toBe(isolated);
       expect(readFileSync(join(dir, "sample.txt"), "utf8").trim().replaceAll("\r\n", "\n")).toBe(isolated ? "lark\ntern" : "本地未提交");
     };
-    await send("在 SuperCards 项目里，整理一份项目目录结构说明，仅读取文件。");
+    await send(reviewFolder);
     await expect(tree).not.toBeChecked();
     await tree.check();
     await expect(dialog).toContainText("不包含未提交改动");
     await expect(dialog).toContainText("只读审查");
     await screenshot(app, "studio", "bot-home-isolated", page);
     await verify(1, "目录结构", true);
-    await send("请整理启动流程，仅读取文件。");
+    await send(startup);
     await expect(tree).not.toBeChecked();
     await verify(2, "启动流程", false);
-    await input.fill("请整理工程清单，仅读取文件。");
-    await page.getByRole("button", { name: "更改工作目录" }).click();
-    await tree.check();
+    await send(inventory);
     await expect(tree).toBeChecked();
+    await tree.uncheck();
+    await expect(dialog).toContainText("包含当前未提交的改动");
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
-    await expect(input).toHaveText("请整理工程清单，仅读取文件。");
-    await send("你带队审查对决入场动画，仅读取文件。");
+    await expect(input).toHaveText(inventory);
+    await send(team);
     await expect(tree).not.toBeChecked();
     await tree.check();
     await expect(dialog).toContainText("不包含未提交改动");
@@ -57,7 +68,23 @@ test("bot chat can isolate read-only work or keep the source directory on each l
 
 test("bot home remembers independent work and leadership separately and reuses the original card", async () => {
   test.setTimeout(150_000);
-  const studio = await launchStudio();
+  const denied = "在PrivateDesk项目修复支付按钮";
+  const check = "在GuideBook项目排查目录缺页";
+  const decisions = new Map([
+    ["请修复登录按钮", assign("请修复登录按钮", "修复登录按钮")],
+    ["请修复结算图标", assign("请修复结算图标", "修复结算图标")],
+    ["请修复商品详情页", assign("请修复商品详情页", "修复商品详情页")],
+    ["请开发一套完整的商城系统", assign("请开发一套完整的商城系统", "开发一套完整的商城系统", { kind: "lead" })],
+    ["请开发一套完整的仓储系统", assign("请开发一套完整的仓储系统", "开发一套完整的仓储系统", { kind: "lead" })],
+    ["请开发一套完整的物流系统", assign("请开发一套完整的物流系统", "开发一套完整的物流系统", { kind: "lead" })],
+  ]);
+  let visibleProjects: string[] = [];
+  const studio = await launchStudio({ mockScript: composerModel(({ 本人, 可用项目 }) => {
+    visibleProjects = 可用项目.map(p => p.名称);
+    if (本人 === denied) return assign(本人, "修复支付按钮", { project: 999 });
+    if (本人 === check) return assign(本人, "排查目录缺页", { project: 可用项目.find(p => p.名称 === "GuideBook")?.编号, changesAllowed: false });
+    return decisions.get(本人) ?? { action: "chat" };
+  }) });
   try {
     const { page, app } = studio;
     const shop = await project(studio, "ShopStudio");
@@ -126,21 +153,19 @@ test("bot home remembers independent work and leadership separately and reuses t
       if (!lead) expect(session.options.executionMode).toBe(ws === docs ? "read-only" : "standard");
       return card;
     };
-    const auto = async (text: string, action: string, scope: string) => {
+    const auto = async (text: string, lead: boolean) => {
       await input.fill(text);
-      await expect(hint).toContainText(shop.name);
-      await expect(hint).toContainText(action);
-      await expect(hint).toContainText(scope);
-      await shot(action.includes("带队") ? "lead-remembered" : "execute-remembered");
+      await expect(hint).toHaveCount(0);
       await input.press("Enter");
       await expect(input).toHaveText("");
       await expect(prompt).toHaveCount(0);
+      await shot(lead ? "lead-remembered" : "execute-remembered");
     };
 
     const avatar = await open(alice);
-    const denied = "在PrivateDesk项目修复支付按钮";
     await send(denied);
     await expect(prompt).toContainText("超出工作范围");
+    expect(visibleProjects).not.toContain("PrivateDesk");
     await expect(prompt.getByRole("button", { name: /创建并开始/ })).toHaveCount(0);
     await shot("outside-scope");
     await cancel(denied, 0);
@@ -167,10 +192,9 @@ test("bot home remembers independent work and leadership separately and reuses t
     await expect(page.getByTestId("task-title")).toContainText(original.title);
     expect((await cards()).map(t => t.id)).toEqual([original.id]);
     await open(alice);
-    await auto("请修复结算图标", "发送后创建任务，由它独立执行", "需要审批");
+    await auto("请修复结算图标", false);
     await created(2, shop, false, "修复结算图标");
 
-    const check = "在GuideBook项目排查目录缺页";
     await send(check);
     await identity(alice, avatar, "高", docs, check);
     await expect(prompt).toContainText("只读");
@@ -190,7 +214,7 @@ test("bot home remembers independent work and leadership separately and reuses t
     await input.press("Enter");
     await confirm(true);
     await created(4, shop, true, "开发一套完整的商城系统");
-    await auto("请开发一套完整的仓储系统", "发送后创建任务，由它带队分工", "主控只负责管理与验收");
+    await auto("请开发一套完整的仓储系统", true);
     await created(5, shop, true, "开发一套完整的仓储系统");
 
     const other = await open(bob);
@@ -220,9 +244,7 @@ test("bot home remembers independent work and leadership separately and reuses t
     await revoke(shop, "独立开工").click();
     await expect(revoke(shop, "独立开工")).toHaveCount(0);
     await close();
-    await input.fill("请开发一套完整的配送系统");
-    await expect(hint).toContainText("发送后创建任务，由它带队分工");
-    await input.fill("");
+    expect(await grants(alice)).toContainEqual({ workspaceId: shop.id, kind: "lead" });
     await scope();
     await expect(revoke(docs, "独立开工")).toBeVisible();
     await expect(revoke(shop, "独立开工")).toHaveCount(0);
@@ -230,9 +252,6 @@ test("bot home remembers independent work and leadership separately and reuses t
     await expect(revoke(shop, "带队")).toHaveCount(0);
     expect(await grants(alice)).toEqual([{ workspaceId: docs.id, kind: "execute" }]);
     await close();
-    await input.fill("在GuideBook项目排查章节顺序");
-    await expect(hint).toContainText("GuideBook");
-    await expect(hint).toContainText("只读");
     await send(next);
     await expect(prompt.getByRole("button", { name: "创建并开始" })).toBeVisible();
     await cancel(next, 5);

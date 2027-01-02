@@ -1,6 +1,7 @@
 import type { StudioModules } from "@amo-studio/protocol";
 
-export type KvScope = "global" | "module" | "session" | "task" | "workspace" | "folder" | "token" | "outside" | "profile" | "bot" | "review";
+// Operation receipts use a job or a composite id. They must never be purged as task or session ids.
+export type KvScope = "global" | "operation" | "module" | "session" | "task" | "workspace" | "folder" | "token" | "outside" | "profile" | "bot" | "review";
 
 export interface KvKey {
   /** The whole key, or for a scope other than global the prefix the id is appended to. */

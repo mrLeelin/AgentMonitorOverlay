@@ -75,7 +75,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   tasks: readonly Task[]; sessions: readonly Session[]; nav: BotsNavActions; rail?: boolean;
 }) {
   const bots = useBots(link);
-  const { groups, unread: unreadGroups, manual: unread, clear: clearGroup } = useGroupInbox(link);
+  const { groups, unread: unreadGroups, manual: unread, clear: clearGroup, botDeliveries, markDeliveries } = useGroupInbox(link);
   const botFolders = useBotFolders(link);
   function dropIntoFolder(draggedBotId: string, folderId: string) {
     const dragged = bots.find((b) => b.id === draggedBotId);
@@ -183,19 +183,22 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const rows = bots.map((bot) => {
     const chats = bot.taskId ? byTask.get(bot.taskId) ?? [] : [];
     const home = chats.find((session) => session.id === bot.homeSessionId);
+    const delivery = botDeliveries.find(row => row.id === bot.id);
+    const contact = delivery && chats.find(session => session.id === (delivery.sessionId ?? bot.homeSessionId));
     const updates = detail.workUpdates?.[bot.id] ?? 0;
     const follows = (detail.following?.[bot.id] ?? 0) + (localCounts.get(bot.id) ?? 0);
     const hasNewReply = !!unreadHome(bot);
-    const unreadLabel = hasNewReply ? "有新回复" : updates ? "有未读通知" : "";
+    const unreadLabel = delivery ? "有新交付" : hasNewReply ? "有新回复" : updates ? "有未读通知" : "";
     const statusDetail = statusDetails.get(bot.id) ?? EMPTY_STATUS_DETAIL;
     const work = live ? currentWork(detail.work?.[bot.id]) : undefined;
-    const status = directoryStatus(statusDetail.primary !== "idle" ? statusDetail.primary : hasNewReply ? "unread" : "idle", work);
+    const status = directoryStatus(statusDetail.primary !== "idle" ? statusDetail.primary : delivery || hasNewReply ? "unread" : "idle", work);
     const rawSuggestion = detail.suggestions?.[bot.id];
     const suggestion = rawSuggestion && rawSuggestion.count > 0 ? rawSuggestion : undefined;
     const patrol = chats.find(c => c.status === "running" && detail.patrols?.[c.id]);
     const preview = updates ? `${updates} 条未读通知` : patrol ? `自主巡视 · ${patrol.title}` : follows && !hasNewReply ? `已设 ${follows} 项提醒`
       : extractReplyLines(detail.previews[bot.id] ?? "").lines.join(" ") || bot.purpose;
-    return { bot, home, stamp: chats[0]?.updatedAt ?? "", status, statusDetail, unreadLabel, suggestion, active: bot.enabled && status !== "idle", preview, work };
+    const stamp = chats[0]?.updatedAt ?? "";
+    return { bot, home, contact, stamp: delivery && delivery.createdAt > stamp ? delivery.createdAt : stamp, status, statusDetail, unreadLabel, suggestion, active: bot.enabled && status !== "idle", preview, work };
   });
   const sorted = sort === "manual" ? navOrder(rows, order.ids, [], ({ bot }) => bot.id) : rows.sort((a, b) => {
     const names = byName.compare(a.bot.name, b.bot.name);
@@ -233,7 +236,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   }
 
   function openHome(botId: string) {
-    const home = rows.find(row => row.bot.id === botId)?.home;
+    const row = rows.find(row => row.bot.id === botId);
+    const home = row?.contact ?? row?.home;
     markRead(`bot:${botId}`);
     if (home?.taskId) {
       nav.openChat(home.taskId, home.id, botId, true);
@@ -273,10 +277,12 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     const key = `${entity.kind}:${entity.item.id}`;
     const unseen = entity.kind === "bot" ? unreadHome(entity.item) : null;
     const rename = { label: "重命名", icon: <IconEdit />, disabled: !live, run: () => setEdit({ action: "rename", entity }) };
-    const unreadGroup = entity.kind === "group" && unreadGroups.find(g => g.id === entity.item.id);
-    const mark = { label: unreadGroup || unread.has(key) || unseen ? "标记为已读" : "标记为未读", icon: <BellGlyph />, run: () => {
+    const unreadGroup = entity.kind === "group" ? unreadGroups.find(g => g.id === entity.item.id) : undefined;
+    const newDelivery = entity.kind === "bot" && botDeliveries.some(row => row.id === entity.item.id);
+    const mark = { label: unreadGroup || unread.has(key) || unseen || newDelivery ? "标记为已读" : "标记为未读", icon: <BellGlyph />, run: () => {
+      if (unreadGroup?.deliveryAt || newDelivery) markDeliveries(entity.kind, entity.item.id);
       if (unreadGroup) clearGroup(unreadGroup);
-      else if (unseen) { noteSeen([unseen]); markRead(key); }
+      else if (unseen || newDelivery) { if (unseen) noteSeen([unseen]); markRead(key); }
       else unread.toggle(key);
     } };
     const remove = { label: entity.kind === "group" ? "删除团队…" : "删除 Bot…", icon: <IconTrash />, disabled: !live, danger: true, run: () => setEdit({ action: "delete", entity }) };

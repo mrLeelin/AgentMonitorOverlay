@@ -8,9 +8,11 @@ it("carries a draft's restrictions across models and refuses incompatible channe
   expect(draftPermission("read-only", profiles, "0", "4")).toBe("read-only");
   expect(draftPermission("read-only", profiles, "0", "1")).toBe("plan");
   expect(draftPermission("plan", profiles, "1", "2")).toBeNull();
-  expect(draftPermission("workspace-write", profiles, "0", "3")).toBe("workspace-write");
+  // DSH cannot enforce per-command approvals. A switched draft preserves the narrower available permission.
+  expect(draftPermission("workspace-write", profiles, "0", "3")).toBe("read-only");
   expect(draftPermission("full-auto", profiles, "0", "3")).toBeUndefined();
-  expect(executionChoices(null, "claude", "standard").follow).toBe("仅支持只读");
+  expect(executionChoices(null, "dsh", "standard")).toMatchObject({permission:"read-only",follow:"仅支持只读"});
+  expect(executionChoices(null, "claude", "standard")).toMatchObject({permission:"default",follow:"跟随 · 需要审批"});
   expect(executionChoices(null, "pi", "standard").permission).toBeUndefined();
 });
 

@@ -13,7 +13,7 @@ import { fileToken } from "./inlineResources.js";
 import { BotAvatar, BotGroupAvatar } from "../bots/BotAvatar.js";
 import { UserCheck, UserPlus } from "lucide-react";
 import { mentionPickKind, type RefLinkKind } from "./refKinds.js";
-import { mentionGroups, mentionSpans, QUICK_COMMIT, routingMentions, routingMentionError, withMentionRefs, type MentionGroup, type MentionOption, type MentionPick } from "./mentions.js";
+import { bindMention, boundMention, editedPicks, mentionGroups, mentionOffsets, mentionPosition, mentionSpans, moveMentions, needsBinding, QUICK_COMMIT, retainedMentions, routingMentions, routingMentionError, withMentionRefs, type MentionGroup, type MentionInsertion, type MentionOffsets, type MentionOption, type MentionPick } from "./mentions.js";
 
 /**
  * @ in a session's composer: tasks, sessions of the same project or topic, recently changed files (or, once something
@@ -62,17 +62,31 @@ export function useComposerMentions(input: {
   routingConfig?: Parameters<typeof mentionGroups>[0]["routingConfig"];
   commit?: boolean;
 }) {
-  const { link, text, setText, tasks, sessions, current } = input;
+  const { link, text, tasks, sessions, current } = input;
   const [caret, setCaret] = useState<number | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [ownPicked, setOwnPicked] = useState<ReadonlyMap<string, MentionPick>>(new Map());
-  const picked = input.picks?.value ?? ownPicked;
-  const setPicked = (next: (cur: ReadonlyMap<string, MentionPick>) => ReadonlyMap<string, MentionPick>) => (input.picks ? input.picks.set(next(input.picks.value)) : setOwnPicked(next));
+  const saved = input.picks?.value ?? ownPicked;
+  const picked = editedPicks(text, text, saved);
+  const offsets = mentionOffsets(picked);
+  const setPicked = (next: ReadonlyMap<string, MentionPick>) => input.picks ? input.picks.set(next) : setOwnPicked(next);
+  function setText(next: string, kept?: MentionOffsets, selected?: [string, MentionPick]) {
+    const refs = editedPicks(text, next, picked, kept ?? retainedMentions(text, next, offsets));
+    if (selected) refs.set(...selected);
+    input.setText(next);
+    if (selected || refs.size !== saved.size || [...refs].some(([name, pick]) => saved.get(name) !== pick)) setPicked(refs);
+  }
+  function forMessage(message: string) {
+    if (message === text) return picked;
+    // Sending trims whitespace. Other transformed copies can carry passive references, never independent actions.
+    return editedPicks(text, message, picked, message === text.trim() || message === text.trimStart()
+      ? moveMentions(offsets, 0, text.length - text.trimStart().length, 0) : new Map());
+  }
   const [files, setFiles] = useState<{ workspaceId: string; root: string; files: ProjectFile[] } | null>(null);
   const pins = usePins();
   const mention = caret === null ? null : mentionAt(text, caret);
   // Reopening a trimmed draft puts the caret right after its last tag. Enter should send it, not select it again.
-  const active = mention?.sign === "@" && picked.get(mention.query)?.kind !== "routing" ? mention : null;
+  const active = mention?.sign === "@" && picked.get(mention.query)?.kind !== "routing" && picked.get(mention.query)?.binding?.at !== mention.start ? mention : null;
   const query = active?.query ?? null;
   const draftMode = input.workspaceId !== undefined;
   const workspaceId = draftMode ? (input.workspaceId ?? null) : (current?.workspaceId ?? null);
@@ -169,23 +183,23 @@ export function useComposerMentions(input: {
     }
     const name = option.kind === "team" ? "团队·" + option.name : option.kind === "bot" ? option.name : input.referenceName?.(option) ?? option.name;
     const inserted = `@${name} `;
-    setText(text.slice(0, active.start) + inserted + text.slice(active.end));
-    setCaret(active.start + inserted.length);
     const session = option.kind === "session" ? sessions.find((s) => s.id === option.id) : undefined;
     const project = option.kind === "project" ? projects?.find((w) => w.id === option.id) : undefined;
     const pick: MentionPick =
       option.kind === "team" ? { kind: "team", id: option.id, botIds: option.team!.map(bot => bot.id) } :
       option.kind === "bot" ? botPick(option.id) :
       option.kind === "routing" || option.kind === "task" || option.kind === "topic" ? { kind: option.kind, id: option.id } : project ? { kind: "project", id: project.id, path: project.path } : { kind: "session", id: option.id, taskId: session?.taskId ?? null };
-    setPicked((cur) => new Map(cur).set(name, pick));
+    setText(text.slice(0, active.start) + inserted + text.slice(active.end), moveMentions(offsets, active.start, active.end, inserted.length),
+      [name, needsBinding(pick) ? bindMention(pick, active.start) : pick]);
+    setCaret(active.start + inserted.length);
   };
 
   /** `name` put in the text at `at` (a space before it where needed); the caret after it. */
   const insertPick = (at: number, name: string, pick: MentionPick): number => {
     const before = text.slice(0, at);
     const inserted = `${before && !/\s$/.test(before) ? " " : ""}@${name} `;
-    setText(before + inserted + text.slice(at));
-    setPicked((cur) => new Map(cur).set(name, pick));
+    setText(before + inserted + text.slice(at), moveMentions(offsets, at, at, inserted.length),
+      [name, bindMention(pick, at + inserted.indexOf("@"))]);
     return at + inserted.length;
   };
 
@@ -195,6 +209,15 @@ export function useComposerMentions(input: {
   ];
 
   return {
+    change: setText,
+    offsets,
+    commitPick: picked.get(QUICK_COMMIT),
+    restoreRecipients() {
+      const restored = new Map(picked);
+      for (const [name, pick] of picked) if (pick.kind === "bot" && pick.binding?.recalled)
+        restored.set(name, { ...pick, binding: { at: pick.binding.at, key: pick.binding.key } });
+      setPicked(restored);
+    },
     actions,
     open: flat.length > 0,
     /** 快速提交 is offered here (for Ctrl+Shift+P too). */
@@ -209,7 +232,13 @@ export function useComposerMentions(input: {
     finishCommit(push: boolean | null): number | null {
       const at = Math.min(commitAt ?? text.length, text.length);
       setCommitAt(null);
-      return push === null ? null : insertPick(at, QUICK_COMMIT, { kind: "commit", push });
+      if (push === null) return null;
+      const previous = picked.get(QUICK_COMMIT);
+      if (previous?.kind === "commit" && previous.binding && boundMention(text, QUICK_COMMIT, previous)) {
+        setPicked(new Map(picked).set(QUICK_COMMIT, bindMention({ kind: "commit", push }, previous.binding.at)));
+        return previous.binding.at + QUICK_COMMIT.length + 1;
+      }
+      return insertPick(at, QUICK_COMMIT, { kind: "commit", push });
     },
     /** 提示词模板…'s window is up. */
     askingTemplate: templateAt !== null,
@@ -233,18 +262,20 @@ export function useComposerMentions(input: {
     capability: !!input.onChooseBot,
     capabilityHint: input.capabilityHint,
     /** The picked tasks' and sessions' names still in the text (coloured in the composer). */
-    names: [...picked.keys()].filter((name) => text.includes(`@${name}`)),
+    names: [...picked.keys()],
     dropBot: input.bots?.length ? {
       bots: input.bots,
-      pick(id: string, name: string) {
-        setPicked(cur => new Map(cur).set(name, botPick(id)));
+      pick(id: string, name: string, insertion?: MentionInsertion) {
+        const at = insertion?.at ?? mentionPosition(text, name);
+        if (at < 0) return;
+        const refs = insertion ? editedPicks(text, insertion.text, picked, insertion.offsets) : new Map(picked);
+        setPicked(refs.set(name, bindMention(botPick(id), at)));
       },
     } : undefined,
     /** Each picked @name's semantic kind for unified link styling in the composer. */
     routingIds: Object.fromEntries([...picked].flatMap(([name, p]) => p.kind === "routing" ? [[name, p.id] as const] : [])),
     kinds: Object.fromEntries(
       [...picked.entries()]
-        .filter(([name]) => text.includes(`@${name}`))
         .map(([name, pick]): [string, RefLinkKind] => [name, mentionPickKind(pick)]),
     ) as Record<string, RefLinkKind>,
     highlight: hl,
@@ -279,19 +310,16 @@ export function useComposerMentions(input: {
     routing: (message: string) => routingMentions(message, picked),
     routingError: (message: string) => routingMentionError(routingMentions(message, picked), input.routingConfig),
     bots: (message: string) => {
-      const names = mentionSpans(message, [...picked.keys()]).flatMap((part) => part.mention ? [part.text.slice(1)] : []);
-      return [...new Set(names)].flatMap((name) => {
-        const pick = picked.get(name);
-        return pick?.kind === "bot" ? [{ id: pick.id, name }] : [];
-      });
+      return [...forMessage(message)].flatMap(([name, pick]) => pick.kind === "bot" && pick.binding
+        ? [{ id: pick.id, name, binding: pick.binding }] : []).sort((a, b) => a.binding.at - b.binding.at);
     },
     /** A Goal keeps its picks until the Agent accepts the objective, so a retry sends the same references. */
-    preview: (message: string) => withMentionRefs(message, picked),
-    clearPicks: () => setPicked(() => new Map()),
+    preview: (message: string) => withMentionRefs(message, forMessage(message)),
+    clearPicks: () => setPicked(new Map()),
     /** The message as sent (see withMentionRefs). Forgets the picks. */
     expand(message: string): string {
-      const out = withMentionRefs(message, picked);
-      setPicked(() => new Map());
+      const out = withMentionRefs(message, forMessage(message));
+      setPicked(new Map());
       return out;
     },
   };

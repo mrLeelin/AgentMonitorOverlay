@@ -1,13 +1,18 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { TINY_PNG_BASE64 } from "@amo-studio/testkit";
+import { TINY_PNG_BASE64, defaultScript } from "@amo-studio/testkit";
 import type { BotWorkBoard, Session, StateSnapshot, StudioBot, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { appointment, resultIn } from "../support/bot-lead-local.js";
+import { appointment, firstSession, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
-test("普通本机会话和机器人新聊天带图提及时，发送先预览，退出后保留原草稿", async () => {
-  const studio = await launchStudio();
+test("普通本机会话和机器人新聊天带图提及时，模型选择交办才预览，退出后保留原草稿", async () => {
+  const decisions: string[] = [];
+  const studio = await launchStudio({ mockScript: req => {
+    if (!req.lastUserText.includes('"带材料联系已选成员":true')) return defaultScript(req);
+    decisions.push(JSON.parse(req.lastUserText).text);
+    return { kind: "text", text: '{"action":"preview"}' };
+  } });
   const { page } = studio;
   try {
     const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Client") });
@@ -35,10 +40,13 @@ test("普通本机会话和机器人新聊天带图提及时，发送先预览�
       await page.getByTestId(fresh ? "bot-chat-attach-input" : "attach-input").setInputFiles({ name: "文稿.png", mimeType: "image/png", buffer: Buffer.from(TINY_PNG_BASE64, "base64") });
       await expect(input.locator(".resource-image")).toHaveAttribute("data-state", "ready");
       await expect(actions.getByRole("button", { name: "预览交办", exact: true })).toHaveCount(1);
-      await expect(actions.locator(".send")).toHaveText("预览交办");
+      await expect(actions.locator(".send")).toHaveAccessibleName(fresh ? "发送消息" : /发送|排队|插话/);
+      const before = decisions.length;
       await input.press("Enter");
       const modal = page.getByRole("dialog", { name: "交办预览" });
       await expect(modal).toBeVisible();
+      expect(decisions.slice(before)).toHaveLength(1);
+      expect(decisions.at(-1)).toContain("@校稿员");
       await modal.getByRole("combobox", { name: "执行项目" }).selectOption(project.id);
       await expect(modal).toContainText("1 张图");
       await expect(modal.locator(".bot-avatar")).toHaveCount(1);
@@ -55,6 +63,7 @@ test("普通本机会话和机器人新聊天带图提及时，发送先预览�
       await input.press("End");
       await input.pressSequentially("补充");
       await page.getByRole("button", { name: "预览交办", exact: true }).click();
+      expect(decisions).toHaveLength(before + 1);
       await modal.getByRole("combobox", { name: "执行项目" }).selectOption(project.id);
       await modal.getByRole("button", { name: /回输入框发送/ }).click();
       await input.press("End");
@@ -76,10 +85,14 @@ test("工位只回答原请求，并使用原任务的验收入口", async () =>
     const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "审核助手", purpose: "核对界面", memory: "", profileId: "codex-mock", workspaceId: project.id, enabled: true });
     const start = (title: string, text: string) => studio.api("POST", "/api/bots/" + bot.id + "/work/start", { title, text, workspaceId: project.id, operationId: title });
     await start("选择位置", '[[mcp: decision_request {"question":"保留哪个位置？","options":["顶部","底部"]}]]');
-    // The same bot can own ordinary work, but only its lead task asks the person to accept a delivery.
+    // Select personal review before submitting. The default automatic delivery has no pending decision.
     const { receipt } = await appointment(studio, { operationId: "review-layout", source: { kind: "manual" }, intent: "create",
       title: "核对界面", workspaceId: project.id, topic: { topicTitle: "界面验收" }, botId: bot.id,
-      firstMessage: '[[mcp: task_submit_result {"summary":"已对齐三个按钮","verification":"核对截图通过","acceptanceChecks":[{"criterion":"按钮","status":"verified","detail":"已检查"}]}]]' });
+      firstMessage: "核对三个按钮的位置。" });
+    const lead = await firstSession(studio, receipt.taskId);
+    await studio.api("PATCH", "/api/tasks/" + receipt.taskId + "/workflow/delivery-mode", { mode: "strict" });
+    await expect.poll(async () => (await snapshot(studio)).sessions.find(session => session.id === lead.id)?.status).toBe("idle");
+    await submitMessage(studio, lead.id, '[[mcp: task_submit_result {"summary":"已对齐三个按钮","verification":"核对截图通过","acceptanceChecks":[{"criterion":"按钮","status":"verified","detail":"已检查"}]}]]');
     await resultIn(studio, receipt.taskId, "submitted", 20_000);
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     await page.getByRole("complementary", { name: bot.name + " 的 Bot 侧栏" }).getByRole("button", { name: "Bot 更多操作" }).click();
@@ -242,9 +255,9 @@ test("图文逐人核对、调整顺序、断线后只补未送达者，同名�
     await expect(input.locator('.resource-image[data-state="ready"]')).toHaveCount(3);
     await page.getByTestId("attach-input").setInputFiles(file);
     await expect(input.getByTestId("inline-resource")).toHaveCount(4);
-    await expect(actions.locator(".dispatch-count")).toHaveText("交给 2 位");
-    await expect(actions.locator(".dispatch-preview")).toHaveCount(0);
-    await expect(actions.locator(".send")).toHaveText("预览交办");
+    await expect(actions.locator(".dispatch-count")).toHaveText("分别发给 2 位");
+    await expect(actions.locator(".dispatch-preview")).toBeEnabled();
+    await expect(actions.locator(".send")).toHaveAccessibleName(/发送|排队|插话/);
     await page.getByRole("button", { name: "预览交办" }).click();
     const modal = page.getByRole("dialog", { name: "交办预览" });
     const row = (bot: StudioBot) => modal.getByRole("article", { name: bot.name });

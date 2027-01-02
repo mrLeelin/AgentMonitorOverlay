@@ -1833,7 +1833,7 @@ test("a Bot's 工程笔记 are written in 角色与记忆, read in 文件, and i
     { id: "l3", botId: bot.id, kind: "promote", text: "改界面要截图", workspaceIds: [alpha.id, beta.id], status: "open", createdAt: at, updatedAt: at },
   ];
   lessons[0]!.text = "交付前必须运行完整测试。";
-  lessons[0]!.conflicts = [{ line: "- 交付前禁止运行完整测试", source: "「旧版发布」· 2026-12-11" }];
+  lessons[0]!.existingNotes = [{ number: 3, line: "- 交付前禁止运行完整测试", source: "「旧版发布」· 2026-12-11" }];
   const settled: string[] = [];
   await page.route(`**/api/bots/${bot.id}/lessons**`, async (route) => {
     const request = route.request();
@@ -1855,7 +1855,9 @@ test("a Bot's 工程笔记 are written in 角色与记忆, read in 文件, and i
   await expect(local).toContainText("工程笔记已满，请先整理再写入。");
   await expect(promote).toContainText(`${alpha.name}、${beta.name} 的工程笔记里都出现过`);
   await general.getByRole("button", { name: "替换原规则" }).click();
-  await expect(general.getByRole("button", { name: "确认替换" })).toBeVisible();
+  await expect(general.getByRole("button", { name: "确认替换" })).toBeDisabled();
+  await general.getByLabel("要替换的原规则").selectOption("3");
+  await expect(general.getByRole("button", { name: "确认替换" })).toBeEnabled();
   await screenshot(app, "studio", "bots-lessons", page);
   await general.getByRole("button", { name: "取消" }).click();
   expect(settled).toEqual([]);

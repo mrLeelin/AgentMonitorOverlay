@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { defaultScript } from "@amo-studio/testkit";
 import type { BotWorkBoard, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { appointment, firstSession, items, project as gitProject, resultIn, submitMessage, workbench } from "../support/bot-lead-local.js";
+import { appointment, firstSession, items, project as gitProject, resultIn, submitMessage, workbench, workflow } from "../support/bot-lead-local.js";
 import { submitLegacyCommission } from "../support/legacy-commission.js";
+import { assign, composerModel } from "../support/bot-composer.js";
 
 test("personal work links the original card and creates a topic task only on send", async () => {
   const studio = await launchStudio();
@@ -91,6 +92,7 @@ test("personal work links the original card and creates a topic task only on sen
     await expect(work.getByLabel("工作标题")).toHaveCount(0);
     expect((await board()).cards.filter(c => c.origin === "assigned")).toHaveLength(0);
     await composer.fill("核对邮件协议\n只读检查客户端邮件消息，给我一份核对清单。");
+    await page.locator(".bot-dispatch-bar").getByRole("checkbox", { name: "本次只读" }).check();
     await screenshot(app, "studio", "bot-assign-chip", page);
     await page.getByRole("button", { name: "发送并创建任务" }).click();
     await expect(work.getByText("核对邮件协议", { exact: true })).toBeVisible();
@@ -422,22 +424,50 @@ test("a preauthorised follow-up starts only once after a formal acceptance and r
   const studio = await launchStudio();
   const { page, app } = studio;
   try {
-    const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Jellybean") });
+    const project = await gitProject(studio, "Jellybean");
     const create = (name: string) => studio.api<StudioBot>("POST", "/api/bots", { name, purpose: "独立交付", memory: "", profileId: "codex-mock", workspaceId: project.id, enabled: true, executionMode: "read-only", permission: "read-only" });
     const bot = await create("小陈");
     const assistant = await create("小白");
+    const editor = await studio.api<StudioBot>("POST", "/api/bots", { name: "小青", purpose: "独立交付", memory: "", profileId: "codex-mock",
+      workspaceId: project.id, enabled: true, executionMode: "standard", permission: "workspace-write" });
     const payload = { summary: "接口验收材料", verification: "协议已核对", acceptanceChecks: [{ criterion: "协议", status: "verified", detail: "消息字段齐全" }] };
     const { taskId } = await studio.api<{ taskId: string }>("POST", `/api/bots/${bot.id}/work/start`, {
       workspaceId: project.id, title: "联调接口", text: "核对客户端协议。", operationId: "prerequisite" });
     await submitLegacyCommission(studio, taskId, payload, true);
     const result = await resultIn(studio, taskId, "submitted", 25000);
-    await page.getByTestId("bots-nav").getByRole("button", { name: assistant.name, exact: true }).click();
-    await page.getByTestId("bot-tab-home").click();
     const list = page.getByRole("region", { name: "机器人工作清单" });
-    await list.getByText("找任务").click();
-    await list.getByText("联调接口").click();
-    await expect(list.getByLabel("提醒时间")).toHaveCount(0);
-    await list.getByText("验收后自动开工").click();
+    const readOnly = list.getByRole("checkbox", { name: "本次只读" });
+    const tree = list.getByRole("checkbox", { name: "创建独立工作树" });
+    const openFollow = async (worker: StudioBot) => {
+      await page.getByTestId("bots-nav").getByRole("button", { name: worker.name, exact: true }).click();
+      await page.getByTestId("bot-tab-home").click();
+      await list.getByText("找任务").click();
+      await list.getByText("联调接口").click();
+      await expect(list.getByLabel("提醒时间")).toHaveCount(0);
+      await list.getByText("验收后自动开工").click();
+      await expect(readOnly).toBeChecked();
+      await expect(tree).not.toBeChecked();
+    };
+    await openFollow(editor);
+    await list.getByPlaceholder("填写后续工作", { exact: false }).fill("检查独立工作树中的说明");
+    await expect(tree).not.toBeChecked();
+    await readOnly.uncheck();
+    await expect(tree).toBeChecked();
+    await expect(tree).toBeDisabled();
+    await expect(list).toContainText("只在独立工作树中操作");
+    await screenshot(app, "studio", "tmp-bot-employee-after-isolated", page);
+    await readOnly.check();
+    await expect(tree).not.toBeChecked();
+    await readOnly.uncheck();
+    await list.getByPlaceholder("填写后续工作", { exact: false }).fill("给说明补上“只读检查”这一节");
+    const writing = page.waitForRequest("**/api/bots/" + editor.id + "/work/follow");
+    await list.getByText("授权验收后开工").click();
+    expect((await writing).postDataJSON()).toMatchObject({ taskId, when: "accepted", readOnly: false, useWorktree: true });
+    await expect(list).toContainText("沿用项目权限 · 独立工作树");
+    await openFollow(assistant);
+    await expect(readOnly).toBeDisabled();
+    await tree.check();
+    await expect(list).toContainText("只查看当前提交");
     await list.getByPlaceholder("填写后续工作", { exact: false }).fill("已放弃的自动工作");
     await expect(list.getByText("授权验收后开工")).toBeVisible();
     await list.getByText("验收后自动开工").click();
@@ -455,17 +485,25 @@ test("a preauthorised follow-up starts only once after a formal acceptance and r
     await list.getByText("联调接口").click();
     await list.getByText("验收后自动开工").click();
     await expect(list.getByPlaceholder("填写后续工作", { exact: false })).toHaveValue("");
+    await expect(tree).not.toBeChecked();
+    await expect(list).toContainText("只查看项目原目录");
     await list.getByPlaceholder("填写后续工作", { exact: false }).fill("根据接口整理客户端核对清单");
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await screenshot(app, "studio", "bot-employee-after", page);
+    const request = page.waitForRequest("**/api/bots/" + assistant.id + "/work/follow");
     await list.getByText("授权验收后开工").click();
+    expect((await request).postDataJSON()).toMatchObject({ taskId, when: "accepted", afterAcceptance: "根据接口整理客户端核对清单", readOnly: true, useWorktree: false });
     await expect(list.getByText("取消续办和提醒")).toBeVisible();
+    await expect(list).toContainText("本次只读 · 项目原目录");
     const autonomous = (enabled: boolean) => studio.api<StudioBot>("PUT", `/api/bots/${assistant.id}`, { changes: { preferences: {
       allowGroupAsk: true, inactiveDays: 7, notifications: { approval: false, completed: false, failed: false }, autonomousWork: enabled,
     } } });
     const rows = async () => (await studio.api<BotWorkBoard>("GET", `/api/bots/${assistant.id}/work`)).cards;
     expect((await autonomous(false)).preferences?.autonomousWork).toBe(false);
-    await studio.api("POST", `/api/tasks/${taskId}/workflow/user-review`, { resultId: result.id, accept: true, review: "同意" });
+    const gate = (await workflow(studio, taskId)).rootReviewGate;
+    expect(gate?.nextTasks?.map(task => task.title)).toEqual(["给说明补上“只读检查”这一节"]);
+    expect(gate?.continuationIds).toHaveLength(1);
+    await studio.api("POST", `/api/tasks/${taskId}/workflow/user-review`, { resultId: result.id, accept: true, review: "同意", continuationIds: gate!.continuationIds });
     await expect(list).toContainText("自主工作已关闭");
     expect((await rows()).filter(c => c.origin === "autonomous")).toHaveLength(0);
     expect((await autonomous(true)).preferences?.autonomousWork).toBe(true);
@@ -477,9 +515,17 @@ test("a preauthorised follow-up starts only once after a formal acceptance and r
     await expect(list.getByText("后续任务", { exact: true })).toBeVisible();
     await list.getByText("后续任务", { exact: true }).click();
     const card = (await rows()).find(c => c.origin === "autonomous")!;
-    expect((await firstSession(studio, card.taskId)).options.permission).toBe("read-only");
+    const successor = await firstSession(studio, card.taskId);
+    expect(successor.options.permission).toBe("read-only");
+    expect(successor.cwd ?? project.path).toBe(project.path);
     expect(card.ownerId).toBe(assistant.id);
     expect(card.prerequisite).toMatchObject({ taskId, title: "联调接口", resultId: result.id, current: true });
+    const editorWork = async () => (await studio.api<BotWorkBoard>("GET", "/api/bots/" + editor.id + "/work")).cards.filter(c => c.origin === "autonomous");
+    await expect.poll(editorWork, { timeout: 15_000 }).toHaveLength(1);
+    const isolated = await firstSession(studio, (await editorWork())[0]!.taskId);
+    expect(isolated.options.permission).toBe("workspace-write");
+    expect(isolated.cwd).toBeTruthy();
+    expect(isolated.cwd).not.toBe(project.path);
   } finally { await studio.close(); }
 });
 
@@ -488,7 +534,9 @@ test("a real local home turn can discover and follow by name, then assign while 
   let original = "";
   const request = "请在 Jellybean 项目独立整理发布步骤";
   const outputs: string[] = [];
-  const studio = await launchStudio({ mockScript: req => {
+  const studio = await launchStudio({ mockScript: composerModel(({ 本人, 可用项目 }) => 本人 === request
+    ? assign(本人, "整理发布步骤", { project: 可用项目.find(project => project.名称 === "Jellybean")?.编号, useWorktree: true })
+    : { action: "chat" }, req => {
     if (req.afterToolOutput) {
       outputs.push(req.lastTool?.output ?? "");
       return { kind: "text", text: "本轮工具结果已收到" };
@@ -497,7 +545,7 @@ test("a real local home turn can discover and follow by name, then assign while 
     if (req.lastUserText.includes("看看背包联调")) return tool("bot_work_find", { search: "背包联调" });
     if (req.lastUserText.includes("这张卡变动时告诉我")) return tool("bot_work_follow", { taskId: original, when: "change" });
     return { kind: "text", text: "```amo-plan\n✓ 核对发布分支\n→ 整理发布步骤\n○ 确认回退方案\n```" };
-  } });
+  }) });
   const { page } = studio;
   try {
     const target = await gitProject(studio, "Jellybean");

@@ -51,6 +51,7 @@ function Panel({ link, botId, bot, avatar, taskId, title, project, onOpen, close
   const [trigger, select] = useState<CheckTrigger>("delivery");
   const [mode, choose] = useState<CheckMode>("remind");
   const [instruction, write] = useState(""), [authorized, allow] = useState(false);
+  const [readOnly, setReadOnly] = useState(true);
   const [date, setDate] = useState(new Date().toLocaleDateString());
   useEffect(() => {
     if (taskId) return;
@@ -68,10 +69,11 @@ function Panel({ link, botId, bot, avatar, taskId, title, project, onOpen, close
     fail(""); lock(true);
     try {
       set(await call(link, "POST /api/bot-checks/change", {}, { botId, taskId, revision: board.revision, ...cmd }));
-      if (cmd.action === "rule") { allow(false); write(""); choose("remind"); }
+      if (cmd.action === "rule") { allow(false); write(""); choose("remind"); setReadOnly(true); }
     } catch (e) { fail(label(e)); reload(); } finally { lock(false); }
   };
   const current = board?.rules.find(r => r.trigger === trigger && r.enabled);
+  const actionMode=current?.mode??mode;
   const go = (id: string) => { close(); onOpen(id); };
   const open = board?.events.filter(e => !e.resolvedAt) ?? [];
   const past = board?.events.filter(e => e.resolvedAt && (taskId || new Date(e.resolvedAt).toLocaleDateString() === date)) ?? [];
@@ -88,22 +90,27 @@ function Panel({ link, botId, bot, avatar, taskId, title, project, onOpen, close
     {board && <div className="wc-body">
       {taskId ? <section>
         {board.rules.filter(r => r.enabled).map(r => <div className="wc-rule" key={r.trigger}>
-          <div><b>{CHECK_TRIGGERS[r.trigger]} · {CHECK_MODES[r.mode]}</b><small>{project} · 仅此任务</small>{r.instruction && <p>{r.instruction}</p>}</div>
+          <div><b>{CHECK_TRIGGERS[r.trigger]} · {CHECK_MODES[r.mode]}</b><small>{project} · 仅此任务{r.mode === "execute" &&
+            (r.readOnly === false ? " · 独立工作树，沿用机器人权限" : " · 只读核对")}</small>{r.instruction && <p>{r.instruction}</p>}</div>
           <button type="button" className="link-btn" disabled={busy} onClick={() => void change({ action: "rule", rule: { ...r, enabled: false } })}>停止规则</button>
         </div>)}
         <div className="wc-row">
-          <select className="field" aria-label="触发条件" value={trigger} onChange={e => { select(e.target.value as CheckTrigger); allow(false); write(""); }}>
+          <select className="field" aria-label="触发条件" value={trigger} onChange={e => { select(e.target.value as CheckTrigger); allow(false); write(""); setReadOnly(true); }}>
             {triggers.map(t => <option value={t} key={t}>{CHECK_TRIGGERS[t]}</option>)}</select>
-          <select className="field" aria-label="允许动作" value={current?.mode ?? mode} disabled={!!current || busy} onChange={e => { choose(e.target.value as CheckMode); allow(false); }}>
+          <select className="field" aria-label="允许动作" value={current?.mode ?? mode} disabled={!!current || busy} onChange={e => { choose(e.target.value as CheckMode); allow(false); setReadOnly(true); }}>
             {modes.map(m => <option value={m} key={m}>{CHECK_MODES[m]}</option>)}</select>
         </div>
-        <small>{help[current?.mode ?? mode]} {trigger === "parallel" && "读取当前工作树的 Git 差异，交负责人协调。"}</small>
+        {trigger === "screen" ? <small>{current && !current.screenModel ? "旧规则只读本机记录。停止后重新启用，可让机器人核对截图。" :
+          "由当前机器人的模型只读核对任务要求、本版交付及所附截图。判断不清时留给你核对。"}
+          {current && !current.screenModel ? null : actionMode === "execute" || actionMode === "propose" ? help[actionMode] : "不会开新任务。"}</small> :
+          <small>{help[current?.mode ?? mode]} {trigger === "parallel" && "读取当前工作树的 Git 差异，交负责人协调。"}</small>}
         {!current && mode === "execute" && <>
           <textarea className="field" aria-label="授权工作内容" placeholder="明确写下允许执行的工作与范围" value={instruction} maxLength={1200} onChange={e => { write(e.target.value); allow(false); }}/>
+          <label><input type="checkbox" checked={!readOnly} disabled={busy} onChange={e => { setReadOnly(!e.target.checked); allow(false); }}/> 允许在独立工作树内按机器人权限修改文件，未勾选时只读核对</label>
           <label><input type="checkbox" checked={authorized} onChange={e => allow(e.target.checked)}/> 授权 <BotAvatar botId={botId} name={bot} avatar={avatar} size={16}/> {bot} 在{project}执行上述工作，包含当前未处理事项</label>
         </>}
         <button type="button" className="btn-primary small" disabled={busy || !!current || mode === "execute" && (!instruction.trim() || !authorized)}
-          onClick={() => void change({ action: "rule", rule: { trigger, mode, enabled: true, instruction }, authorize: authorized })}>{current ? "已启用，先停止可换规则" : "启用规则"}</button>
+          onClick={() => void change({ action: "rule", rule: { trigger, mode, enabled: true, instruction, readOnly, ...(trigger==="screen" && {screenModel:true}) }, authorize: authorized })}>{current ? "已启用，先停止可换规则" : "启用规则"}</button>
       </section> : <label><input type="checkbox" checked={board.daily} disabled={busy} onChange={e => void change({ action: "daily", enabled: e.target.checked })}/> 每日汇总仍需处理和今天已恢复的检查，关闭不影响规则</label>}
       {(!!taskId || board.daily) && <>
         <h4>仍需处理 · {new Set(open.map(e => e.key)).size}</h4>
@@ -111,7 +118,7 @@ function Panel({ link, botId, bot, avatar, taskId, title, project, onOpen, close
         {taskId ? open.map(render) : digest(open)}
         {taskId && past.length > 0 && <details><summary>历史检查 · 仅供对照 · {unique(past).length}</summary>{past.map(render)}</details>}
         {!taskId && <><h4>今日已恢复或结束 · {unique(recovered).length}</h4>{digest(recovered)}</>}
-        <small>检查根据本机记录生成。已读只关闭提醒，处理检查不会验收任务。</small>
+        <small>已读只关闭提醒，处理检查不会验收任务。</small>
       </>}
     </div>}
   </Modal>;
@@ -161,7 +168,7 @@ function CheckDetail({ event: e, link, busy, go, change, summary }: {
       {canEdit && <>
         {!e.seen && <button type="button" className="link-btn" disabled={busy} onClick={() => void change({ action: "seen", eventId: e.id })}>提醒已读</button>}
         <button type="button" className="link-btn" disabled={busy} onClick={() => void change({ action: "resolve", eventId: e.id })}>检查已处理</button>
-        {e.mode === "propose" && !e.dispatch && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void change({ action: "confirm", eventId: e.id })}>确认并开独立任务</button>}
+        {e.mode === "propose" && e.proposal && !e.dispatch && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void change({ action: "confirm", eventId: e.id })}>确认并开独立任务</button>}
       </>}
     </div>
   </article>;

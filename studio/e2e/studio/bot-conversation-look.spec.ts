@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { BotGroup, StudioBot } from "@amo-studio/protocol";
 import { project } from "../support/bot-lead-local.js";
+import { composerModel } from "../support/bot-composer.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { useWorkbenchSkin } from "../support/settings.js";
 
@@ -11,12 +12,12 @@ test("team and direct conversations keep the correct speaker, message and contro
     ["具体怎么测？", "建议先检查三种情况。\n\n- **正常结算**，记录领取前后的金币数量。\n- **连续点击**，只发放一次奖励。\n- **断线重连**，核对背包和奖励记录。"],
     ["时间只够一个呢？", "先测断线重连。领取后立即断网，再登录核对奖励。"],
   ] as const;
-  const studio = await launchStudio({ transcriptView:"standard", mockScript: ({ lastUserText }) => {
+  const studio = await launchStudio({ transcriptView:"standard", mockScript: composerModel(() => ({ action:"chat" }), ({ lastUserText }) => {
     const groupRequest = lastUserText.startsWith("{") ? JSON.parse(lastUserText) as { 议题?:string; 意图判断?:boolean } : null;
     if (groupRequest?.意图判断) return { kind:"text", text:'{"action":"discuss"}' };
     const message = groupRequest?.议题 ?? lastUserText;
     return { kind:"text", text:cases.find(([q])=>message.includes(q))?.[1] ?? "记录已收到。" };
-  } });
+  }) });
   const { page, app } = studio;
   try {
     const w = await project(studio, "EmberBattle");

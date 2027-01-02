@@ -323,10 +323,12 @@ test("a Bot's 开专题提案 shows under its reply, and 同意 builds the topic
   studio = await launchStudio({ mockScript: (req) => {
     if (req.afterToolOutput) return { kind: "text", text: "提案写好了，你看要不要开。" };
     const text = req.lastUserText;
+    if (text.includes('"单聊意图":true')) return { kind: "text", text: JSON.stringify({ action: "chat" }) };
     const second = text.includes("【第二个提案】");
     if (!text.includes("【开专题】") && !second) return { kind: "text", text: "好的。" };
     return defaultScript({ ...req, lastUserText: `[[mcp: bot_topic_propose ${JSON.stringify({
       operationId: second ? "release-docs-2" : "release-docs-1",
+      readOnly: false,
       workspaceId: workspaceId,
       topicTitle: second ? "清理发布脚本" : "补齐发布说明",
       goal: second ? "删掉发布脚本里没人用的旧步骤。" : "给发布流程补一份人和 AI 都能照着做的说明。",
@@ -350,6 +352,7 @@ test("a Bot's 开专题提案 shows under its reply, and 同意 builds the topic
   await expect(first).toContainText("等你决定");
   await expect(first).toContainText("项目：提案项目");
   await expect(first).toContainText("执行目录：新的共享工作树");
+  await expect(first).toContainText("执行卡沿用项目和机器人权限");
   await expect(first).toContainText("给发布流程补一份人和 AI 都能照着做的说明。");
   await first.locator("summary", { hasText: "拆分思路" }).click();
   await expect(first).toContainText("放进 studio/docs");

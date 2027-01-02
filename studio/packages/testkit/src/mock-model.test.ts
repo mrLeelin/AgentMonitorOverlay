@@ -17,6 +17,17 @@ async function post(body: unknown): Promise<Array<Record<string, any>>> {
 }
 
 describe("parseRequest", () => {
+  it("keeps a separately injected bot identity out of the default echo and preserves literal input", () => {
+    const context = "[AMO_BOT_CONTEXT]\n\n【amo_whoami · 本轮】当前项目\n\n[/AMO_BOT_CONTEXT]";
+    const message = userMessage("只有这段是我的原话");
+    message.content.push({ type: "input_text", text: context });
+    const req = parseRequest({ input: [message] });
+    expect(req.lastUserText).toBe("只有这段是我的原话");
+    expect(defaultScript(req)).toEqual({ kind: "text", text: "MOCK: 只有这段是我的原话" });
+    expect(JSON.stringify(req.body)).toContain("amo_whoami");
+    expect(parseRequest({input:[userMessage(context)]}).lastUserText).toBe(context);
+  });
+
   it("extracts the last user text, tool names and tool-output continuation", () => {
     const req = parseRequest({
       input: [userMessage("first"), userMessage("second"), { type: "function_call_output", call_id: "c", output: "ok" }],
@@ -57,6 +68,14 @@ describe("defaultScript", () => {
       kind: "function_call", name: "spawn_agent", namespace: "collaboration", arguments: { task_name: "explorer", message: "map it", fork_turns: "none" },
     });
     expect(defaultScript({ ...req(""), agentTask: "/root/explorer" })).toEqual({ kind: "text", text: "MOCK-SUB: /root/explorer" });
+  });
+
+  it("treats personal routing as a structured request without interpreting the embedded message", () => {
+    const message = JSON.stringify({ 单聊意图: true, 本人: "[[slow]] 开单，转为任务", 上下文: [] });
+    expect(defaultScript(req(message))).toEqual({ kind: "text", text: '{"action":"chat"}' });
+    const example = JSON.stringify({ 例句: message });
+    expect(defaultScript(req(example))).toEqual({ kind: "text", text: expect.any(String), chunks: expect.any(Number), delayMs: expect.any(Number) });
+    expect(defaultScript(req("{这还是普通聊天"))).toEqual({ kind: "text", text: "MOCK: {这还是普通聊天" });
   });
 
   it("echoes plain text", () => {

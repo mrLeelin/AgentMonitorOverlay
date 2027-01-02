@@ -140,13 +140,13 @@ function memoryBrief(host: RoleHost, f: RoleFacts) {
   const title = f.task?.title.toLowerCase() ?? "";
   const terms = title.match(/[a-z0-9_]{3,}|[\u4e00-\u9fff]{2}/gu) ?? [];
   const lead = f.role === "lead" || f.role === "topic";
-  const labels = { decision: "决定", lesson: "经验", progress: "进展", question: "待解决" };
+  const labels = { decision: "决定", lesson: "经验", progress: "进展", question: "待解决", candidate: "待分类" };
   const recent = memories(host.store.db, f.topic.id, {}, 48);
   const decisions = memories(host.store.db, f.topic.id, { kind: "decision" }, 8);
   const questions = lead ? memories(host.store.db, f.topic.id, { kind: "question" }, 6) : [];
   const entries = new Map([...recent,...decisions,...questions].map(n => [n.id,n]));
   // The workflow already sends the answer to its origin session. Appending it again can duplicate a steer.
-  return [...entries.values()].filter(n => !n.conflict && n.source !== "task" &&
+  return [...entries.values()].filter(n => n.kind!=="candidate" && !n.conflict && n.source !== "task" &&
     !(n.sessionId && n.sessionId === f.sessionId && (n.source === "decision" || n.source === "result"))).map(n => {
     const relevance = terms.some(t => n.text.toLowerCase().includes(t));
     const weight = (n.pinned ? 50 : 0) + (n.confirmed ? 20 : 0) + (lead && n.kind === "question" ? 14 : 0) +
@@ -180,7 +180,7 @@ function stampOf(host: RoleStampHost, f: RoleFacts): RoleStamp {
     amoDelegation: true,
     subagentPolicy: policy,
     subagentLimit: policy === "proactive" ? readSubagentLimit(host.store) : undefined,
-    leadRequest: 2,
+    leadRequest: 3,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
     topic: f.topic ? { id: f.topic.id, title: f.topic.title } : null,

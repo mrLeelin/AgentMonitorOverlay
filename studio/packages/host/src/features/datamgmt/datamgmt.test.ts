@@ -311,7 +311,8 @@ describe("数据管理", () => {
     await host.tasks.archiveTask(t1.id);
     const removed: string[] = [];
     const retained: string[] = [];
-    for (const { key, scope } of [...ORDER_JOBS, ...TEAM_SETTINGS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE, ...UNITY_RETENTION, ...UNITY_REVIEWS]) {
+    const registered=[...ORDER_JOBS,...TEAM_SETTINGS,...ORDER_TREES,...TEAM_BOARD,...TEAM_CHAT,...RESOURCE_HISTORY,...EDITOR_STATE,...UNITY_RETENTION,...UNITY_REVIEWS];
+    for (const { key, scope } of registered) {
       if (scope === "task") {
         removed.push(key + t1.id);
         retained.push(key + t2.id);
@@ -321,7 +322,8 @@ describe("数据管理", () => {
       }
     }
     for (const key of [...removed, ...retained]) store.setKv(key, JSON.stringify({ key }));
-    expect([removed.length, retained.length]).toEqual([7, 30]);
+    expect(removed).toHaveLength(7);
+    expect(new Set(retained).size).toBe(registered.length);
     expect(retained).toEqual(expect.arrayContaining(["unity.acceptance.self-test", "unity.acceptance.storage", "unity.acceptance.settings", "unity.acceptance.standby", "unity.acceptance.paused", "unity.acceptance.snapshots"]));
     host.data.purge("task", t1.id);
     expect(task(t1.id)).toBeUndefined();

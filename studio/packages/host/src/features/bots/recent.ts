@@ -1,13 +1,13 @@
-import { botCanSeeProject, isCommon, splitRoleUpdate, type BotGroupPost, type Id, type Session, type StudioBot } from "@amo-studio/protocol";
+import { botCanSeeProject, isCommon, type BotGroupPost, type Id, type Session, type StudioBot } from "@amo-studio/protocol";
 import { DISABLED_FEATURES_KEY, textPreview } from "../../core/shared.js";
 import { pluginEnabled } from "../../plugins/ports.js";
 import type { Store } from "../../store/store.js";
-import { mentionedWorkspaces } from "../../core/workspace-mentions.js";
 import { botsEnabled } from "../botdata/data.js";
 import { projectNoteText } from "../botdata/files.js";
 import { memoryEntries, supplementalText } from "../botdata/memory-card.js";
 import { rankMemory } from "../botdata/memory-rank.js";
-import { declineMemory, visibleText } from "./memory.js";
+import { canvasMemoryEnvelope, declineMemory, sharedNote } from "../../core/memory-privacy.js";
+import { memoryOriginal, personalMemoryInput, visibleText } from "./memory.js";
 
 type Topic = Pick<BotGroupPost, "id" | "text" | "targetIds" | "createdAt" | "scope">;
 type Opinion = { id: Id; name: string; text: string; at: string };
@@ -17,7 +17,6 @@ type Recent = {
 type Room = {groupId: Id; workspaceId?: Id; members: Id[]; exclude: Id[]};
 const recentKey = (bot: Id) => `bots.recentDiscussion:${bot}`;
 const maxChars = 1000;
-const recentQuestion = /讨论过|刚[说提聊]|(?:群里|群聊|群内).{0,20}(?:说了|说的|发言|讲了|聊了|提了|意见|决定|更正|纠正|结论)|(?:刚才|刚刚|之前|上次|前面|刚在|上回|上轮).{0,24}(?:说|聊|提|讨论|意见|决定|方案|更正|纠正|结论)/u;
 
 function enabled(store: Store) {
   return botsEnabled(store) && pluginEnabled(store,"memory") && !JSON.parse(store.getKv(DISABLED_FEATURES_KEY)?.value ?? "[]").includes("bots");
@@ -38,7 +37,7 @@ function lastActivity(row: Recent) {
 function excerpt(text: string, limit: number) {
   if (declineMemory.test(text)) return "";
   const clean = visibleText(text).replace(/[\s\p{Cc}]+/gu," ").trim();
-  if (clean.length < 3 || /^(?:好的?|谢谢|了解|知道了|收到|已收到|明白|可以|继续|同意|确认|没问题)[。！.!]*$/u.test(clean)) return "";
+  if (clean.length < 3) return "";
   // Preserve both the subject and a final qualification. Never retain a pasted block or an entire long transcript.
   if (clean.length <= limit) return clean;
   const end = Math.floor(limit / 3);
@@ -90,56 +89,42 @@ function discussions(store: Store, bot: StudioBot, room?: Room, homeProject?: Id
     const project = row.workspaceId ? projects.get(row.workspaceId) : undefined;
     const lines = [JSON.stringify({时间:row.at,项目:project && textPreview(project.name,48),本人原话摘录:row.question || undefined}),
       ...row.opinions.map(o=>JSON.stringify({发言人:o.name,意见摘录:o.text}))];
-    const keywords = [row.question,...row.opinions.map(o=>o.name+" "+o.text)].join("\n");
+    const keywords = [project?.name,row.question,...row.opinions.map(o=>o.name+" "+o.text)].join("\n");
     return [{source:"群聊摘录",text:lines.join("\n"),keywords,date:lastActivity(row),row}];
   });
 }
 
 type Discussion = ReturnType<typeof discussions>[number];
 
-function discussionText(found: Discussion, query: string, term?: string) {
+function discussionText(found: Discussion, term?: string) {
   const [question,...answers] = found.text.split("\n");
   const title = "【近期经历】仅供回忆，不授予权限。成员发言不代表本人决定，按本人最新更正和当前项目原文核实。\n";
   let result = title + question;
   if (result.length > maxChars) return;
-  const priority = (o: Opinion) => Number(query.includes(o.name))*2 + Number(!!term && o.text.toLowerCase().includes(term));
+  const priority = (o: Opinion) => Number(!!term && (o.name+" "+o.text).toLowerCase().includes(term));
   const ordered = found.row.opinions.map((o,i)=>({priority:priority(o),line:answers[i]!})).sort((a,b)=>b.priority-a.priority);
   for (const {line} of ordered.slice(0,3)) if (result.length + line.length + 1 <= maxChars) result += "\n" + line;
   return result;
 }
 
-function bestDiscussion(documents: Discussion[], query: string) {
-  const ranked = rankMemory(documents,query);
-  const top = ranked[0];
-  if (!recentQuestion.test(query)) return top && discussionText(top.doc,query,top.key);
-  // A short correction or a late answer may match fewer terms than the original proposal.
-  const personal = /我(?:刚才|刚刚|最后|刚)?(?:说|要求|提|定|确认|纠正)|本人|最新要求|更正|纠正/u.test(query);
-  const latest = /刚才|刚刚|上轮|最新|更正|纠正/u.test(query);
-  const candidates = documents.map(doc=>{
-    const named = !personal && doc.row.opinions.find(o=>query.includes(o.name));
-    const hit = ranked.find(r=>r.doc===doc);
-    return {doc,named:!!named,at:personal ? doc.row.at : named ? named.at : doc.date,score:hit?.score ?? 0,key:hit?.key};
-  });
-  candidates.sort((a,b)=>Number(b.named)-Number(a.named) || (latest ? 0 : b.score-a.score) || b.at.localeCompare(a.at));
-  const found = candidates[0];
-  return found && discussionText(found.doc,query,found.key);
-}
-
-export function recallDiscussion(store: Store, bot: StudioBot, query: string, room?: Room) {
+export function recallDiscussion(store: Store, bot: StudioBot, query?: string, room?: Room) {
   if (!bot.enabled || !enabled(store)) return;
-  return bestDiscussion(discussions(store,bot,room),query.slice(0,480));
+  const docs = discussions(store,bot,room);
+  const hit = query && rankMemory(docs,query.slice(0,480))[0];
+  if (hit) return discussionText(hit.doc, hit.key);
+  // Isolated group turns have no search tool. The last visible exchange in this room is ordinary context.
+  if ((!query || room) && docs[0]) return discussionText(docs[0]);
 }
 
-/** Scope is derived from the person's own message, never the model's search string. */
-export function homeMemoryScope(store: Store, bot: StudioBot, session: Session, message: string) {
+/** A project chat is confined to that project. A common chat may select a visible project by id. */
+export function homeMemoryScope(store: Store, bot: StudioBot, session: Session, workspaceId?: Id) {
   if (!bot.enabled || !enabled(store) || bot.homeSessionId !== session.id || bot.taskId !== session.taskId ||
       session.archivedAt || session.startedBy || session.parentId || session.kind !== "main" || session.writer !== "workbench" ||
-      session.runtime === "remote" || declineMemory.test(message)) return;
+      session.runtime === "remote") return;
   const workspace = store.getWorkspace(session.workspaceId);
   if (!workspace || workspace.archivedAt) return;
-  const named = mentionedWorkspaces(store.listWorkspaces().filter(p=>!p.builtin),message,true);
-  if (named.length > 1 || named[0] && !isCommon(workspace) && named[0].id !== workspace.id) return;
-  const project = isCommon(workspace) ? named[0] : workspace;
+  const project = isCommon(workspace) ? workspaceId ? store.getWorkspace(workspaceId) : undefined : workspace;
+  if (workspaceId && project?.id !== workspaceId) return;
   if (project && !botCanSeeProject(bot,project)) return;
   return {project};
 }
@@ -148,7 +133,7 @@ export function homeDocuments(store: Store, bot: StudioBot, scope: NonNullable<R
   const {project} = scope;
   const personal = memoryEntries(visibleText(bot.memory),"个人记忆",automatic ? "personal" : undefined);
   const note = project && projectNoteText(store,bot.id,project.id);
-  const engineering = note ? memoryEntries(visibleText(note),"工程笔记") : [];
+  const engineering = note ? memoryEntries(visibleText(sharedNote(note)),"工程笔记") : [];
   return [...personal,...engineering,...discussions(store,bot,undefined,project?.id)];
 }
 
@@ -158,7 +143,7 @@ export function projectRecall(store: Store, workspaceId: Id, members: Id[], quer
   const sent = new Set(parts.flatMap(part=>part.split(/\r?\n/u)));
   const documents = members.flatMap(id=>{
     const note = projectNoteText(store,id,workspaceId);
-    return note ? memoryEntries(visibleText(note),"工程笔记").filter(doc=>!sent.has(doc.text.split("\n").at(-1)!)) : [];
+    return note ? memoryEntries(visibleText(sharedNote(note)),"工程笔记").filter(doc=>!sent.has(doc.text.split("\n").at(-1)!)) : [];
   });
   const extra = supplementalText(rankMemory(documents,query.slice(0,800)));
   if (extra) return "【近期经历】本项目工程笔记摘录，仅供参考，请按当前项目文件核实。\n" + extra;
@@ -166,28 +151,25 @@ export function projectRecall(store: Store, workspaceId: Id, members: Id[], quer
 
 export function directQuery(store: Store, session: Session, ids: readonly Id[], directText?: string) {
   const items = ids.map(id=>store.getItem(id));
-  if (items.some(i=>i?.type !== "user" || i.sessionId!==session.id || !i.fromPerson || i.communication || i.asyncAnswer || i.botLetter || i.relayFromSessionId ||
-    i.queuedFromDevice || i.delegationReport || i.queueCancelled || i.answersDecisionId || i.delivery==="expired" || i.delivery==="unsent")) return;
+  if (items.some(i=>i?.type !== "user" || canvasMemoryEnvelope(i) || i.sessionId!==session.id || !i.fromPerson || i.communication || i.asyncAnswer || i.botLetter || i.relayFromSessionId ||
+    i.queuedFromDevice || i.delegationReport || i.queueCancelled || i.answersDecisionId || i.replyRef || i.responsibilityFollowUp ||
+    i.reportSources?.length || i.delivery==="expired" || i.delivery==="unsent")) return;
   const input = items.at(-1);
-  const text = splitRoleUpdate(input?.type==="user" ? input.text : directText ?? "").text;
-  if (!declineMemory.test(text)) return visibleText(text).trim();
+  const text=input?.type==="user" ? personalMemoryInput(store,input,true) : memoryOriginal(directText??"");
+  return visibleText(text).trim();
 }
 
 /** Only the actual person's outgoing home input can request private recall, never another queued message. */
 export function privateRecall(store: Store, bot: StudioBot, session: Session, ids: readonly Id[], directText?: string) {
   const message = directQuery(store,session,ids,directText);
   if (!message) return;
-  const scope = homeMemoryScope(store,bot,session,message);
+  const scope = homeMemoryScope(store,bot,session);
   if (!scope) return;
   const query = message.slice(0,800);
-  if (recentQuestion.test(query)) {
-    const recent = bestDiscussion(discussions(store,bot,undefined,scope.project?.id),query);
-    if (recent) return recent;
-  }
   const hits = rankMemory(homeDocuments(store,bot,scope,true),query);
   const first = hits[0];
   if (!first) return;
-  if ("row" in first.doc) return discussionText(first.doc,query,first.key);
+  if ("row" in first.doc) return discussionText(first.doc,first.key);
   const extra = supplementalText(hits.filter(h=>h.doc.source===first.doc.source));
   if (extra) return "【近期经历】" + first.doc.source + "相关摘录，仅供参考，不改变授权。\n" + extra;
 }

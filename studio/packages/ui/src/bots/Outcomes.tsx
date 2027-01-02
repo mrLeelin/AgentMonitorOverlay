@@ -8,6 +8,8 @@ import { Modal } from "../lib/Modal.js";
 import { frameDoc } from "../viewer/passages.js";
 import { noLocalOutcomeDraft } from "../task/sessionDraft.js";
 import "./outcomes.css";
+import "./lead-appointment.css";
+import { BotAvatar } from "./BotAvatar.js";
 import { KeepExperience } from "./Experiences.js";
 
 type Viewer = { path: string; project: string; tasks: Task[]; taskId?: string; sessionId?: string; text?: string };
@@ -67,6 +69,7 @@ function ContinueWork({ link, entry, back }: { link: HostLink; entry: Entry; bac
   const { group, preview } = entry;
   const [bots, setBots] = useState<StudioBot[]>([]);
   const [botId, setBot] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
   const [title, setTitle] = useState((group.title + " · 继续修改").slice(0, 100));
   const [text, setText] = useState("");
   const [plan, setPlan] = useState<OutcomePlan>();
@@ -75,7 +78,9 @@ function ContinueWork({ link, entry, back }: { link: HostLink; entry: Entry; bac
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { void call(link, "GET /api/bots", {}).then(setBots).catch(e => setError(errorText(e))); }, [link]);
-  const data = { taskId: group.taskId, versionId: preview.version.id, botId: botId || undefined, title, text, operationId };
+  const recipient = bots.find(b => b.id === botId);
+  const avatar = recipient && <BotAvatar botId={null} name={recipient.name} avatar={recipient.avatar} size={18}/>;
+  const data = { taskId: group.taskId, versionId: preview.version.id, botId: botId || undefined, ...(botId && { readOnly }), title, text, operationId };
   useEffect(() => {
     if (!receipt || !botId) return;
     let active = true;
@@ -101,15 +106,19 @@ function ContinueWork({ link, entry, back }: { link: HostLink; entry: Entry; bac
   }
   return <div className="outcome-form">
     <strong>{group.project} · {group.title} / {group.path}</strong>
-    {receipt ? <p role="status">{receipt.status} · {receipt.taskId}</p> : plan ? <>
-      <b>{plan.target}</b><pre>{plan.text}</pre>
+    {receipt ? <p role="status">{avatar} {receipt.status} · {receipt.taskId}</p> : plan ? <>
+      <b>{avatar} {plan.target}</b><pre>{plan.text}</pre>
       <div className="outcome-images">{plan.attachments.map((image, i) => <img key={i} alt={"图 " + (i + 1)} src={attachmentUrl(link, image)}/>)}</div>
       <small>不携带 · {plan.excluded.join("、")}</small>
     </> : <>
-      <label>接收方<select disabled={busy} className="field" value={botId} onChange={e => setBot(e.target.value)}>
-        <option value="">原会话</option>{bots.filter(b => b.enabled).map(b => <option key={b.id} value={b.id}>新任务 · {b.name}</option>)}
+      <label>接收方<select aria-label="接收方" disabled={busy} className="field lead-bot-select" value={botId} onChange={e => setBot(e.target.value)}>
+        <button type="button">{avatar}<span className="lead-bot-name">{recipient ? "新任务 · " + recipient.name : "原会话"}</span></button>
+        <option value="">原会话</option>{bots.filter(b => b.enabled).map(b => <option key={b.id} value={b.id} label={"新任务 · " + b.name}>
+          <BotAvatar botId={null} name={b.name} avatar={b.avatar} size={18}/><span className="lead-bot-name">新任务 · {b.name}</span>
+        </option>)}
       </select></label>
       {botId && <label>新任务标题<input disabled={busy} className="field" value={title} maxLength={100} onChange={e => setTitle(e.target.value)}/></label>}
+      {botId && <label className="outcome-check"><input type="checkbox" disabled={busy} checked={readOnly} onChange={e => setReadOnly(e.target.checked)}/> 只在原目录查看，不改文件</label>}
       <label>本次补充<textarea className="field" rows={4} disabled={busy} value={text} onChange={e => setText(e.target.value)} maxLength={6000}/></label>
     </>}
     {error && <p role="alert" className="form-error">{error}</p>}

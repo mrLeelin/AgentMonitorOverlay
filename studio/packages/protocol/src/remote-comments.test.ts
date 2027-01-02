@@ -13,8 +13,10 @@ describe("composeRemoteReviewMessage", () => {
     expect(text).toContain("「台式机 上的任务文件夹」的文件");
     expect(text).toContain("### 任务文件夹/docs/plan.md");
     expect(text).toContain("任务文件夹/docs/plan.md:4");
-    // An HTML made from Markdown names the Markdown under the folder too.
-    expect(text).toContain("请改 `任务文件夹/docs/plan.md`");
+    // A remote filename is also only a candidate. Do not invent an instruction from it.
+    expect(text).toContain("候选来源（生成关系未核实） `任务文件夹/docs/plan.md`");
+    expect(text).not.toContain("请改");
+    expect(text).toContain(html.note);
     // Already under the folder, or with backslashes: named once, with slashes.
     expect(composeRemoteReviewMessage([{ ...md, path: "任务文件夹/a.md" }, { ...md, path: "b\\c.md" }], "台式机", true)).toMatch(/### 任务文件夹\/a\.md[\s\S]*### 任务文件夹\/b\/c\.md/);
   });

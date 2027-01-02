@@ -31,7 +31,8 @@ export function BotTopicProposalCards({ link, bot, rows, turnId, latest, onOpenT
     const open = proposal.status === "open";
     return <article key={proposal.id} className="bot-topic-proposal" data-testid="bot-topic-proposal" data-status={proposal.status} aria-label={`开专题提案：${proposal.topicTitle}`}>
       <header><IconPlan /><strong>{proposal.topicTitle}</strong><span className="bot-topic-proposal-state">{STATE_TEXT[proposal.status]}</span><time dateTime={proposal.updatedAt}>{relativeTime(proposal.updatedAt)}</time></header>
-      <p className="bot-topic-proposal-meta">项目：{proposal.workspaceName} · 执行目录：{proposal.useWorktree ? "新的共享工作树" : "项目原目录"}</p>
+      <p className="bot-topic-proposal-meta">项目：{proposal.workspaceName} · 执行目录：{proposal.useWorktree ? "新的共享工作树" : "项目原目录"}
+        {proposal.readOnly !== undefined || open ? proposal.readOnly === false ? " · 执行卡沿用项目和机器人权限" : " · 所有执行卡只读" : ""}</p>
       <p className="bot-topic-proposal-goal"><strong>目标</strong>{proposal.goal}</p>
       <details className="bot-topic-proposal-split"><summary>拆分思路<IconChevronDown /></summary><p>{proposal.split}</p></details>
       <div className="bot-topic-proposal-actions">

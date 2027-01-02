@@ -17,11 +17,13 @@ export function worktreeChoice(raw: { useWorktree?: unknown }) {
 }
 
 export function assignmentData(raw: Record<string, unknown>): BotAssignment {
+  if (raw.readOnly!==undefined && typeof raw.readOnly!=="boolean") throw new HostError("bad_request","请核对本次只读选项。");
   if (!Array.isArray(raw.attachments) || raw.attachments.some(id => typeof id !== "string") || raw.attachments.length > 10)
     throw new HostError("bad_request", "请检查附件，单次最多交办 10 张图片。");
   return {
     workspaceId: boundedText(raw.workspaceId, "项目编号", 200),
     ...worktreeChoice(raw),
+    ...(raw.readOnly===true ? {readOnly:true} : {}),
     ...(raw.testScope !== undefined && { testScope: parseTestScope(raw.testScope) }),
     ...(raw.topicId ? { topicId: boundedText(raw.topicId, "专题编号", 200), linkedProject: raw.linkedProject === true } : {}),
     title: boundedText(raw.title, "标题", 100), text: boundedText(raw.text, "工作要求", 20_000),

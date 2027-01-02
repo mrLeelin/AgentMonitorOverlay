@@ -34,7 +34,7 @@ it.each([
   if (name !== "修复员") host.bots.save({changes:{name}},request.members.fix);
   store.appendItem({id:randomUUID(),sessionId:home.id,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
   const before=store.listTasks().length;
-  const send=()=>plan.propose(home.id,{jobs:[{bot:name,instruction:"分析故障"},{bot:"提交员",instruction:"评审结果"}]});
+  const send=()=>plan.propose(home.id,{project:expected==="Demo" ? undefined : expected || "MissingRepo",jobs:[{bot:name,instruction:"分析故障"},{bot:"提交员",instruction:"评审结果"}]});
   if (!expected) {
     await expect(send()).rejects.toThrow(/接力项目/);
     expect(store.listTasks()).toHaveLength(before);
@@ -154,7 +154,17 @@ async function setup(disablePeer?:string, withRepository=false, isolatedTask=fal
     }
   });
   const host=new HostService(store,new CodexRuntime({store,servers,profiles}),profiles,{commonDir:join(root,"common")});
-  dispose.push(async()=>{host.duty.stop();await servers.close();store.close();await removeTempDir(root);});
+  // Simulate the scoped permission reply, including denied requests and retry references.
+  // The fixture never classifies conversation text.
+  const approve=(scope:{retry?:number;followUp?:string}={})=>async({text}:{text:string})=>{
+    const input=JSON.parse(text);
+    expect(input.接力授权).toBe(true);
+    return JSON.stringify({permit:true,evidence:input.本人,...scope});
+  };
+  const authorization=vi.spyOn(host.runtime,"replyOnly").mockImplementation(approve());
+  const refuse=(reason="本人没有授权这次操作")=>authorization.mockResolvedValueOnce(JSON.stringify({permit:false,reason}));
+  const allow=(scope:Parameters<typeof approve>[0])=>authorization.mockImplementationOnce(approve(scope));
+  dispose.push(async()=>{await host.stopWorkflows();await servers.close();store.close();removeTempDir(root);});
   const path=withRepository?join(root,"project"):root;
   if (withRepository) {
     mkdirSync(path);
@@ -177,7 +187,7 @@ async function setup(disablePeer?:string, withRepository=false, isolatedTask=fal
   await idle(task.id);
   const request={...input,members};
   const plan=host.releasePlans, cmd=(action:string,more={})=>plan.command(source,{action,operation:input.operation,...more});
-  return {servers,project,host,plan,source,cmd,store,task,idle,request,git,release,change:()=>{changed=true;}};
+  return {servers,project,host,plan,source,cmd,store,task,idle,request,git,release,authorization,allow,refuse,change:()=>{changed=true;}};
 }
 it("carries the failure, applies the project grant to the actual turn and blocks missing or unverified checks",async()=>{
   const {host,store,source,project,cmd,request,idle,servers,change}=await setup();
@@ -193,7 +203,7 @@ it("carries the failure, applies the project grant to the actual turn and blocks
   expect(task.originBrief?.itemId).toBe(itemId);
   expect(task.originBrief?.summary).not.toContain("sensitive");
   expect(task.requiredChecks?.[0]?.criterion).toContain("Invalid empty pathname");
-  expect(task.requiredChecks?.at(-1)?.criterion).toContain("中文路径");
+  expect(task.requiredChecks?.at(-1)?.criterion).toContain("原故障的回归验证");
   expect(store.getSession(session)?.options.permission).toBe("full-auto");
   expect(servers.fakes.get("work-mock")!.calls.filter(c=>c.method==="turn/start").map(c=>c.params)).toContainEqual(expect.objectContaining({
     threadId:store.getSession(session)?.runtimeRef,sandboxPolicy:{type:"dangerFullAccess"}
@@ -292,6 +302,25 @@ it("does not publish from a queued continuation while the original session is pa
   expect(release).toHaveBeenCalledTimes(1);
   expect(queued()).toHaveLength(1);
 },30000);
+it("expires a held release wake-up after stop without silencing the original conversation",async()=>{
+  const {host,plan,source,accept,fixSession,push,idle,release,store,cmd}=await fixture();
+  await accept(fixSession);
+  const git=await idle(push);
+  await plan.step(git,input.operation);
+  host.sessions.inbox.pause(source);
+  await accept(git);
+  const queued=()=>store.findItems(source,"user").find(item=>item.id.startsWith("i-release-"));
+  await vi.waitFor(()=>expect(queued()).toMatchObject({delivery:"held"}));
+  await cmd("stop");
+  const turn=store.latestWorkTurn(source)?.id;
+  host.sessions.inbox.resume(source);
+  await vi.waitFor(()=>expect(queued()).toMatchObject({delivery:"expired"}));
+  expect(store.latestWorkTurn(source)?.id).toBe(turn);
+  expect(release).not.toHaveBeenCalled();
+  const personal=retryChat(store,source).send("刚才哪个环节暂停了？");
+  expect(()=>host.sessions.inbox.checkSource(personal)).not.toThrow();
+  expect(()=>plan.checkWork(store.getSession(source)!.taskId!)).not.toThrow();
+},30000);
 it("stops a queued Git card after a member loses permission",async()=>{
   const {host,plan,progress,fixSession,accept,push,store}=await fixture();
   const result=await accept(fixSession);
@@ -357,15 +386,17 @@ it.each(["修复员","发版员"])("respects peer opt-out for %s when choosing a
 },30000);
 
 it("chooses peers for a direct goal without granting Git or publication via ordinary jobs",async()=>{
-  const {plan,source,store,git,release,request}=await setup();
+  const {plan,source,store,git,release,request,refuse}=await setup();
   const send=(text:string)=>store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
   const jobs=[{bot:"修复员",instruction:"修复启动问题",write:true},{bot:"提交员",instruction:"验证修复结果"},{bot:"发版员",instruction:"核对版本"}];
   for (const text of ["能否修复一下？","只分析启动问题","请分析启动问题","请修复启动问题，再让发版员核对版本","请修复启动问题，交给 @未知 复核"]) {
     send(text);
+    refuse();
     await expect(plan.propose(source,{jobs})).rejects.toThrow();
   }
   send("那你修复一下，提交推送后继续发版。");
   await expect(plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths,notes:request.notes,releases:request.releases})).rejects.toThrow(/文件/);
+  refuse("提交需核对专用步骤的授权");
   await expect(plan.propose(source,{jobs:[jobs[0],{bot:"提交员",instruction:"提交并推送"}]})).rejects.toThrow(/专用步骤/);
   const receipt=await plan.propose(source,{jobs});
   expect(receipt.status).toBe("已派卡");
@@ -375,7 +406,7 @@ it("chooses peers for a direct goal without granting Git or publication via ordi
 },30000);
 
 it.each(["clean","modified","untracked","hidden","in-place","release","checkout"] as const)("keeps the right input for a newly coordinated repair and review (%s)",async mode=>{
-  const {host,store,plan,source,idle,project,git,release,cmd,request}=await setup(undefined,true,mode==="checkout");
+  const {host,store,plan,source,idle,project,git,release,cmd,request,refuse}=await setup(undefined,true,mode==="checkout");
   if (mode==="checkout") {
     const cwd=store.getSession(source)!.cwd!;
     writeFileSync(join(cwd,"work.txt"),"uncommitted input");
@@ -387,6 +418,7 @@ it.each(["clean","modified","untracked","hidden","in-place","release","checkout"
   const text=mode==="in-place"?"请在原目录安排机器人修复启动问题，再验证。":mode==="release"?"安排机器人修复启动问题，提交推送后继续发版。":"请安排机器人修复启动问题，再验证。";
   if (mode==="in-place") {
     store.appendItem({id:randomUUID(),sessionId:source,type:"user",text:"请在原目录只读分析启动问题，不改文件。",fromPerson:true,createdAt:new Date().toISOString()});
+    refuse();
     await expect(plan.propose(source,{jobs:[{bot:"修复员",instruction:"修复启动问题",write:true},{bot:"提交员",instruction:"验证修复结果"}]})).rejects.toThrow();
   }
   store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
@@ -422,20 +454,24 @@ it.each(["clean","modified","untracked","hidden","in-place","release","checkout"
 },30_000);
 
 it("queues the delegated repair first and starts read-only verification only after acceptance",async()=>{
-  const {host,plan,source,store,idle,git,release,request}=await setup();
+  const {host,plan,source,store,idle,git,release,request,refuse,allow}=await setup();
   const send=(text:string)=>store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
-  const jobs=[{bot:"修复员",instruction:"修复发版脚本的解压错误",write:true},{bot:"提交员",instruction:"验证中文路径回归用例"}];
+  const jobs=[{bot:"修复员",instruction:"处理上一轮查出的故障",write:true,contract:"archive-repair"},{bot:"提交员",instruction:"验证中文路径回归用例"}];
   for (const text of ["安排机器人分析是否需要修复","请安排机器人只读检查","安排机器人修复一下，全程只读","别安排机器人修复","能否安排机器人修复一下？","安排机器人修复一下，交给 @未知 验证"]) {
     send(text);
+    refuse();
     await expect(plan.propose(source,{jobs})).rejects.toThrow();
   }
   store.appendItem({id:randomUUID(),sessionId:source,type:"agent",markdown:"tar.exe 解压中文路径失败",streaming:false,createdAt:new Date().toISOString()});
   const text="那你安排机器人修复一下，提交推送后继续发版。";
   send(text);
   store.updateSession(source,{status:"running"});
+  refuse("仅允许用 jobs 承接修复和验证");
   await expect(plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths,notes:request.notes,releases:request.releases})).rejects.toThrow(/jobs/);
+  refuse("提交需核对专用步骤的授权");
   await expect(plan.propose(source,{jobs:[jobs[0],{bot:"提交员",instruction:"提交并推送"}]})).rejects.toThrow(/专用步骤/);
-  const receipt=await plan.propose(source,{jobs});
+  allow({followUp:"请只补充允许提交的文件范围、是否允许公开发布、发布产品、版本号、正式版或测试版、公开发布说明。"});
+  const receipt=await plan.propose(source,{jobs,includePreviousAnswer:true});
   expect(receipt.status).toContain("本轮结束后自动派卡");
   expect(receipt.note).toContain("只追问缺失的授权");
   expect(await plan.propose(source,{jobs})).toEqual(receipt);
@@ -454,7 +490,9 @@ it("queues the delegated repair first and starts read-only verification only aft
   expect(store.getSession(session)?.options.permission).toBe("full-auto");
   expect(task.originBrief?.goal).toBe(text);
   expect(task.originBrief?.summary).toContain("解压中文路径失败");
-  expect(task.requiredChecks?.length).toBeGreaterThan(0);
+  expect(task.requiredChecks?.map(row=>row.criterion)).toEqual(expect.arrayContaining([
+    expect.stringContaining("中文路径"),"按分工交付成果和验证证据。"
+  ]));
   const result=host.orchestration.submit(session,"已修复","回归通过",{acceptanceChecks:task.requiredChecks!.map(row=>({
     requiredId:row.id,criterion:row.criterion,status:"verified" as const,detail:"重跑中文路径用例通过"
   }))});
@@ -474,6 +512,58 @@ it("queues the delegated repair first and starts read-only verification only aft
 },30000);
 
 const retryJobs=[{bot:"修复员",instruction:"修复中文路径解压失败",write:true},{bot:"提交员",instruction:"只读验证中文路径回归用例"}];
+
+it("gives the permission check the bot's last question and never dispatches a malformed or stale grant",async()=>{
+  const {host,plan,store,request,authorization,refuse}=await setup(undefined,true);
+  const home=await host.bots.home(request.members.publish);
+  const {send,answer}=retryChat(store,home.id);
+  const count=store.listTasks().length;
+  const propose=()=>plan.propose(home.id,{jobs:retryJobs});
+  answer("这次只讨论解压失败的原因，可以吗？");
+  send("好");
+  refuse("本人只同意讨论");
+  await expect(propose()).rejects.toThrow(/只同意讨论/);
+  answer("我把解压问题修好，再让同事独立验证，可以吗？");
+  send("好");
+  authorization.mockResolvedValueOnce("没问题").mockResolvedValueOnce(JSON.stringify({permit:true,evidence:"不存在的原话"}));
+  await expect(propose()).rejects.toThrow(/未能核实/);
+  await expect(propose()).rejects.toThrow(/未能核实/);
+  const input=authorization.mock.calls.at(-1)![0];
+  expect(input.instructions).toContain("amo_whoami");
+  expect(input.instructions).toContain("发版员");
+  expect(JSON.parse(input.text)).toMatchObject({本人:"好",对话:expect.arrayContaining([
+    {回复:"这次只讨论解压失败的原因，可以吗？"},{回复:"我把解压问题修好，再让同事独立验证，可以吗？"}
+  ])});
+  authorization.mockImplementationOnce(async()=>{
+    send("等一下，我要换项目。");
+    return JSON.stringify({permit:true,evidence:"好"});
+  });
+  await expect(propose()).rejects.toThrow(/原消息已变化/);
+  expect(store.listTasks()).toHaveLength(count);
+  expect(plan.history(home.id)).toEqual([]);
+  answer("确认仍用刚才的项目，着手修复并独立验证吗？");
+  const consent=send("好");
+  store.updateSession(home.id,{status:"running"});
+  const accepted=await propose();
+  expect(plan.history(home.id)).toMatchObject([{operation:accepted.operation,messageId:consent.id,queued:true}]);
+  await plan.command(home.id,{action:"stop",operation:accepted.operation});
+},30000);
+
+it("lets the source model stop only the active relay in its own chat, with a new personal message",async()=>{
+  const {plan,store,source,authorization}=await setup();
+  const {send}=retryChat(store,source);
+  send("先排查再复核。");
+  const receipt=await plan.propose(source,{jobs:[{bot:"修复员",instruction:"排查"},{bot:"提交员",instruction:"复核"}]});
+  const relay=(action:string,operation=receipt.operation)=>plan.propose(source,{relay:{action,operation}});
+  await expect(relay("stop")).rejects.toThrow(/本人本轮/);
+  send("这个流程到此为止。");
+  await expect(relay("stop",randomUUID())).rejects.toThrow(/当前会话/);
+  await expect(relay("retry")).rejects.toThrow(/等待恢复/);
+  expect(await relay("status")).toMatchObject({status:"已派卡",note:""});
+  expect((await relay("stop")).status).toBe("已停止");
+  expect(plan.history(source)[0]?.stopped).toBe(true);
+  expect(authorization).not.toHaveBeenCalled();
+},30000);
 
 async function relayFixture(existingLead=false, withRepository=false) {
   const base=await setup(undefined,withRepository);
@@ -650,12 +740,13 @@ it("rejects the accepted Git step and its recovery after the original release ta
   expect(release).not.toHaveBeenCalled();
 },30000);
 
-it("limits follow-up to missing details for the requested operations",()=>{
-  const ask=(request:string)=>missingDetails({...input,request,jobs:[{botId:"a",instruction:"修复",write:true}]});
+it("renders only the question supplied with the authorized plan, independent of the words in the request",()=>{
+  const ask=(request:string,followUp?:string)=>missingDetails({...input,request,followUp,jobs:[{botId:"a",instruction:"修复",write:true}]});
   expect(ask("修复发版工具并验证")).toBe("");
   expect(ask("修复后推送通知")).toBe("");
-  expect(ask("修复并提交")).toBe("请只补充允许提交的文件范围。");
-  expect(ask("修复 src/main.ts，提交推送后公开发布 Studio 1.2.3 正式版")).toBe("请只补充公开发布说明。");
+  expect(ask("修复并提交")).toBe("");
+  expect(ask("修复并提交","准备提交哪些文件？")).toBe("准备提交哪些文件？");
+  expect(ask("按刚才那样办。","公开发布说明怎么写？")).toBe("公开发布说明怎么写？");
 });
 it("does not start a writable relay from a bot chat without a project baseline",async()=>{
   const {host,plan,store,request}=await setup();
@@ -796,7 +887,7 @@ function retryChat(store:Store,sessionId:string) {
   };
 }
 it("retries a failed collaboration once with the original diagnosis and no Git or release grants",async()=>{
-  const {plan,store,source,request,git,release}=await setup();
+  const {plan,store,source,request,git,release,allow,authorization}=await setup();
   const {send,failed,answer}=retryChat(store,source);
   const diagnosis=answer("tar.exe 解压中文路径失败");
   const goal="那你安排机器人修复一下，提交推送后继续发版。";
@@ -805,8 +896,13 @@ it("retries a failed collaboration once with the original diagnosis and no Git o
   answer("派单失败，请重新说明。");
   const retry=send("再来一次");
   store.updateSession(source,{status:"running"});
+  allow({retry:1});
   await expect(plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths})).rejects.toThrow(/jobs/);
+  allow({retry:1,followUp:"还需要确认发布范围。"});
   const receipt=await plan.propose(source,{jobs:retryJobs});
+  expect(JSON.parse(authorization.mock.calls.at(-1)![0].text)).toMatchObject({
+    本人:"再来一次",对话:expect.arrayContaining([{本人:goal,失败原话编号:1},{回复:"派单失败，请重新说明。"}])
+  });
   expect(receipt.status).toContain("本轮结束后自动派卡");
   expect(receipt.note).toContain("只追问缺失的授权");
   expect(await plan.propose(source,{jobs:retryJobs})).toEqual(receipt);
@@ -825,16 +921,18 @@ it("retries a failed collaboration once with the original diagnosis and no Git o
 },30000);
 
 it("recovers the original repair after 再来一次, a status question, 继续 and 重新派单",async()=>{
-  const {plan,store,source}=await setup();
+  const {plan,store,source,allow,refuse}=await setup();
   const {send,failed,answer}=retryChat(store,source);
   const diagnosis=answer("Studio 实际构建在源码解压阶段失败。Windows tar.exe 报 Invalid empty pathname。");
   const goal="那你安排机器人修复一下，提交推送后继续发版。";
   send(goal); failed(); send("再来一次"); failed(); send("还不行吗？");
+  refuse("这是提问，不应派单");
   await expect(plan.propose(source,{jobs:retryJobs})).rejects.toThrow(/提问/);
   expect(await plan.command(source,{action:"status"})).toBeNull();
   send("继续"); failed();
   answer("请直接发送「重新派单」。");
   send("重新派单");
+  allow({retry:3});
   const receipt=await plan.propose(source,{jobs:retryJobs});
   expect(receipt.taskIds).toHaveLength(2);
   expect((await plan.command(source,{action:"status"}))?.request.request).toBe(goal);
@@ -842,7 +940,7 @@ it("recovers the original repair after 再来一次, a status question, 继续 a
 },30000);
 
 it("resolves a long uninterrupted chain of failed retries including a final 继续",async()=>{
-  const {plan,store,source}=await setup();
+  const {plan,store,source,allow}=await setup();
   const {send,failed}=retryChat(store,source);
   const goal="安排机器人修复解压失败";
   send(goal); failed();
@@ -850,13 +948,14 @@ it("resolves a long uninterrupted chain of failed retries including a final 继�
     send("再试一次"); failed("mcp__amo__bot_collaborate");
   }
   send("继续");
+  allow({retry:10});
   const receipt=await plan.propose(source,{jobs:retryJobs});
   expect(receipt.taskIds).toHaveLength(2);
   expect((await plan.command(source,{action:"status"}))?.request.request).toBe(goal);
 },30000);
 
 it("never takes a failed dispatch from another chat as consent, even with a screenshot",async()=>{
-  const {host,project,plan,store,source,idle}=await setup();
+  const {host,project,plan,store,source,idle,allow,refuse}=await setup();
   const original=retryChat(store,source);
   original.send("安排机器人修复解压失败");
   original.failed();
@@ -865,45 +964,59 @@ it("never takes a failed dispatch from another chat as consent, even with a scre
   const other=retryChat(store,session!.id);
   const count=store.listTasks().length;
   other.send("【图片 1：image.png】 你自己尝试 直到完成。");
+  refuse("请在原会话核对失败的安排");
   await expect(plan.propose(session!.id,{jobs:retryJobs})).rejects.toThrow(/原会话/);
   other.send("继续");
-  await expect(plan.propose(session!.id,{jobs:retryJobs})).rejects.toThrow(/当前会话没有可接续/);
+  allow({retry:1});
+  await expect(plan.propose(session!.id,{jobs:retryJobs})).rejects.toThrow(/未能核实/);
   expect(store.listTasks()).toHaveLength(count);
   expect(await plan.command(source,{action:"status"})).toBeNull();
   expect(await plan.command(session!.id,{action:"status"})).toBeNull();
 },30000);
 
 it("keeps questions, intervening instructions, non-person messages and unrelated failures out of retries",async()=>{
-  const {plan,store,source}=await setup();
+  const {plan,store,source,refuse,allow}=await setup();
   const {send,failed,completed}=retryChat(store,source);
   const goal="安排机器人修复解压失败";
   const propose=()=>plan.propose(source,{jobs:retryJobs});
   const count=store.listTasks().length;
   send(goal); failed(); send("继续？");
+  refuse("只是提问");
   await expect(propose()).rejects.toThrow(/提问/);
   send(goal); failed(); send("先别改"); failed(); send("继续");
+  refuse();
   await expect(propose()).rejects.toThrow();
   send(goal); failed(); send("还不行吗？"); completed(); send("重新派单");
+  allow({retry:1});
   await expect(propose()).rejects.toThrow();
   send(goal); failed(); send("继续"); completed(); send("再来一次");
+  allow({retry:1});
   await expect(propose()).rejects.toThrow();
   send(goal); failed("amo.bot_peers"); send("再来一次");
+  allow({retry:1});
   await expect(propose()).rejects.toThrow();
   send(goal,false); failed(); send("再来一次");
+  allow({retry:1});
   await expect(propose()).rejects.toThrow();
   send(goal); failed(); send("再来一次",false);
   await expect(propose()).rejects.toThrow(/本人/);
   send("@修复员 修复 src/main.ts，然后 @提交员 提交"); failed(); send("再来一次");
+  allow({retry:1});
   await expect(plan.propose(source,{fix:"修复员",git:"提交员",paths:["src/main.ts"]})).rejects.toThrow(/jobs/);
   send(goal); failed(); send("还不行吗？");
+  refuse();
   await expect(propose()).rejects.toThrow();
   send("取消协作"); send("再来一次");
+  refuse();
   await expect(propose()).rejects.toThrow();
   send("安排机器人只读检查解压问题"); failed(); send("重试");
+  refuse("未明确授权修改");
   await expect(propose()).rejects.toThrow(/未明确授权/);
   send("@修复员 先修复解压问题，然后 @提交员 复核"); failed(); send("再试一次");
+  refuse("与本人指定的顺序不符");
   await expect(plan.propose(source,{jobs:retryJobs.slice().reverse()})).rejects.toThrow(/顺序/);
   store.updateSession(source,{status:"running"});
+  allow({retry:1});
   await propose();
   send("先别改");
   store.updateSession(source,{status:"idle"});
@@ -922,7 +1035,7 @@ it("validates unnamed release operations against the same explicit scope",async(
 },30000);
 
 it("dispatches the original request once and never adds Git or release authority",async()=>{
-  const {plan,source,store,request,git,release}=await setup();
+  const {plan,source,store,request,git,release,refuse}=await setup();
   const propose=()=>plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths,notes:request.notes,releases:request.releases});
   const add=(text:string,fromPerson=true)=>store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson,createdAt:new Date().toISOString()});
   add("转述发布要求",false);
@@ -936,6 +1049,7 @@ it("dispatches the original request once and never adds Git or release authority
   add("@修复员 先分析如何修复，然后 @提交员 复核提交记录");
   await expect(plan.propose(source,commit)).rejects.toThrow();
   add("@修复员 修复 src/main.ts，然后 @提交员 提交");
+  refuse("只授权本地提交");
   await expect(plan.propose(source,{...commit,push:true})).rejects.toThrow();
   await expect(plan.propose(source,{...commit,paths:[...request.paths,"other.ts"]})).rejects.toThrow();
   expect(store.listTasks()).toHaveLength(count);
@@ -951,21 +1065,27 @@ it("dispatches the original request once and never adds Git or release authority
 },30000);
 
 it("continues a settled chat but leaves a delivered task closed",async()=>{
-  const {plan,store,task,source,request}=await setup();
+  const {plan,store,task,source}=await setup();
   const text="@修复员 先检查文件，然后 @提交员 复核结果";
-  const cmd=()=>plan.command(source,{action:"chat",operation:randomUUID(),text,members:{fix:"",git:"",publish:"",job0:request.members.fix,job1:request.members.git}});
+  retryChat(store,source).send(text);
+  await expect(plan.command(source,{action:"chat",operation:randomUUID(),text})).rejects.toThrow(/未知/);
+  const cmd=()=>plan.propose(source,{jobs:[{bot:"修复员",instruction:"检查文件"},{bot:"提交员",instruction:"复核结果"}]});
   store.updateTask(task.id,{column:"done"});
   await expect(cmd()).rejects.toThrow(/任务状态/);
   store.updateTask(task.id,{column:"review"});
-  expect((await cmd())?.stages).toHaveLength(2);
+  expect((await cmd()).taskIds).toHaveLength(2);
 },30000);
 
 it("drops stale queued work before dispatch and rejects a different recipient or extra write permission",async()=>{
-  const {plan,store,source}=await setup();
+  const {plan,store,source,request,authorization,refuse}=await setup();
   const send=(text:string)=>store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
-  send("请 @修复员 先分析故障，再 @提交员 评审结果");
+  const text="请 @修复员 先分析故障，再 @提交员 评审结果";
+  store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString(),
+    botLetter:{kind:"mention",botId:request.members.fix,destination:"home",text,others:[{botId:request.members.git,destination:"home"}]}});
   const jobs=[{bot:"修复员",instruction:"分析故障"},{bot:"提交员",instruction:"评审结果"}];
-  await expect(plan.propose(source,{jobs:jobs.slice().reverse()})).rejects.toThrow();
+  await expect(plan.propose(source,{jobs:[jobs[0],{bot:"发版员",instruction:"复核"}]})).rejects.toThrow(/收件人/);
+  expect(authorization).not.toHaveBeenCalled();
+  refuse();
   await expect(plan.propose(source,{jobs:[{...jobs[0],write:true,instruction:"修改文件"},jobs[1]]})).rejects.toThrow();
   store.updateSession(source,{status:"running"});
   const count=store.listTasks().length;
@@ -979,13 +1099,15 @@ it("drops stale queued work before dispatch and rejects a different recipient or
 },30000);
 
 it("dispatches a named repair and review once when the arranging turn ends",async()=>{
-  const {plan,source,store}=await setup();
+  const {plan,source,store,refuse}=await setup();
   const send=(text:string)=>store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
   const jobs=[{bot:"修复员",instruction:"修复启动问题",write:true},{bot:"提交员",instruction:"复核结果"}];
   const text="请 @修复员 先排查并修复启动问题，然后 @提交员 复核结果";
   send(text+"，全程只读");
+  refuse();
   await expect(plan.propose(source,{jobs})).rejects.toThrow();
   send("如果"+text+"会发生什么");
+  refuse();
   await expect(plan.propose(source,{jobs})).rejects.toThrow();
   send(text);
   store.updateSession(source,{status:"running"});
@@ -1090,9 +1212,8 @@ it("keeps a plain origin task in doing while its collaboration advances and move
   await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("review"),{timeout:4000});
 
   // Stopping a freshly launched collaboration also settles the origin task back to review.
-  const op2=randomUUID();
-  await plan.command(originSession,{action:"chat",operation:op2,text:"@修复员 先检查文件，然后 @提交员 复核结果",
-    members:{fix:"",git:"",publish:"",job0:request.members.fix,job1:request.members.git}});
+  retryChat(store,originSession).send("@修复员 先检查文件，然后 @提交员 复核结果");
+  const {operation:op2}=await plan.propose(originSession,{jobs:[{bot:"修复员",instruction:"检查文件"},{bot:"提交员",instruction:"复核结果"}]});
   expect(store.getTask(origin.id)?.column).toBe("doing");
   await plan.command(originSession,{action:"stop",operation:op2});
   await vi.waitFor(()=>expect(store.getTask(origin.id)?.column).toBe("review"),{timeout:4000});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sessionRoutingMention, type FileMark, type Session, type Task, type Workspace } from "@amo-studio/protocol";
-import { quickCommitBrief, mentionGroups, mentionSpans, nearbySessions, splitMentionRefs, routingMentions, routingMentionError, withMentionRefs } from "./mentions.js";
+import { bindMention, editedPicks, mentionOffsets, moveMentions, recalledPicks, quickCommitBrief, mentionGroups, mentionSpans, nearbySessions, splitMentionRefs, routingMentions, routingMentionError, withMentionRefs } from "./mentions.js";
 
 const task = (id: string, title: string, extra: Partial<Task> = {}) => ({ id, title, column: "doing", archivedAt: null, workspaceId: "w1", topicId: null, ...extra }) as unknown as Task;
 const session = (id: string, title: string, extra: Partial<Session> = {}) =>
@@ -98,6 +98,27 @@ describe("the message as sent", () => {
 });
 
 describe("mentionSpans", () => {
+  it("does not match a longer name or act on a quoted copy after replacement", () => {
+    expect(mentionSpans("讨论 @甲方 的要求", ["甲"])).toEqual([{ text: "讨论 @甲方 的要求", mention: false }]);
+    const old = new Map([["快速提交", bindMention({ kind: "commit", push: true }, 0)]]);
+    const example = "只是解释“@快速提交”这四个字";
+    expect(withMentionRefs(example, old)).toBe(example);
+    const replacement = "@快速提交 的说明";
+    const kept = editedPicks("@快速提交 ", replacement, old, new Map());
+    expect(withMentionRefs(replacement, kept)).toBe(replacement);
+    expect(withMentionRefs("@快速提交", recalledPicks("@快速提交", old))).toBe("@快速提交");
+    expect(withMentionRefs("@快速提交", new Map([["快速提交", { kind: "commit", push: true }]]))).toBe("@快速提交");
+  });
+
+  it("keeps an untouched chip through an insertion and cannot transfer it to a second occurrence", () => {
+    const before = "@甲 核对 @甲";
+    const original = new Map([["甲", bindMention({ kind: "bot", id: "first" }, 0)]]);
+    const kept = editedPicks(before, "请 " + before, original, moveMentions(mentionOffsets(original), 0, 0, 2));
+    expect(kept.get("甲")?.binding).toEqual({ ...original.get("甲")!.binding, at: 2 });
+    expect(editedPicks(before, before.slice(3), original, moveMentions(mentionOffsets(original), 0, 3, 0)).size).toBe(0);
+    expect(editedPicks(before, "@甲方 核对 @甲", original, mentionOffsets(original)).size).toBe(0);
+  });
+
   it("cuts out the picked names, longest first, and leaves other @ alone", () => {
     expect(mentionSpans("看 @掉落表 和 @掉落表二 再问 @别人", ["掉落表", "掉落表二"])).toEqual([
       { text: "看 ", mention: false },
@@ -141,8 +162,8 @@ describe("派工组和快捷指令", () => {
   });
 
   it("「@快速提交」 tells the model to commit split by content, pull with a merge, push only when chosen, and ask about the unclear and conflicts (10-26)", () => {
-    expect(withMentionRefs("改完了 @快速提交", new Map([["快速提交", { kind: "commit" as const, push: false }]]))).toBe(`改完了 @快速提交\n\n${quickCommitBrief(false)}`);
-    const picked = new Map([["快速提交", { kind: "commit" as const, push: true }]]);
+    expect(withMentionRefs("改完了 @快速提交", new Map([["快速提交", bindMention({ kind: "commit", push: false }, 4)]]))).toBe(`改完了 @快速提交\n\n${quickCommitBrief(false)}`);
+    const picked = new Map([["快速提交", bindMention({ kind: "commit", push: true }, 4)]]);
     expect(withMentionRefs("改完了 @快速提交", picked)).toBe(`改完了 @快速提交\n\n${quickCommitBrief(true)}`);
     for (const push of [false, true]) {
       expect(quickCommitBrief(push)).toContain("分成多条 commit");
@@ -158,13 +179,14 @@ describe("派工组和快捷指令", () => {
   });
 
   it("reads a sent message back: the person's text, its @ names with what was said of them, and 快速提交 (2026-10-28)", () => {
-    const sent = withMentionRefs("改完 @掉落表 了，@快速提交", new Map([["掉落表", { kind: "task" as const, id: "t1" }], ["快速提交", { kind: "commit" as const, push: true }]]));
+    const body = "改完 @掉落表 了，@快速提交";
+    const sent = withMentionRefs(body, new Map([["掉落表", { kind: "task" as const, id: "t1" }], ["快速提交", bindMention({ kind: "commit", push: true }, body.indexOf("@快速提交"))]]));
     const back = splitMentionRefs(sent);
     expect(back.text).toBe("改完 @掉落表 了，@快速提交");
     expect(back.commit).toEqual({ push: true });
     expect([...back.names.keys()]).toEqual(["掉落表", "快速提交"]);
     expect(back.names.get("掉落表")).toContain("AMO 任务 t1");
-    expect(splitMentionRefs(withMentionRefs("@快速提交", new Map([["快速提交", { kind: "commit" as const, push: false }]]))).commit).toEqual({ push: false });
+    expect(splitMentionRefs(withMentionRefs("@快速提交", new Map([["快速提交", bindMention({ kind: "commit", push: false }, 0)]]))).commit).toEqual({ push: false });
     // A message without them is left as it is.
     expect(splitMentionRefs("提到的任务：随便写写")).toEqual({ text: "提到的任务：随便写写", names: new Map(), commit: null, blocks: "" });
   });

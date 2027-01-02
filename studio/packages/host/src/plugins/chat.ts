@@ -3,7 +3,7 @@ import type { PluginOperation, PluginRegistration } from "./sdk.js";
 
 // Also used in the delivery receipt so a reconnect cannot renew the time or round budget.
 export const discussionSchema = z.object({
-  root: z.string(), starter: z.string(), peers: z.array(z.string()).nonempty(),
+  root: z.string(), starter: z.string(), peers: z.array(z.string()).nonempty(), peerNames: z.array(z.string()).optional(),
   started: z.number(), until: z.number(), remaining: z.number().int().nonnegative(),
   target: z.string().optional(), sentIds: z.array(z.string()).optional(),
 });
@@ -30,17 +30,17 @@ export type DiscussionEvent = {
 type Incoming = { event: DiscussionEvent; rows: DiscussionTurn[]; now: number; discuss: boolean; robotName: string };
 type IncomingResult = { question: string; request: string; discussion?: { state: Discussion; history: DiscussionHistory } };
 type DiscussionPrompt = {
-  robotName: string; rules: string; history: DiscussionHistory; incoming?: { question: string; actor?: string };
-  state: Pick<Discussion, "started" | "until" | "remaining">; now: number;
+  history: DiscussionHistory; incoming?: { question: string; actor?: string };
+  state: Pick<Discussion, "started" | "until" | "remaining" | "peers" | "peerNames">; now: number;
 };
-type ReplyPrompt = { robotName: string; rules: string; description: string; capabilities: string[]; webSearch: boolean };
+type ReplyPrompt = Record<string, never>;
 
 declare module "./sdk.js" {
   interface PluginOperations {
     "chat.incoming": PluginOperation<Incoming, IncomingResult>;
     "chat.discussion-history": PluginOperation<{ rows: DiscussionTurn[]; root: string }, { history: DiscussionHistory }>;
     "chat.discussion-prompt": PluginOperation<DiscussionPrompt, { continuation?: { instructions: string; timeout: number }; summary: string; text: string; fallback: string }>;
-    "chat.discussion-reply": PluginOperation<{ state: Discussion; raw: string; now: number }, { reply?: string; target?: string }>;
+    "chat.discussion-reply": PluginOperation<{ state: Discussion; raw: string; now: number }, { reply?: string; target?: string; until?: number }>;
     "chat.reply-prompt": PluginOperation<ReplyPrompt, { instructions: string }>;
   }
 }
@@ -60,7 +60,7 @@ export const chatOperations = {
   },
   "chat.discussion-reply": {
     permission: "chat.messaging", kind: "request",
-    reply: z.strictObject({ reply: z.string().min(1).max(1800).optional(), target: z.string().optional() }),
+    reply: z.strictObject({ reply: z.string().min(1).max(1800).optional(), target: z.string().optional(), until: z.number().finite().optional() }),
   },
   "chat.reply-prompt": { permission: "chat.messaging", kind: "request", reply: z.strictObject({ instructions: z.string().min(1) }) },
 } as const;

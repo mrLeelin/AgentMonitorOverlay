@@ -153,7 +153,7 @@ export function QuickStart({
             resources={[]}
             aria-label="快速新任务"
             placeholder="一句话开始新任务，@ 添加机器人或引用项目、任务"
-            onChange={(text) => update({ text })}
+            onChange={mentions.change} mentionOffsets={mentions.offsets}
             onSelect={mentions.track}
             mentions={mentions.names}
             mentionKinds={mentions.kinds} routingIds={mentions.routingIds}

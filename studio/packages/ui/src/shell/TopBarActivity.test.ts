@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { DecisionRequest, ModelProfile, ProfileChoices, ScheduleProposal, Session, StudioBot, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { DecisionRequest, ModelProfile, PlaneBotAttention, ProfileChoices, ScheduleProposal, Session, StudioBot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { describe, expect, it } from "vitest";
 import { buildTopBarActivity } from "./topBarActivityModel.js";
 import { TopBarActivity } from "./TopBarActivity.js";
@@ -73,12 +73,30 @@ const session = (id: string, patch: Partial<Session>): Session =>
   }) as Session;
 
 describe("buildTopBarActivity", () => {
+  it("uses the actual work order state regardless of words in the pause reason or failure caption", () => {
+    const base: PlaneBotAttention = {id:"order",taskId:null,botName:bot.name,botTaskId:"home",botSessionId:"chat",
+      item:{number:"1",title:"等待验收的异常"},state:"paused"};
+    const kind = (patch: Partial<PlaneBotAttention>) => buildTopBarActivity({
+      tasks:[],sessions:[],workspaces:[ws],topics:[],decisions:[],proposals:[],bots:[bot],profiles,choices,planeJobs:[{...base,...patch}],
+    }).pending[0]?.kind;
+    expect(kind({systemPauseReason:"交付审核失败"})).toBe("decision");
+    expect(kind({systemPauseReason:"Paused"})).toBe("decision");
+    expect(kind({state:"awaiting-user",unityFailure:{runId:"run",message:"验收未通过"}})).toBe("decision");
+    expect(kind({state:"failed",failureStage:"rework"})).toBe("issue");
+    expect(kind({state:"failed",failureStage:"writeback",mode:"managed"})).toBe("issue");
+    expect(kind({state:"review",unityEnvironment:{runId:"run",message:"Interrupted"}})).toBe("issue");
+    expect(kind({state:"review"})).toBe("review");
+    expect(kind({state:"sent",requesterReview:"confirmed"})).toBe("decision");
+  });
+
   it("surfaces only the delivered lead that another live task is waiting for, once per version", () => {
     const args = { sessions: [], workspaces: [ws], topics: [topic], decisions: [], proposals: [], bots: [], profiles, choices, planeJobs: [] };
     const tasks = [task("root", { lead: true, column: "done", finalDelivery: { mode: "auto", delivered: true } }),
       task("one", { column: "todo" }), task("two", { column: "todo" })];
     expect(buildTopBarActivity({ ...args, tasks }).pending).toHaveLength(0);
     const prerequisites = { one: ["root"], two: ["root"] };
+    const isolated = task("root", { lead:true, column:"done", finalDelivery:{mode:"auto", delivered:true, adoptionPending:true, recognizedAt:"2027-01-02"} });
+    expect(buildTopBarActivity({ ...args, tasks:[isolated, ...tasks.slice(1)], prerequisites }).pending).toHaveLength(0);
     expect(buildTopBarActivity({ ...args, tasks, prerequisites }).pending).toMatchObject([
       { kind: "review", detail: expect.stringContaining("补验"), target: { kind: "responsibility", taskId: "root" } },
     ]);

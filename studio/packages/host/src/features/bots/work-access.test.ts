@@ -56,17 +56,23 @@ it("binds confirmation to current project limits and revokes each type independe
     record(receipt);
     return receipt;
   });
+  const resolve=async (input:ReturnType<typeof draft>,kind="execute")=>{
+    vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({action:"assign",kind,changesAllowed:true}));
+    const result=await work.resolveHome(bot.id,input);
+    Object.assign(input,{conversationId:result.conversationId});
+    return result;
+  };
   const first = draft(a.id, "请修复订单排序");
-  const old = work.homePreview(bot.id, first);
+  const old=await resolve(first);
   expect(old.fileAccess).toContain("需要审批");
   host.bots.save({ changes: { executionMode: "read-only" } }, bot.id);
-  expect(work.homePreview(bot.id, first).fileAccess).toContain("只读");
-  await expect(work.dispatchHome(bot.id, { ...first, action: "execute", revision: old.revision, confirm: true }, appoint)).rejects.toThrow("授权");
+  expect((await resolve({...first})).fileAccess).toContain("只读");
+  await expect(work.dispatchHome(bot.id, { ...first, action: "execute", revision: old.revision, confirm: true }, appoint)).rejects.toThrow("变化");
   expect(work.homeGrants(bot.id)).toEqual([]);
   host.bots.save({ changes: { executionMode: "standard" } }, bot.id);
   for (const project of [a, b]) {
-    for (const request of [draft(project.id, "请修复订单排序"), draft(project.id, "请开发一套完整的仓储系统")]) {
-      const preview = work.homePreview(bot.id, request);
+    for (const [kind,request] of [["execute",draft(project.id,"请修复订单排序")],["lead",draft(project.id,"请开发一套完整的仓储系统")]] as const) {
+      const preview=await resolve(request,kind);
       expect(preview.confirmation).toBe(true);
       const result = await work.dispatchHome(bot.id, { ...request, action: preview.kind, revision: preview.revision, confirm: true }, appoint);
       if (preview.kind === "execute") expect(store.listSessions({ taskId: result.taskId })[0]?.options).toMatchObject({ executionMode: "standard", permission: "workspace-write" });
@@ -75,8 +81,8 @@ it("binds confirmation to current project limits and revokes each type independe
   work.revokeHomeGrant(bot.id, { workspaceId: a.id, kind: "execute" });
   work.revokeHomeGrant(bot.id, { workspaceId: b.id, kind: "lead" });
   for (const project of [a, b]) {
-    expect(work.homePreview(bot.id, draft(project.id, "请修复登录按钮")).confirmation).toBe(project === a);
-    expect(work.homePreview(bot.id, draft(project.id, "请开发一套完整的商城系统")).confirmation).toBe(project === b);
+    expect((await resolve(draft(project.id,"请修复登录按钮"))).confirmation).toBe(project===a);
+    expect((await resolve(draft(project.id,"请开发一套完整的商城系统"),"lead")).confirmation).toBe(project===b);
   }
   await host.botLeads.flush();
 });
@@ -84,9 +90,11 @@ it("binds confirmation to current project limits and revokes each type independe
 it("does not restart a failed commission after revocation, even after a new grant", async () => {
   const { host, work, bot, a } = fixture();
   const chat = await host.bots.home(bot.id);
-  const send = (text: string) => {
+  const send = async (text: string) => {
     const draft = { sessionId: chat.id, workspaceId: a.id, operationId: crypto.randomUUID(), text, useWorktree: false };
-    const plan = work.homePreview(bot.id, draft);
+    vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce('{"action":"assign","kind":"execute","changesAllowed":true}');
+    const plan=await work.resolveHome(bot.id,draft);
+    Object.assign(draft,{conversationId:plan.conversationId});
     expect(plan.confirmation).toBe(true);
     return work.dispatchHome(bot.id, { ...draft, action: "execute", revision: plan.revision, confirm: true }, () => { throw new Error("unexpected lead"); });
   };

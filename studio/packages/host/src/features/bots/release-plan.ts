@@ -5,7 +5,7 @@ import { captureOrigin, freezeBrief } from "../botdata/task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolve } from "node:path";
-import { narrowerExecutionMode, collaborationRoles, directCollaboration, managementRoot, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
+import { narrowerExecutionMode, collaborationRoles, managementRoot, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -16,7 +16,7 @@ import { botsEnabled, saveTaskExecutor } from "../botdata/data.js";
 import { assignmentFingerprint as hash } from "./assignment.js";
 import { collaborationDecision, missingDetails, reportCollaboration, type CollaborationReportHost } from "./collaboration-report.js";
 import { releaseCheckout, executeGit, executeRelease, snapshot, type OperationState } from "./release-operations.js";
-import { homeProjects, targetHomeProject } from "./home-intent.js";
+import { collaborationContext, collaborationScope, latestPerson, type ChatRequest } from "./collaboration-scope.js";
 import { registerBotDelivery } from "../checkout/bot-delivery-state.js";
 
 const key = "bots.release-plans";
@@ -28,21 +28,23 @@ const needsWrite = (request:ReleaseRequest)=>!request.jobs || request.jobs.some(
 const followUp = "修复和验证均验收通过后，由主控对照本人原话和实际差异，列明已核实的文件和版本，只追问缺失的授权。不要要求重发完整指令，不得代为授权。";
 const title = { fix:"修复并验证", git:"提交与推送", publish:"发布与回读" };
 const id = z.string().min(1).max(160);
+const contract=z.enum(["repair","archive-repair"]);
 const relayAction=z.object({
-  action:z.enum(["status","accept","return","amend"]),operation:id.optional(),resultId:id.optional(),
+  action:z.enum(["status","accept","return","amend","stop","retry"]),operation:id.optional(),resultId:id.optional(),
   fromStep:z.number().int().min(1).max(12).optional(),review:z.string().trim().min(1).max(2000).optional(),
 });
 export const proposalSchema=z.object({
-  relay:relayAction.optional(),
-  jobs:z.array(z.object({bot:id,instruction:z.string().trim().min(1).max(1500),write:z.boolean().default(false)})).min(2).max(12).optional(),
+  relay:relayAction.optional(),project:id.optional(),includePreviousAnswer:z.boolean().optional(),
+  jobs:z.array(z.object({bot:id,instruction:z.string().trim().min(1).max(1500),write:z.boolean().default(false),contract:contract.optional()})).min(2).max(12).optional(),
   fix:id.optional(),git:id.optional(),publish:id.optional(),paths:z.array(z.string()).default([]),
   push:z.boolean().default(false),notes:z.string().default(""),
   releases:z.array(z.object({product:z.enum(["studio","android"]),version:z.string(),promote:z.boolean().default(false)})).default([])
 });
 const schema = z.object({
-  operation:z.string().uuid(), request:z.string().trim().min(1).max(4000), managerId:id.optional(),
+  operation:z.string().uuid(), request:z.string().trim().min(1).max(4000), managerId:id.optional(), workspaceId:id.optional(), followUp:z.string().trim().max(300).optional(),
   members:z.object({fix:z.string().max(160),git:z.string().max(160),publish:z.string().max(160)}),
-  jobs:z.array(z.object({botId:id,instruction:z.string().trim().min(1).max(1500),write:z.boolean()})).min(2).max(12).optional(),
+  includePreviousAnswer:z.literal(true).optional(),
+  jobs:z.array(z.object({botId:id,instruction:z.string().trim().min(1).max(1500),write:z.boolean(),contract:contract.optional()})).min(2).max(12).optional(),
   paths:z.array(z.string().trim().min(1).max(300)).max(100),
   commit:z.boolean(), push:z.boolean(), notes:z.string().trim().max(4000),
   releases:z.array(z.object({product:z.enum(["studio","android"]),version:z.string().regex(/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/),publish:z.boolean(),promote:z.boolean()})).max(2)
@@ -67,15 +69,6 @@ export function releaseRequest(raw:unknown):ReleaseRequest {
   return r;
 }
 
-type ChatRequest = {id:string; text:string; retryId?:string};
-const retryRequest=/^(?:请|麻烦你)?\s*(?:再来一次|再试一次|再试一下|重试(?:一次|一下)?|继续(?:执行|重试)?|(?:重新|继续)(?:派单|派卡|派工))[。！!]?$/u;
-const statusQuestion=/^(?:还不行吗|成功了吗|派出去了吗|派单了吗|派成功了吗|现在怎么样了|进度怎么样了?)[?？]?$/u;
-function directMessage(item:SessionItem|undefined) {
-  if (item?.type!=="user" || !item.fromPerson || item.delivery || item.queueCancelled || item.relayFromSessionId ||
-      item.answersDecisionId || item.queuedFromDevice || item.delegationReport || item.id.startsWith("bot-request:") ||
-      item.botLetter && item.botLetter.kind!=="mention") return;
-  return {id:item.id,seq:item.seq,text:item.botLetter?.text ?? splitAnnotationRefs(splitRoleUpdate(item.text).text).text.trim()};
-}
 type Run = OperationState & {
   /** A personal read-only sequence is reviewed in its originating chat. No surrogate lead. */
   direct?: {
@@ -190,16 +183,13 @@ export class ReleasePlans {
     }));
   }
   private relayProject(source:Task, request:ReleaseRequest) {
-    if (!source.botId) return this.store.getWorkspace(source.workspaceId);
+    if (!source.botId) {
+      if (request.workspaceId && request.workspaceId!==source.workspaceId) throw fail("接力项目与原任务不一致。");
+      return this.store.getWorkspace(source.workspaceId);
+    }
     const bot = this.host.bots.bot(source.botId);
-    // Resolve against the person's message, never a generated step or a project name inside a recipient's name.
-    const names = collaborationRoles(request).map(role => this.host.bots.bot(request.members[role]!).name).sort((a,b) => b.length - a.length);
-    const text = names.reduce((value, name) => {
-      return value.replaceAll("@" + name," ").replaceAll(name," ");
-    }, request.request);
-    const projects = this.store.listWorkspaces().filter(w => !w.builtin);
-    const named = homeProjects(projects, text);
-    const workspace = targetHomeProject(projects, text, named.length ? undefined : bot.workspaceId);
+    const projectId=request.workspaceId??bot.workspaceId;
+    const workspace=projectId && this.store.getWorkspace(projectId);
     if (!workspace || workspace.archivedAt) throw fail("无法唯一确定接力项目，请明确指定一个可用项目。");
     if (!request.jobs && workspace.id !== bot.workspaceId) throw fail("提交或发版的项目与原授权不符，请先核对项目。");
     if (!bot.enabled || !botCanSeeProject(bot,workspace)) throw fail("当前机器人没有该项目的权限。");
@@ -299,6 +289,24 @@ export class ReleasePlans {
     if (found && !found.run.stopped) this.upstream(found.run,found.role);
     else if (found && found.run.original!==taskId) throw fail("协作已停止。");
   }
+  /** A stopped relay must not wake its original chat from an old inbox row.
+   * New personal messages in that same chat remain independent. */
+  validateProducerMessage(item:SessionItem) {
+    if (item.type!=="user") return;
+    const prefix=item.id.startsWith("i-release-") ? "i-release-" : item.id.startsWith("i-retry-") ? "i-retry-" : undefined;
+    if (!prefix) return;
+    const run=this.all().find(r=>item.id.startsWith(prefix+r.request.operation+"-"));
+    const target=this.store.getSession(item.sessionId)?.taskId;
+    const role=run && target && (run.cards.git===target ? "git" : run.cards.publish===target ? "publish" : undefined);
+    const expired=()=>{
+      const message="原协作已停止或验收版本已变化，这条续办通知已失效。";
+      this.host.sessions.inbox.expire(item.id,message);
+      throw fail(message);
+    };
+    if (!run || run.stopped || !role || prefix==="i-release-" && (!run.reused || role!=="publish")) return expired();
+    const basis=this.upstream(run,role);
+    if (item.id!==prefix+run.request.operation+"-"+basis+(prefix==="i-retry-" ? "-"+run.retry : "")) expired();
+  }
   accepting(result:TaskResult) {
     const found = this.locate(result.taskId);
     if (!found || found.run.stopped) return;
@@ -362,104 +370,49 @@ export class ReleasePlans {
     return {operation:request.operation,messageId,source,queued:run.queued,original:run.original,managerId,request,repository,branch,base,sha,pushed,stopped,error,stages,authorizedAt:run.authorizedAt,
       publications:request.releases.map(({product})=>({product,status:run.proofs[product]?.status ?? "waiting",url:run.proofs[product]?.url}))};
   }
-  private person(sessionId:string):ChatRequest|undefined {
-    const latest=directMessage(this.store.findItems(sessionId,"user",{},{newest:true,limit:1})[0]);
-    if (!latest || !retryRequest.test(latest.text)) return latest;
-    // Walk only the uninterrupted chain of unsuccessful dispatches. Even a progress question
-    // must not hide a successful, declined or still running call. Never use tool arguments as grants.
-    const history=this.store.db.prepare(
-      "SELECT id,type,CASE WHEN type='tool' THEN json_extract(body,'$.status') END AS status FROM items WHERE session_id=? AND seq<? AND " +
-      "(type='user' OR (type='tool' AND json_extract(body,'$.name') IN ('amo.bot_collaborate','mcp__amo__bot_collaborate','bot_collaborate'))) ORDER BY seq DESC"
-    );
-    let failed=false;
-    for (const row of history.iterate(sessionId,latest.seq)) {
-      if (row.type==="tool") {
-        if (row.status!=="failed") break;
-        failed=true;
-        continue;
-      }
-      const prior=directMessage(this.store.getItem(String(row.id)));
-      if (!prior) break;
-      if (statusQuestion.test(prior.text)) {
-        failed=false;
-        continue;
-      }
-      if (!failed) break;
-      // Reuse the original id for evidence and deduplication. Pin the retry separately until dispatch.
-      if (!retryRequest.test(prior.text)) return {id:prior.id,text:prior.text,retryId:latest.id};
-      failed=false;
-    }
-    return latest;
+  private person(sessionId:string,originalId?:string):ChatRequest|undefined {
+    const latest=latestPerson(this.store,sessionId);
+    if (!latest || !originalId || latest.id===originalId) return latest;
+    const original=collaborationContext(this.store,sessionId,latest).failed.find(row=>row.id===originalId);
+    return original && {...original,retryId:latest.id};
   }
-  // Only the person's own instruction fixes named participants and operation grants.
-  private checkChatScope(request:ReleaseRequest, bots:ReturnType<Host["bots"]["list"]>,source:Task) {
-    const holder=source.lead?undefined:source.holderBot?.id;
-    const text=request.request;
-    if (/[?？\x60]|(^|\n)\s*>|举例|例如|假设|比如|示例|引用|如果|假如|能否|要不要|能不能|是否可以|可以吗|吗[。！]?$|不要执行|别执行|暂不执行|先不执行|不用执行|仅讨论|只讨论|只询问|只问|(?:暂不|别|不用|不要|无需|禁止|取消|停止)(?:再|直接|自动)?(?:安排|派卡|派工|协作|执行|启动|联系)/u.test(text))
-      throw fail("这条消息是提问、示例或带有限制，未派卡。请按本人原意回答。");
-    const ordered=collaborationRoles(request).map(role=>bots.find(b=>b.id===request.members[role])!);
-    const automatic=!text.includes("@") && !bots.some(b=>text.includes(b.name));
-    if (automatic) {
-      const sender=source.botId || source.holderBot?.id;
-      if ((sender && !this.host.bots.peerEnabled(this.host.bots.bot(sender))) || ordered.some(bot=>!this.host.bots.peerEnabled(bot)))
-        throw fail("自主安排接力需要发起人和参与机器人开启主动协作。");
-    }
-    let rest=text;
-    const parts:string[]=[];
-    for (const bot of automatic?[]:ordered) {
-      const name=bot.name;
-      const at=rest.indexOf(name);
-      if (at<0 || bots.some(b=>b.name!==name && b.name.startsWith(name) && rest.slice(at).startsWith(b.name)))
-        throw fail("分工必须与本条消息点名的机器人和顺序一致，请核对人选。");
-      parts.push(rest.slice(0,at).replace(/@$/,""));
-      rest=rest.slice(at+name.length);
-    }
-    parts.push(rest);
-    // References to an earlier participant's output are not extra assignments. Keep grant-bearing operations strict.
-    const prose=parts.join(" ");
-    const remaining=needsWrite(request) ? prose : ordered.reduce((rest,member)=>rest.replaceAll("@"+member.name," ").replaceAll(member.name," "),prose);
-    if (remaining.includes("@") || bots.some(b=>remaining.includes(b.name)))
-      throw fail("请核对原话中的机器人，不能遗漏或替换人选。");
-    const edits=/^(?:请|先|再|负责|帮我|直接|完成|并|排查并|检查并|定位并|\s)*(?:修复|修好|改动|修改|调整|优化|实现|开发|编写|新增|创建|重构|更新|改一下|改成|改为|补充|写入)/;
-    const restricted=/只读|只看|只查|只分析|仅检查|仅分析|禁止|不得|不要|不许|暂不|无需|不改|别改|不动|不必|不用|先别|不需要|暂缓|取消|停止|如果|假如/;
-    const start=text.replace(/^(?:那你|请你|麻烦你|帮忙|帮我|请|先|\s)*/u,"");
-    const goal=request.jobs ? start.replace(/^在(?:原|当前)(?:项目|目录|工作区|工作树)(?:中|里)?[，,\s]*/u,"") : start;
-    const directed=automatic
-      ? edits.test(goal) || /^(?:分析|排查|检查|复核|评审|审核|调查|整理|验证|测试|对比|总结|审查|审阅|核对|安排|协作|分工|接力|定位|设计|研究|调研|解决|处理|完成)/u.test(goal)
-      : /先|再|后|依次|接力|顺序|接着|交给|协[作同]|安排|分工|然后|负责|提交|推送|发版|发布/.test(prose);
-    if (!directed)
-      throw fail("当前会话没有明确的派单目标，未创建任务。若要重试其他会话里的派单，请在原会话发送「继续」。");
-    if (request.jobs) {
-      // Strip the generic recipient only for edit intent. Keep the original text for restrictions and operation grants.
-      const action=goal.replace(/^安排\s*(?:一?个)?机器人\s*/u,"");
-      for (const [i,job] of request.jobs.entries()) {
-        if (/(?:提交(?:代码|并推送|推送|到仓库|$)|(?:^|并|再|后|直接|负责|[，,。\s])(?:推送|发版|公开发布)|git\s+(?:push|commit|tag))/iu.test(job.instruction))
-          throw fail("普通协作不能执行提交、推送或发布，请使用专用步骤核对授权。");
-        const scope=automatic?action:parts[i+1]!;
-        if (job.write && (/(?:全程|全部|所有人|都)(?:只读|不要改|不改|不能改)/.test(prose) || restricted.test(parts[0]!+" "+scope) || !edits.test(scope) || !edits.test(job.instruction)))
-          throw fail("当前分工未明确授权这一步改项目，请按原话使用只读权限或询问缺少的工作范围。");
-      }
+  private checkChatScope(person:ChatRequest,request:ReleaseRequest,source:Task) {
+    const ids=collaborationRoles(request).map(role=>request.members[role]!);
+    if (person.recipients?.length) {
+      if (ids.length!==person.recipients.length || person.recipients.some(id=>!ids.includes(id)))
+        throw fail("本次协作与本人选择的收件人不符，请核对人选。");
       return;
     }
-    const exact=automatic?unnamedRelease(text,request.members,holder):directCollaboration(text.replace(/^(?:请安排|请让|请|安排)\s*(?=@)/u,""),bots,holder);
-    if (automatic && !exact) throw fail("未能核对修复文件和提交、推送或公开发布范围。本人已要求修复时，先用 jobs 安排修复和只读验证，不附带 Git 或发布参数。"+followUp);
-    if (!exact || exact.jobs || exact.commit!==request.commit || exact.push!==request.push ||
-        hash(exact.paths)!==hash(request.paths) || hash(exact.members)!==hash(request.members))
-      throw fail("请按本人指定的修复文件、提交和推送范围安排，不得扩大授权。");
-    if (exact.notes!==request.notes || hash(releaseRequest({...exact,operation:request.operation}).releases)!==hash(request.releases))
-      throw fail("请在对话中核对发布产品、版本、测试版或正式版和公开说明，不能由模型代为授权。");
+    const sender=source.botId || source.holderBot?.id;
+    if ((sender && !this.host.bots.peerEnabled(this.host.bots.bot(sender))) || ids.some(id=>!this.host.bots.peerEnabled(this.host.bots.bot(id))))
+      throw fail("自主安排接力需要发起人和参与机器人开启主动协作。");
   }
   async propose(sessionId:string,raw:Record<string,unknown>) {
-    if (raw.relay!==undefined) return this.controlDirect(sessionId,relayAction.parse(raw.relay));
-    const person=this.person(sessionId);
-    if (!person) throw fail("请在原会话收到本人直接要求后再拟定分工。");
-    if (retryRequest.test(person.text)) throw fail("当前会话没有可接续的派单失败记录。请核对已有协作进度，或在原派单会话重试。");
-    const prior=this.all().find(r=>r.source===sessionId && r.messageId===person.id);
+    const {source,session}=this.origin(sessionId);
+    if (raw.relay!==undefined) {
+      const relay=relayAction.parse(raw.relay);
+      if (relay.action==="status" || relay.action==="stop" || relay.action==="retry") {
+        const run=this.all().reverse().find(r=>r.source===sessionId && r.original===source.id && (!relay.operation || relay.operation===r.request.operation));
+        if (!run) throw fail("当前会话没有对应的接力记录。");
+        if (relay.action==="status") return run.direct && !run.stopped && !run.queued ? this.controlDirect(sessionId,relay) : {...this.receipt(run),stages:this.view(run).stages};
+        const sender=latestPerson(this.store,sessionId);
+        if (!relay.operation || !sender || sender.id===(run.retryId??run.messageId) || this.store.getItem(sender.id)!.createdAt<run.authorizedAt)
+          throw fail("请核对接力编号和本人本轮要求。");
+        if (relay.action==="retry" && !run.error && !this.view(run).stages.some(s=>s.status==="回执待核对"))
+          throw fail("当前接力没有等待恢复的步骤，请先核对进度。");
+        const changed=await this.command(sessionId,{action:relay.action,operation:relay.operation});
+        if (!changed) throw fail("无法核对协作记录。");
+        return this.receipt(this.all().find(r=>r.request.operation===changed.operation)!);
+      }
+      return this.controlDirect(sessionId,relay);
+    }
+    const latest=latestPerson(this.store,sessionId);
+    if (!latest) throw fail("请在原会话收到本人直接要求后再拟定分工。");
+    const prior=this.all().find(r=>r.source===sessionId && (r.retryId??r.messageId)===latest.id);
     if (prior) return this.receipt(prior);
     const current=await this.command(sessionId,{action:"status"});
     if (current && !current.stopped && (current.stages.length<collaborationRoles(current.request).length || current.stages.some(s=>s.status!=="已验收")))
       throw fail("已有协作在进行，请查看原任务进度。");
-    const source=this.store.getTask(this.store.getSession(sessionId)!.taskId!)!;
     const bots=this.host.bots.list();
     const resolveBot=(name:unknown)=>{
       if (!name) return "";
@@ -469,14 +422,32 @@ export class ReleasePlans {
     };
     const parsed=proposalSchema.parse(raw);
     const {jobs,fix,git,publish,push,paths,notes,releases}=parsed;
-    if (person.retryId && !jobs) throw fail("重试派单只可用 jobs 接续原任务，不能据此提交、推送或发布。");
+    const project=parsed.project && this.store.listWorkspaces().filter(p=>!p.builtin && !p.archivedAt && (p.id===parsed.project || p.name===parsed.project));
+    if (project && project.length!==1) throw fail("无法唯一确定接力项目，请核对项目名或编号。");
     const input=releaseRequest({
-      operation:randomUUID(),request:person.text,managerId:source.lead?source.id:source.managerTaskId??undefined,
+      operation:randomUUID(),request:latest.text,managerId:source.lead?source.id:source.managerTaskId??undefined,
+      workspaceId:project ? project[0]!.id : undefined,
+      includePreviousAnswer:parsed.includePreviousAnswer || undefined,
       members:{fix:resolveBot(fix),git:resolveBot(git),publish:resolveBot(publish) || (releases.length && !source.lead && source.holderBot?.id || "")},
-      jobs:jobs?.map(j=>({botId:resolveBot(j.bot),instruction:j.instruction,write:j.write})),
+      jobs:jobs?.map(j=>({botId:resolveBot(j.bot),instruction:j.instruction,write:j.write,contract:j.contract})),
       commit:!!git,push,paths,notes,releases:releases.map(r=>({...r,publish:true}))
     });
-    this.checkChatScope(input,bots,source);
+    const workspace=this.relayProject(source,input);
+    if (!workspace) throw fail("接力项目不可用。");
+    // Bind the actual people, project and rights throughout the asynchronous grant lookup.
+    const members=this.memberState(workspace.id,input);
+    const stamp=this.sourceStamp(source,workspace.id,input,sessionId);
+    const owner=source.botId??source.holderBot?.id;
+    const {person,followUp}=await collaborationScope(this.host,session,owner ? this.host.bots.bot(owner) : undefined,workspace.name,
+      latest,input,collaborationRoles(input).map(role=>this.host.bots.bot(input.members[role]!).name));
+    const fresh=this.host.requireSession(sessionId);
+    if (fresh.profileId!==session.profileId || hash(fresh.options)!==hash(session.options) ||
+        members!==this.memberState(workspace.id,input) || stamp!==this.sourceStamp(this.host.requireTask(source.id),workspace.id,input,sessionId))
+      throw fail("项目、成员或权限已变化，未安排接力。");
+    this.checkChatScope(person,input,source);
+    if (person.id!==latest.id && latest.recipients) this.checkChatScope(latest,input,source);
+    input.request=person.text;
+    if (followUp) input.followUp=followUp;
     const draft=await this.command(sessionId,{action:"preview",input},person);
     if (!draft?.preview) throw fail("请重新核对分工。");
     const result=await this.command(sessionId,{action:"confirm",input,preview:draft.preview},person);
@@ -484,8 +455,8 @@ export class ReleasePlans {
   }
   private receipt(run:Run) {
     return {operation:run.request.operation,status:run.stopped?"已停止":run.error?"协作待核对":run.queued?"已安排，本轮结束后自动派卡":"已派卡",
-      error:run.error,taskIds:Object.values(run.cards),note:"按回执报告，直接结束本轮。勿重复派工或要求本人再次确认。"+
-        (!run.error && !run.stopped && missingDetails(run.request)?"本次未安排提交、推送或发布。"+followUp:"")};
+      error:run.error,taskIds:Object.values(run.cards),
+      note:!run.error && !run.stopped && missingDetails(run.request) ? "本次未安排提交、推送或发布。"+followUp : ""};
   }
   /** Each step is an ordinary independent read-only task. The source bot reviews
    * the exact filed version before its successor can use it. */
@@ -640,7 +611,7 @@ export class ReleasePlans {
   private async startQueued(run:Run) {
     const session=this.store.getSession(run.source);
     if (this.active.has(run.request.operation) || session && ["running","awaiting-approval","awaiting-answer","awaiting-review"].includes(session.status)) return;
-    const person=this.person(run.source);
+    const person=this.person(run.source,run.messageId);
     const original=this.store.getTask(run.original);
     run.queued=false;
     if (!session || !original || this.closedSource(original) || session.archivedAt || session.taskId!==original.id || session.writer!=="workbench" || !["idle","completed"].includes(session.status) ||
@@ -693,15 +664,6 @@ export class ReleasePlans {
     const related = this.all().reverse().find(r=>(r.source===sessionId || !source.botId && r.original===source.id || r.managerId===source.id || Object.values(r.cards).includes(source.id)) &&
       (!raw.operation || raw.operation===r.request.operation));
     if (raw.action==="status") return related ? this.view(related) : null;
-    if (raw.action==="chat") {
-      const parsed=typeof raw.text==="string" && directCollaboration(raw.text,this.host.bots.list(),!source.lead && source.holderBot?.id || undefined);
-      if (!parsed || !raw.members || hash(parsed.members)!==hash(raw.members)) throw fail("分工或机器人已变化，请在对话里重新说明。");
-      const input={...parsed,operation:raw.operation,managerId:source.lead?source.id:source.managerTaskId??undefined};
-      const draft=await this.command(sessionId,{action:"preview",input});
-      if (!draft?.preview) return draft;
-      const result=await this.command(sessionId,{action:"confirm",input,preview:draft.preview});
-      return result;
-    }
     if (raw.action==="stop" || raw.action==="retry") {
       if (!related || raw.operation!==related.request.operation) throw fail("请刷新协作记录。");
       if (raw.action==="stop") {
@@ -777,7 +739,7 @@ export class ReleasePlans {
     this.checkExecution(run);
     if (raw.action==="preview") return {...this.view(run), preview:run.revision};
     if (person) {
-      const latest=this.person(sessionId);
+      const latest=this.person(sessionId,person.id);
       if (latest?.id!==person.id || latest.retryId!==person.retryId || latest.text!==person.text) throw fail("原消息已变化，未派卡。");
       const existing=this.all().find(r=>r.source===sessionId && r.messageId===person.id);
       if (existing) return this.view(existing);
@@ -846,7 +808,8 @@ export class ReleasePlans {
             this.host.taskPlans.worktrees.inheritLeadWorkspace(task.id, original.id, [session]);
           rememberContact(this.store,task.id,collaborationContact(this.store,original,session.id));
           bindRelayExecution(this.store,run.original,task.id,undefined,run.source);
-          freezeBrief(this.store,task,captureOrigin(this.store,session.id,workspaceId,request.request,run.messageId));
+          const includePreviousAnswer=!request.jobs || !!run.retryId || !!request.includePreviousAnswer;
+          freezeBrief(this.store,task,captureOrigin(this.store,session.id,workspaceId,request.request,run.messageId,{includePreviousAnswer}));
           run.managerId=task.id;
           run.managerStamp=relayExecutionStamp(this.store,task.id);
           this.save(run);
@@ -858,8 +821,10 @@ export class ReleasePlans {
       this.valid(run);
       if (!run.managerSession) throw fail("请先恢复只读主控。");
       const jobs = collaborationRoles(request).filter(k=>!(k==="publish" && run.reused));
+      const repairContracts=new Map<string,z.infer<typeof contract>>();
       const tasks = jobs.map((role,i)=>{
         const job=jobAt(request,role);
+        if (job?.contract) repairContracts.set(role,job.contract);
         const handoff=reminder && i===jobs.length-1?"\n交付时向主控列明实际改动文件、验证结果和仍待核对的后续操作。"+reminder:"";
         return {
           key:role, title:job ? job.instruction.slice(0,60) : (role==="git" && !request.push?"仅提交":title[role as keyof typeof title])+" · "+original.title.slice(0,48),
@@ -873,7 +838,7 @@ export class ReleasePlans {
         };
       });
       await this.host.taskPlans.propose(run.managerSession,{summary:workTitle,operationKey:"release-"+request.operation,tasks},{
-        deferStart:true, verifyTeam:()=>this.valid(run),
+        deferStart:true, repairContracts, verifyTeam:()=>this.valid(run),
         bindCreated: created=>{
           this.checkExecution(run);
           if (run.reused && request.releases.length) {

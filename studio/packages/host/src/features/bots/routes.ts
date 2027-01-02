@@ -75,6 +75,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("GET /api/bot-skills/shared", () => host.bots.sharedSkills()),
     route("PUT /api/bot-skills/shared", ({ body }) => host.bots.saveSharedSkills(obj(body).skills)),
     route("POST /api/bot-skills/catalog", ({ body }) => host.bots.skillCatalog(obj(body))),
+    route("POST /api/bot-mentions/resolve", ({ body }) => host.bots.resolveMentions(obj(body))),
     route("POST /api/bot-mentions", ({ body }) => host.bots.mentionMany(obj(body))),
     route("GET /api/sessions/:id/bot-topic-proposals", ({ params }) => host.bots.sessionTopicProposals(params.id!)),
     route("GET /api/bots/:id/suggestions", ({ params }) => { host.bots.bot(params.id!); return host.bots.suggestions.list(params.id!); }),

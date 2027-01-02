@@ -41,10 +41,7 @@ test("Claude desktop conversation can authorize only its own completed proposal"
     if (text.includes('"单聊意图":true')) {
       if (!text.includes(go)) return json({action:"chat"});
       sawProposal=text.includes(proposal);
-      return json(intent);
-    }
-    if (text.includes('"单聊交办核对":true')) {
-      verified=text.includes(prompt) && !text.includes(proposal);
+      verified=JSON.parse(text).上下文[0].本人===prompt;
       return json({...intent,evidence:"按这个改"});
     }
     return {kind:"text",text:proposal};
@@ -78,10 +75,9 @@ test("a worker that stopped after a promise continues on its original card and f
     const text=req.lastUserText;
     const json=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
     if (text.includes('"单聊意图":true')) return json(job);
-    if (text.includes('"单聊交办核对":true')) return json({...job,evidence:goal});
     if (text.includes('"收尾核对":true')) {
       checked++;
-      return json({action:text.includes(promise) && !text.includes(goal) ? "continue" : "wait"});
+      return json({action:text.includes(promise) && text.includes(goal) ? "continue" : "wait"});
     }
     if (text.includes("上轮停在了计划")) {
       if (!req.afterToolOutput) {
@@ -131,7 +127,6 @@ test("first work in a temporary chat has its own confirmation and a single recip
   const job={action:"assign",kind:"execute",changesAllowed:true};
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
     if (text.includes('"单聊意图":true')) return {kind:"text",text:JSON.stringify(text.includes("怎么样") ? {action:"progress",job:1} : job)};
-    if (text.includes('"单聊交办核对":true')) return {kind:"text",text:JSON.stringify({...job,evidence:goal})};
     return {kind:"text",text:"收到排序要求。"};
   }});
   const {page,api}=studio;
@@ -193,16 +188,13 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
         const input=m.本人??m.议题;
         decisions.push(input);
         if (input===feedback) return json({action:"chat"});
-        if (input===go && m.上下文.at(-1)?.回复===proposal) return json(room==="group"?approved:{...approved,kind:"execute"});
+        if (input===go && m.上下文.at(-1)?.回复===proposal) return json(room==="group"?{...approved,member:1,kind:"lead"}:{...approved,kind:"execute"});
         if (input===status && m.近期交办?.length===1) return json({action:"progress",job:1});
         if (input===extra) return json({action:"clarify",question:clarify});
         if (input===answer && m.轮次记录.at(-1)?.状态==="待澄清") return json({...follow,round:m.轮次记录.length});
         if (input===revise && m.近期交办?.length===1) return json(follow);
         return json({action:"clarify",question:"没找到这项工作"});
       }
-      if (m.单聊交办核对 || m.交办核对) return json(m.上下文[0]===feedback && !text.includes(proposal)
-        ? {...approved,kind:room==="group"?"lead":"execute",evidence:"按这版做",...(m.交办核对?{member:1}:{})} : {action:"hold"});
-      if (m.追加核对) return json(m.本人===answer ? {...follow,round:m.轮次记录.length,originalEvidence:extra,evidence:answer} : {...follow,evidence:m.本人});
     }
     if (text.includes(extra) || text.includes(revise)) {
       const changing=text.includes(revise);
@@ -261,6 +253,7 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
       checkout=session.cwd!;
     }
     const workerItems=()=>items(studio,session.id);
+    await api("PATCH","/api/tasks/"+taskId+"/workflow/delivery-mode",{mode:"strict"});
     await expect.poll(async()=>(await workerItems()).some(i=>i.type==="turn" && i.state==="completed"),{timeout:15000}).toBe(true);
     const first=(await workerItems()).find(i=>i.type==="user");
     for (const text of [feedback,proposal,go]) expect(first?.text).toContain(text);
@@ -272,7 +265,8 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
     await expect(page.getByText(clarify,{exact:true}).first()).toBeVisible({timeout:15000});
     expect((await workerItems()).filter(i=>i.type==="user")).toHaveLength(1);
     await send(answer);
-    await expect.poll(async()=>(await workerItems()).filter(i=>i.type==="user" && i.text===extra+"\n\n"+answer).length,{timeout:15000}).toBe(1);
+    if (group) await expect(page.getByTestId("bot-group-post").filter({hasText:answer})).toContainText(/补充要求已|已把补充要求/,{timeout:15000});
+    await expect.poll(async()=>(await workerItems()).filter(i=>i.type==="user" && i.text.includes(extra+"\n\n"+answer)).length,{timeout:15000}).toBe(1);
     if (!group) await expect.poll(()=>toolReport,{timeout:15000}).toContain("mouse wheel");
     const delivery=page.getByTestId("delivery-chat-card").filter({hasText:result});
     await expect(delivery).toBeVisible({timeout:30000});
@@ -288,20 +282,27 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
     await open();
     await expect(delivery).toBeVisible();
     expect((await cards()).map(c=>c.taskId)).toEqual([taskId]);
+    const reviewCalls:string[]=[];
+    page.on("request",r=>{if (r.method()==="POST" && new URL(r.url()).pathname.endsWith("/workflow/user-review")) reviewCalls.push(r.url());});
     await send(revise);
     const change=page.getByTestId("chat-return");
-    await expect(change.getByTestId("root-delivery-quick-confirm")).toBeEnabled({timeout:15000});
-    await expect(change.getByTestId("root-delivery-quick-confirm")).toBeInViewport();
-    expect((await workflow(studio,taskId)).results.at(-1)?.state).toBe("submitted");
-    await screenshot(app,"studio","tmp-chat-revision-"+room,page);
-    await change.getByRole("button",{name:"编辑修改意见"}).click();
-    await expect(change.locator("textarea")).toHaveValue(revise);
-    await change.getByTestId("root-delivery-quick-confirm").click();
-    await expect.poll(async()=>(await workflow(studio,taskId)).results[0]?.state,{timeout:20000}).toBe("returned");
-    await expect.poll(async()=>(await workerItems()).some(i=>i.type==="user" && i.text.includes(revise)),{timeout:20000}).toBe(true);
+    const update=page.getByTestId(group?"bot-group-post":"bot-conversation-reply").filter({hasText:revise});
+    const statusText=group?"按你的要求继续修改第 1 版":"已收到第 1 版的修改要求";
+    await expect(update).toContainText(statusText,{timeout:20000});
+    const prior=(await workflow(studio,taskId)).results[0]!;
+    expect(prior).toMatchObject({state:"returned",chatRevision:true,review:expect.stringContaining(revise)});
+    expect(prior.userReview).toBeUndefined();
+    expect(prior.reviewedBy).toBeUndefined();
+    expect(reviewCalls).toEqual([]);
+    await expect.poll(async()=>(await workerItems()).filter(i=>i.type==="user" && i.text.includes(revise)).length,{timeout:20000}).toBe(1);
     await expect(change).toHaveCount(0);
+    await expect(page.getByTestId("root-delivery-quick-confirm")).toHaveCount(0);
     const next=page.getByTestId("delivery-chat-card").filter({hasText:revised});
     await expect(next).toContainText("第 2 版",{timeout:25000});
+    await expect(update).toContainText(statusText);
+    await expect(update).not.toContainText("等你验收");
+    expect(reviewCalls).toEqual([]);
+    await screenshot(app,"studio","tmp-chat-revision-"+room,page);
     await expect.poll(async()=>(await snapshot(studio)).sessions.find(s=>s.id===session.id)?.status).toBe("idle");
     await next.getByRole("button",{name:/查看交付/}).click();
     const dialog=page.getByTestId("root-delivery-review-dialog");
@@ -313,7 +314,7 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
     }
     await expect(dialog).toHaveCount(0,{timeout:20000});
     await expect.poll(async()=>(await workflow(studio,taskId)).results.map(r=>r.state)).toEqual(["returned","accepted"]);
-    if (group) await expect(page.getByTestId("bot-group-post").filter({hasText:revise})).toContainText("第 1 版已退回原负责人修改");
+    await expect(update).toContainText(statusText);
     if (!group) expect(readFileSync(join(w.path,"sample.txt"),"utf8")).toContain("mouse wheel, light background");
     await expect(page.locator(".toast")).toHaveCount(0,{timeout:10000});
     await screenshot(app,"studio","tmp-chat-accepted-"+room,page);

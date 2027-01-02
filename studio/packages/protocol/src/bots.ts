@@ -168,6 +168,15 @@ export interface BotSidebarData {
 
 export type BotDestination = "home" | "new" | { sessionId: Id };
 export interface BotRecipient { botId: Id; destination: BotDestination }
+export interface BotMentionResolve {
+  id:Id; sourceSessionId?:Id; sourceBotId?:Id;
+  text:string; attachments?:Id[]; recipients:BotRecipient[]; delegated:boolean;
+  /** Stable editor selection, independent of the delivery id and individual clarification replies. */
+  draftId?:Id;
+  clarificationId?:Id;
+  dismiss?:boolean;
+}
+export type BotMentionDecision = {action:"message"|"preview"} | {action:"clarify";question:string;clarificationId:Id} | {action:"expired"|"dismissed"};
 
 /** "handoff" only appears on records from before 2026-12-11, when Bots could still hand work to each other in chat. */
 export type BotPeerKind = "question" | "handoff";
@@ -184,7 +193,7 @@ export interface BotPeerRequest {
 
 /** Display and routing metadata stored with the inbox item, independent of model-visible prose. */
 export type BotLetter =
-  | { kind: "mention"; botId: Id; destination: BotDestination; text: string; others?: BotRecipient[] }
+  | { kind: "mention"; botId: Id; destination: BotDestination; text: string; others?: BotRecipient[]; attachments?:Id[] }
   | { kind: "request" | "reply"; heading: string; text: string; peerRequestId?: Id; peerStage?: BotPeerReplyStage; /** Display only. Never sent as a model input. */ recordOnly?: true };
 
 export interface BotRequest {
@@ -221,6 +230,7 @@ export interface BotRouteInput {
   sourceSessionId?: Id;
   destination?: BotDestination;
   text: string;
+  attachments?: Id[];
 }
 
 export interface GroupProject {
@@ -278,8 +288,22 @@ export interface BotGroupPost {
   scope?: GroupScope;
   coordination?: GroupCoordinationInput & { stage: "input" | "review" | "summary"; rootId: Id; stopped?: boolean; issue?: string;
     organized?: boolean; acting?: boolean; directReply?: boolean;
-    resolution?: "directories" | "inspection" | "blocked" | "withdrawn" | "assign" | "approve" | "dispatch" | "progress" | "append" | "revision"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
+    /** Explicit selections at send time. Panel members may change as the conversation proceeds. */
+    requestedIds?:Id[];
+    /** Verified, ordered root ids selected from the same project by the chair, never message text supplied by a client. */
+    contextIds?:Id[];
+    /** Include the replies from deliberately selected discussion rounds, separately from the person's own constraints. */
+    includeContextReplies?:true;
+    /** Only the paired device that originated this turn can confirm its proposed work. */
+    device?: true;
+    resolution?: "directories" | "inspection" | "blocked" | "withdrawn" | "assign" | "approve" | "dispatch" | "progress" | "append" | "recognize" | "revision"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
     progressRootId?:Id; clarification?: true; supplementStartId?:Id;
+    /** Relative to the original commission. Zero means no delivery existed at the time of the reply. */
+    resultVersion?:number; hasReply?:true; request?:string;
+    /** A pending assignment keeps the chair's chosen acceptance checks until the person confirms. */
+    contract?:"repair"|"archive-repair";
+    /** A confirmed plan may never be reassigned just because the roster or its display order changed. */
+    proposedWork?:{botId:Id;stamp:string;kind:"lead"|"execute";title?:string;trial?:true;delegatingChair?:Id};
     defaultWorkspaceId?:Id|null; proposalId?:Id };
   discussion?: { kind:"chat" | "outcome"; version:string; image?:Id };
   images?: import("./entities.js").MessageImage[];
@@ -395,12 +419,13 @@ export type BotLessonKind = "general" | "project" | "promote";
 export interface BotLessonDecision {
   revision?: string;
   resolution?: "keep" | "replace";
+  replaceLine?: number;
   generalText?: string;
 }
 
 export interface BotLesson {
   revision?: string;
-  conflicts?: { line: string; source: string }[];
+  existingNotes?: { number: number; line: string; source: string }[];
   unavailable?: string;
   id: Id;
   botId: Id;
@@ -471,6 +496,8 @@ export interface BotTopicProposal {
   goal: string;
   /** true: the lead's cards work in a new shared worktree; false: in the project folder itself. */
   useWorktree: boolean;
+  /** Applies to the whole team. Older proposals without an explicit choice remain read-only. */
+  readOnly?: boolean;
   split: string;
   status: "open" | "accepted" | "declined" | "expired";
   /** Set once agreed: the lead card and the topic built from this proposal. */
@@ -512,7 +539,8 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "GET /api/bot-skills/shared": { req: void; res: BotSkillRef[] };
   "PUT /api/bot-skills/shared": { req: { skills: BotSkillRef[] }; res: BotSkillRef[] };
   "POST /api/bot-skills/catalog": { req: { profileId?: Id; workspaceId?: Id | null }; res: BotSkillCatalog };
-  "POST /api/bot-mentions": { req: { id: Id; sourceSessionId: Id; text: string; recipients: BotRecipient[] }; res: { ok: true } };
+  "POST /api/bot-mentions/resolve": { req: BotMentionResolve; res: BotMentionDecision };
+  "POST /api/bot-mentions": { req: { id: Id; sourceSessionId: Id; text: string; recipients: BotRecipient[]; attachments?:Id[] }; res: { ok: true } };
   "POST /api/bots/:id/mentions": { req: BotRouteInput & { sourceSessionId: Id }; res: { ok: true } };
   "GET /api/bots": { req: void; res: StudioBot[] };
   "GET /api/bots/sidebar": { req: void; res: BotSidebarData };

@@ -278,7 +278,9 @@ export class SessionInbox extends Feature<"sharedContext"> {
       messageId ??= newId("i");
       text += replyHint(messageId);
     }
-    if (!existing && !options.fromPerson && !options.prepared && !options.answersDecisionId && !options.queuedFromDevice) {
+    // A Host-created revision carries the device grant for revalidation in addition to its receipt.
+    const returning=options.communication?.kind==="revision" && !!options.communication.deliveryReturn;
+    if (!existing && !options.fromPerson && !options.prepared && !options.answersDecisionId && (!options.queuedFromDevice || returning)) {
       const spec = options.communication ?? { kind: options.botLetter ? "bot" : options.delegationReport || options.reportSources ? "report"
         : messageId?.startsWith("i-context-") ? "context" : "notice" };
       const ready = prepareForSession(this.store, s, text, spec, messageId);

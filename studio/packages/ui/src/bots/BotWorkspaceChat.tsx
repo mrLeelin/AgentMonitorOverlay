@@ -1,4 +1,4 @@
-import { coordinatedMessage, NEW_BOT_CONVERSATION } from "@amo-studio/protocol";
+import { NEW_BOT_CONVERSATION, splitFileRefItems } from "@amo-studio/protocol";
 import { useHomeWorkComposer } from "./HomeWorkComposer.js";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Search, SlidersHorizontal } from "lucide-react";
@@ -11,7 +11,7 @@ import { AttachmentInput } from "../attach/AttachmentInput.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import { MentionList } from "../attach/useMentions.js";
 import { useBotComposerReferences } from "./useBotComposerReferences.js";
-import { discussionOnly, RecipientNotice, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
+import { RecipientNotice, recipientSendKey, resolveBotMentions, sendBotRequests, useBotRecipients, useMentionQuestion } from "../attach/useBotRecipients.js";
 import { resourceMessage } from "../attach/inlineResources.js";
 import type { ResourceInputHandle } from "../attach/ResourceInput.js";
 import { useAttachments } from "../attach/useAttachments.js";
@@ -28,10 +28,10 @@ import { BotChatHeader } from "./BotChatHeader.js";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { isLongPurpose, summarizePurpose } from "./purpose.js";
-import { LocalBotTicket, ticketDraftText, type LocalBotTicketSeed } from "./LocalBotTicket.js";
+import { LocalBotTicket, type LocalBotTicketSeed } from "./LocalBotTicket.js";
 import "./BotWorkspaceChat.css";
 
-interface SendAttempt { id: string; text: string; attachments?: string[]; recipients?: BotRecipient[] }
+interface SendAttempt { id: string; text: string; attachments?: string[]; recipients?: BotRecipient[]; selection?: string; resolved?: boolean }
 const draftSent = "amo:bot-draft-sent";
 
 export function BotChatEmpty({ bot, temporary = false }: { bot: StudioBot; temporary?: boolean }) {
@@ -100,7 +100,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const [enterMode] = useEnterMode();
   const [newline] = useNewlineShortcut();
   const blocked = !bot.enabled ? "这个 Bot 已暂停" : !online ? "Host 已断开连接" : "";
-  const assignment = useAssignWork(() => field.current?.focus(), text);
+  const assignment = useAssignWork(() => field.current?.focus());
   const disabled = sending || !!blocked || assignment.busy;
   const assignWork = assignment.action;
   const canSend = !disabled && !assignment.blocked && !!text.trim() && !attach.uploading && !attach.failed;
@@ -114,20 +114,23 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
   const { mentions, references, dialogs, prunePicks, setPicks, savePicks } = useBotComposerReferences({
     link, field, picksKey, text, setText: writeDraft, state, bots: availableBots, workspaceId, attach,
   });
-  const consult = !assignment.active && discussionOnly(text);
-  const chain=!assignment.active && !consult && coordinatedMessage(text);
   const targets = useBotRecipients(link, availableBots, mentions.bots(text), sending, { destinationsKey, draft: text });
-  const dispatchCount = targets.recipients.length && !chain && !consult && (assignment.active || !ticketDraftText(text)) ? targets.recipients.length : 0;
-  const preview = useAssignmentPreview(scope, targets, text, attach.images, mentions.preview, setError, [assignment.active, assignment.target, workspaceId]);
+  const dispatchCount = targets.recipients.length;
+  const address = JSON.stringify([scope, targets.picked, targets.recipients, assignment.active]);
+  const latestAddress = useRef(address);
+  latestAddress.current = address;
+  const recipientQuestion = useMentionQuestion({ link, draft: text, address, picked: targets.picked, field, sending, images: attach.images,
+    source: { sourceBotId: bot.id, recipients: targets.recipients, delegated: false } });
+  const preview = useAssignmentPreview(scope, targets, text, attach.images, mentions.preview, setError, [address, assignment.target, assignment.readOnly, assignment.useWorktree, workspaceId]);
   const draftMessage=(()=>{
     if (!attach.uploading && !attach.failed) {
       try { return resourceMessage(mentions.preview(text.trim()),attach.images); }
       catch { return; }
     }
   })();
-  const personal=useHomeWorkComposer({link,bot,sessionId:NEW_BOT_CONVERSATION,text:draftMessage?.text??"",visibleText:draftMessage?.text??text,
-    attachments:draftMessage?.ids,profiles:state.profiles,disabled:!!blocked,onOriginal:onOpenTask,onError:setError,
-    eligible:!chain && !targets.recipients.length && !targets.input.botMentions.length && !assignment.active && !preview.prepared && !text.trimStart().startsWith("/"),
+  const personal=useHomeWorkComposer({link,bot,sessionId:NEW_BOT_CONVERSATION,text:draftMessage?.text??"",visibleText:draftMessage ? splitFileRefItems(draftMessage.text).text : text,
+    attachments:draftMessage?.ids,profiles:state.profiles,disabled:!!blocked,focusDraft:()=>field.current?.focus(),onOriginal:onOpenTask,onError:setError,
+    eligible:!targets.recipients.length && !assignment.active && !preview.prepared,
     onSent:receipt=>{
       if (!receipt.contactSessionId) return;
       if ((readStored(draftKey)??initialText)===text) {
@@ -143,7 +146,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
       }).catch(()=>{if (active.current) setError("任务已创建，暂时无法打开聊天。");});
     },
   });
-  const slash = useSlashCommands({ link, session: null, draft: { profileId: bot.profileId, workspaceId: bot.workspaceId }, text, setText: writeDraft,
+  const slash = useSlashCommands({ link, session: null, draft: { profileId: bot.profileId, workspaceId: bot.workspaceId }, text, setText: mentions.change,
     actions: disabled ? [] : [...(assignWork ? [assignWork] : []), ...mentions.actions],
     onComplete: (caret) => requestAnimationFrame(() => field.current?.setSelectionRange(caret, caret)) });
 
@@ -171,39 +174,53 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
       if (targets.recipients.length) return preview.open();
       const message = resourceMessage(mentions.preview(text.trim()), attach.images);
       try {
-        if (await assignment.send(message.text, message.ids, title => preview.duplicate(bot, message, title), target => setTicket({ text: mentions.preview(text.trim()), target, clearDraft: text }))) {
+        if (await assignment.send(message.text, message.ids, title => preview.duplicate(bot, message, title), target => setTicket({ text: mentions.preview(text.trim()), target, lead: true, readOnly: assignment.readOnly, clearDraft: text }))) {
           writeDraft("");
           attach.reset();
         }
       } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
       return;
     }
-    const converted = ticketDraftText(text);
-    if (converted) { setTicket({ text: converted, clearDraft: text }); return; }
-    const recipients = chain ? [] : targets.recipients;
-    if (recipients.length && !attach.empty && consult) { setError("多人咨询暂不支持附件，请移除后发送。没有创建任务。"); return; }
-    if (recipients.length && !attach.empty) return preview.open();
+    const { recipients } = targets;
     const request = targets.requestText(text);
     if (recipients.length && !request) { setError("请输入要交给 Bot 的事。"); return; }
     if (targets.recipients.length !== targets.input.botMentions.length) { setError("提及的 Bot 已不可用，请移除后重试。"); return; }
-    if (!recipients.length && await personal.intercept()) return;
+    if (!recipients.length) {
+      const command = text.trimStart().startsWith("/") ? await slash.match(text) : null;
+      if (!active.current || inFlight.current || field.current?.value !== text) return;
+      if (!command && await personal.intercept()) return;
+    }
     inFlight.current = true;
     setSending(true);
     setError("");
     try {
-      const body = recipients.length === 1 || consult && recipients.length ? request : text.trim();
+      const body = recipients.length === 1 ? request : text.trim();
       const { text: content, ids } = resourceMessage(mentions.preview(body), attach.images);
       const saved = currentAttempt.current ?? (readStoredJson(attemptKey) as Partial<SendAttempt> | undefined);
-      const id = saved?.text === content && typeof saved.id === "string" && JSON.stringify(saved.attachments ?? []) === JSON.stringify(ids)
+      const selection = recipients.length ? recipientSendKey(draftKey, text, ids, targets.picked, recipients, false) : undefined;
+      const id = saved?.text === content && saved.selection === selection && typeof saved.id === "string" && JSON.stringify(saved.attachments ?? []) === JSON.stringify(ids)
         && JSON.stringify(saved.recipients ?? []) === JSON.stringify(recipients) ? saved.id : crypto.randomUUID();
-      const attempt: SendAttempt = { id, text: content, ...(ids.length ? { attachments: ids } : {}), ...(recipients.length ? { recipients } : {}) };
+      const attempt: SendAttempt = { id, text: content, ...(ids.length ? { attachments: ids } : {}), ...(recipients.length ? { recipients, selection } : {}) };
+      if (recipients.length && !attach.empty) {
+        if (id !== saved?.id || !saved.resolved) {
+          const message = resourceMessage(mentions.preview(text.trim()), attach.images);
+          const result = await resolveBotMentions(link, { id, sourceBotId: bot.id, recipients, delegated: false, text: message.text, ...recipientQuestion.binding,
+            ...(message.ids.length ? { attachments: message.ids } : {}) });
+          if (!active.current || field.current?.value !== text) return;
+          if (latestAddress.current !== address) { setError("收件人或投递方式已经变化，原消息尚未发送。"); return; }
+          const action = recipientQuestion.receive(result);
+          if (action === "clarify") return;
+          if (action === "preview") return preview.open();
+        }
+        attempt.resolved = true;
+      }
       currentAttempt.current = attempt;
       writeStoredJson(attemptKey, attempt);
       // A direct @ request belongs to the recipient. Opening a draft must never create a blank source session.
       let owner = bot;
       let session: Session;
       if (recipients.length) {
-        const first = await sendBotRequests(link, id, recipients, content);
+        const first = await sendBotRequests(link, id, recipients, content, undefined, ids);
         const target = bots.find((item) => item.id === first?.botId);
         if (!target || !first?.sessionId) throw new Error(first?.result || "Bot 请求未送达。");
         const chats = await call(link, "GET /api/bots/:id/chats", { id: target.id });
@@ -248,12 +265,14 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
         }}>
         {preview.notice()}
         {personal.hint}
-        {!chain && !preview.prepared && !targets.recipients.length && <DispatchBar bot={bot} assignment={assignment} />}
+        {!assignment.active && !preview.prepared && targets.preview}
+        {recipientQuestion.notice}
+        {!preview.prepared && !targets.recipients.length && <DispatchBar bot={bot} assignment={assignment} />}
         <div className="chat-input">
-          {!chain && <RecipientNotice text={text} bots={availableBots} bound={targets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend} plain={() => void send()} />}
+          <RecipientNotice text={text} bots={availableBots} bound={targets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend} plain={() => void send()} />
           {targets.menu}
           <AttachmentInput ref={field} attach={attach} aria-label="聊天消息" placeholder={blocked || (assignment.active ? "输入任务要求，发送后创建任务" : `给 ${bot.name} 发消息`)} rows={2}
-            disabled={disabled || personal.busy} value={text} onChange={writeDraft} onSelect={(selection) => { mentions.track(selection); slash.track(selection); }}
+            disabled={disabled || personal.busy} value={text} onChange={mentions.change} mentionOffsets={mentions.offsets} onSelect={(selection) => { mentions.track(selection); slash.track(selection); }}
             mentions={mentions.names} mentionKinds={mentions.kinds} {...targets.input} skills={slash.skills} onOpenSkill={slash.openSkill} onKeyDown={(event) => {
               if (slash.onKeyDown(event) || mentions.onKeyDown(event)) return;
               if (workspaceId && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
@@ -276,8 +295,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
           </div>
           <div className="chat-send-actions">
             <span className="composer-hint">{sending ? "正在发送…" : attach.uploading ? "图片上传中…" : attach.failed ? "请移除上传失败的图片" : ""}</span>
-            {chain && <small className="bot-relay-label" role="status" title="前一步验收后再启动下一步">顺序接力</small>}
-            <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}
+            <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active} prepared={preview.prepared}
               onPreview={preview.open} disabled={!canSend || personal.busy || preview.changed || (dispatchCount > 0 && !targets.requestText(text))}
               label={assignment.active ? "发送并创建任务" : "发送消息"} title={assignment.blocked ? "请先选择专题或项目" : assignment.active ? "发送并创建任务" : "发送消息"} />
           </div>
@@ -288,6 +306,7 @@ export function BotWorkspaceChat({ link, bot, bots, onOpen, online = true, initi
     {personal.dialog}
     {preview.recipients && <AssignmentPreview key={preview.key} prepared={preview.prepared} onPrepare={preview.prepare} scope={scope} link={link} tasks={tasks} topics={state.topics} workspaces={workspaces}
       workspaceId={assignment.target?.workspaceId ?? workspaceId ?? undefined} topicId={assignment.target?.topicId}
+      readOnly={assignment.active ? assignment.readOnly : undefined} useWorktree={assignment.active ? assignment.useWorktree : undefined}
       recipients={preview.recipients} onTask={onOpenTask} onClose={preview.close}
       onDone={() => { preview.close(); assignment.clear(); writeDraft(""); attach.reset(); }} />}
     {dialogs}

@@ -3,6 +3,7 @@ import { DELIVERY_GUIDANCE, MANAGED_REPORTING, NAMED_DELEGATION, NO_MODEL_PROCES
 import { LEAD_REQUEST_GUIDANCE } from "../../core/lead-request.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 import { UNITY_GUIDES } from "../../guidance/unity.js";
+import { EDITMODE_KIT_EXAMPLE, EDITMODE_KIT_VERSION } from "../verification/editmode-kit.js";
 
 export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write（这是工作职责，实际权限由 Host 按本人设置与渠道能力决定，不能自行授予完全访问）。用户已授权该任务访问外部服务时，可为 Codex 工作区可写执行卡指定 networkAccess: true。沙箱命令默认断网，完全访问包含联网，联网不能解除浏览器启动限制。闲置的直属执行卡可用 task_network_access 授予或撤销联网，task_get 可查看状态。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths（字面项目相对路径）：互不重叠的 test-only 测试目录可并行，改动共用文件用 dependsOn 排先后，Host 自动校核并行写入冲突。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
 export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
@@ -42,9 +43,12 @@ const GUIDE = {
     "按原单与已确认要求列出可观察的 completionCriteria，写明已核实的复用入口、画面或交互对照和附件编号。只读取证也派执行卡。主干和共用文件由一张实现卡负责，共用写入用 dependsOn 串行。共用主控已建的工作树时省略 execution 和 integrateFrom。即使计划只列测试，复测发现的本单生产缺陷也由原卡在批准范围内修复，含代码、Prefab、资源和配置。涉及项目、基准或需求变更先请示。",
     "独立工作树只含基准。计划要求检查原项目暂存、未暂存或未跟踪改动时，派执行者从批准的原项目目录只读取证，用 git --no-optional-locks -C <原项目目录> status、diff，记录取证目录和基准，禁止复制、提交或修改原项目改动。原目录工单保留现场，不暂存、不提交，需独占工具时由可写卡按指引排队。",
     MILESTONE_GUIDANCE + TEST_REVIEW_GUIDANCE,
-    '主控通用操作见 amo_guide({section:"lead"})，交付见 amo_guide({section:"order-delivery"})。仅共享工程验收按需查 unity-plan（派工）、unity-test（夹具）、unity-visual（画面）、unity-submit（候选）、unity-rework（返工）。',
+    '主控通用操作见 amo_guide({section:"lead"})，交付见 amo_guide({section:"order-delivery"})。仅共享工程验收按需查 unity-plan（派工）、unity-test（夹具）、unity-editmode（局部测试示例）、unity-visual（画面）、unity-submit（候选）、unity-rework（返工）。',
   ].join("\n"),
   "order-delivery": [
+    "开启 HTML 交付报告时，由总主控用本次已有证据组织 publicReport，和原本的提交一次发出。共享 Unity 在通过的 team_unity_verification(action=report) 填，其他团队工单在 task_submit_result 填。不增派卡，不单独补交。verdict、日志与内部验证记录仅供内部使用。",
+    "概览 summary 先说本版实际结果和最短验收路径，highlights 列本版变化或核对重点，scope 说明环境、范围、未测与待确认。checks 按原验收项的 1 起编号 index 提供 operation、expected、actual；保持失败、未测和待确认的原意。只写可公开的业务事实，不抄内部路径、私人信息、凭据、原始日志或代码。Host 负责状态、版本、图片和授权代码差异。",
+    "本轮有独立截图时，用 pictures 按 screenshotPaths 从 0 编号，给出 index、title 和可选 group。仅有真实连续操作、能从原图核定目标时才给 demo，按顺序填写 from、to 图片序号和 action，矩形 x、y、width、height 以图片左上角为原点，除以对应图片宽高。演示只切换已验收画面，不能代替真实操作，不造样例、补帧或引入脚本。无依据的字段省略。",
     '纯只读核对用 permission="read-only" 派发所有执行卡，completionCriteria 每项一行。共享 Unity 只读卡每行以 [静态复核] 或 [共享实测] 开头，phase="review" 必填完成标准。执行卡按 requiredChecks 逐项提交 requiredId 和原文，旧卡无编号时照原完成标准逐项核对。总交付逐项保留 criterion，不复制下级 requiredId。所有工作树均在批准基准且零改动、各项全部通过时，summary 写明可对外发送的结论，无需 Unity 入口或 reportOnly。[共享实测] 项必须按共享验收流程验证。',
     "逐项核对下级证据，失败或漏测优先退回原执行卡。汇总以实际改动为准，向发起人写业务结果和验收步骤，内部路径与日志仅写进验证记录。向本机用户说明本轮改动、可验收目录和步骤。退回后沿原单修改。",
     "验证记录写明环境、实际运行的提交与未提交文件、操作、预期、实测值和未测原因，附已有截图、GIF 或测试记录。直属交付验收完成后用 task_submit_result 的对象参数逐项复用结构化 acceptanceChecks，注明证据或人工验证操作。语法或校验错误在本轮修正并重试，以返回的交付编号为准，用户最终验收。",
@@ -52,6 +56,18 @@ const GUIDE = {
     '共享验收候选查 amo_guide({section:"unity-submit"})。要求书面核对且所有执行树在批准基准无改动、无运行入口时，deliveryBody 写完整报告，逐条保留执行卡真实的 needs-human 条件和缺口，不能把失败或待共享运行项改成报告通过。',
   ].join("\n"),
   ...UNITY_GUIDES,
+  "unity-editmode": [
+    "团队独立 EditMode 实操。先对照原单、task_get 的 unityScope 与 requiredChecks，确认正式入口能覆盖本卡要求。若必须启动整局、切场景或依赖真实运行时生命周期，交主控确认范围，不能自行改模式。",
+    "优先读主控核实的文件和同类测试。比较旧用例的正式绑定、开启关闭、对象池与隔离方式。已有入口就复用，只补本次操作、断言或画面。缺依赖时先找项目适配器，禁止重写整套应用或在生产路径塞样例。",
+    "在 shared.file 只写一个 NUnit Test，测试数据限隔离预览。需要预览工具时给 unityEditModeTest 填 uiKit=" + EDITMODE_KIT_VERSION +
+      "，由 Host 在冻结测试程序集加入源码和 UnityEngine.UI 引用。只声明实际用到的其他程序集。纯逻辑不用 uiKit，确实不需要界面或交互才填 logicOnly=true。用已有工具满足要求时也可省略 uiKit。",
+    "UiPreview.Run(width,height,ui=>{...}) 管理预览场景、画布、相机、事件和清理。ui.Load 加载真实 Prefab。ui.Click 在预览画布内射线命中并派发按下、抬起和点击，必须命中真实的 IPointerClickHandler 并成功派发点击。仅响应按压的控件请用项目原有操作适配器。它不模拟设备或完整游戏循环。核对业务状态、可见文字和必要的图片，像素变化只作辅助。",
+    "项目管理窗口时，优先经正式开窗入口（如 OpenUIForm）注册和关闭，核对对象池及资源所有权。可用 ui.Canvas、ui.Camera、ui.Events 接已有适配器。由用例在 finally 中按项目契约释放自有资源，不能手工登记对象冒充正式流程，清理失败也算失败。",
+    "动态绑定用两组不同输入走正式入口，逐字段核对预期和最终显示，含图标与数量，按适用范围核对刷新、关闭重开和复用。ui.Check 的 observed 传 JSON 字符串，包含 entry 与 samples，每组记录 input、expected、display。不能用单张图证明动态绑定。",
+    "下面仅示范调用，替换为项目正式对象和真实预期。截图用步骤名，按实际操作顺序保存。ui.Check 从 1 逐项对应 acceptanceChecks，含静态项，工具自动发 READY 和清理成功后的 COMPLETE。不要重复写这些回执。",
+    EDITMODE_KIT_EXAMPLE,
+    "提交前一次核对授权范围、差异、测试方法、文件和所有编号。只暂存授权测试 .cs 和必要业务差异，不写辅助源码、程序集或 .meta。共享项保留 unverified、deferTo=shared 和所需 videoStep。源码预检不能替代实测。收到返工时先看同轮诊断图、CHECK 和异常栈。",
+  ].join("\n"),
   tasks: `# 任务
 
 - board_list 可按项目、专题和状态筛选。待办优先用 column=todo 和 offset=0，续页带 revision 和 offset=nextOffset。task_get 查单卡说明、依赖、分组、进度和会话。

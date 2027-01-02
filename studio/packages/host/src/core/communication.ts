@@ -26,7 +26,7 @@ export type CommunicationSpec = {
   /** Exclude routing text and lookup instructions from a producer's own payload budget. */
   payloadChars?: number;
   content?: string;
-  /** The only free-form inputs eligible for extracting labelled background are from other agents. */
+  /** A peer's original text. Only consecutive verbatim repetition may be folded. */
   agentText?: string;
   /** Static rules chosen by the producer. Substitute a reminder only after this session received the exact rule. */
   reusable?: readonly (readonly [body: string, reminder: string])[];
@@ -42,20 +42,11 @@ export function communicationEpoch(store: Store, session: Session) {
   return hash(JSON.stringify([session.runtime, session.runtimeRef, session.profileId, session.options.model, session.cwd, compact?.id]));
 }
 
-/** Keep explicitly stated restrictions and gaps even if they occur after the normal excerpt. */
+/** A preview never classifies requirements. Callers supply a reader for the complete record. */
 export function businessPreview(text: string, limit: number) {
-  const head = textPreview(text, limit);
-  if (head === text) return text;
-  const flags: string[] = [];
-  for (const sentence of text.matchAll(/[^。！？\n]+[。！？]?/gu)) {
-    if (sentence.index + sentence[0].length < head.length) continue;
-    if (/用户授权|未经授权|未获授权|未批准|仅允许|不得|禁止|绝不|不能|仍失败|验证失败|未验证|尚未验证|未测试|未通过|待确认|存在风险|\b(?:must not|do not|unauthorized|unverified|not tested|verification failed|needs-human)\b/iu.test(sentence[0])) {
-      flags.push(sentence[0].trim());
-    }
-  }
-  if (!flags.length) return head;
-  const preview = head + "\n" + flags.join("\n");
-  return preview.length < text.length ? preview : text;
+  if (text.length <= limit || limit < 10) return textPreview(text,limit);
+  const tail = Math.floor(limit / 3);
+  return textPreview(text,limit-tail-1) + "\n" + text.slice(-tail).replace(/^[\uDC00-\uDFFF]/u, "");
 }
 
 /** For comparing traffic only. Approximate punctuation, CJK and symbols individually and ordinary words in chunks. */
@@ -72,32 +63,27 @@ export function estimateTextTokens(text: string): number {
   return tokens;
 }
 
-// Never guess where an unstructured assignment ends. Restrict folding to explicitly labelled material.
-const background = /^(?:#{1,6}\s+|【)(?:背景(?:材料|资料)?|参考(?:信息|资料|材料)|附录|日志|原始日志|堆栈|命令输出|参考代码|background|logs?|trace|appendix|reference)(?:】|\s*[:：]?\s*$)/i;
-const protectedLine = /授权|批准|权限|必须|不得|禁止|不能|不允许|不要|不可|只读|仅限|需要|约束|边界|要求|验收|不通过|失败|风险|阻塞|待确认|未(?:测|验证|完成|覆盖)|用户|请(?!求)|务必|严禁|别改|仅做|务须|暂不|勿|\b(?:must|never|shall|only|not|failed|unverified|blocked|permission|authorization|approval|constraint|requirement|needs-human|don't|avoid|mustn't)\b/i;
-
-function foldBackground(text: string, budget: number, same: boolean) {
-  const lines = text.split("\n");
-  const kept: string[] = [];
-  let section = false, omitted = false;
-  for (const line of lines) {
-    if (/^(?:#{1,6}\s+|【)/.test(line)) {
-      section = background.test(line) && !protectedLine.test(line);
-      kept.push(line);
-      omitted = false;
-    } else if (!line.trim()) {
-      section = false;
-      omitted = false;
-      kept.push(line);
-    } else if (!section || protectedLine.test(line) || /^\[AMO_|^\s*(?:[-*]|\d+[.、])\s/.test(line)) {
-      kept.push(line);
-      omitted = false;
-    } else if (!omitted) {
-      kept.push(same ? "（背景同前）" : textPreview(line, Math.min(100, Math.floor(budget / 4))) + "（背景节选）");
-      omitted = true;
+// Headings and prose cannot delimit an assignment. Keep every distinct line, including text inside pasted logs.
+function foldRepetitions(text: string, same: boolean) {
+  const lines=text.split("\n");
+  if (lines.length<2) return text;
+  const kept:string[]=[];
+  for (let i=0;i<lines.length;) {
+    const line=lines[i]!,start=i++;
+    while (i<lines.length && lines[i]===line) i++;
+    const count=i-start;
+    let value=line;
+    // An exact period, including whitespace, describes the whole line without guessing which words matter.
+    if (line.length>200) {
+      const period=(line+line).indexOf(line,1);
+      if (period>0 && period<line.length) value=line.slice(0,period)+"（该片段连续重复 "+line.length/period+" 次）";
     }
+    if (count>1) value+="（该行连续重复 "+count+" 次）";
+    if (value.length < line.length*count+count-1) kept.push(value);
+    else kept.push(lines.slice(start,i).join("\n"));
   }
-  return kept.join("\n");
+  const brief=kept.join("\n");
+  return same && brief!==text ? brief+"\n（重复内容同前）" : brief;
 }
 
 /** Bound at creation, so a queued message keeps its own body even across restarts. */
@@ -106,7 +92,7 @@ export function prepareCommunication(text: string, spec: CommunicationSpec, id: 
   let projected = text;
   let original: string | undefined;
   if (text.length > budget && (compact || spec.agentText)) {
-    const brief = compact?.summary ?? text.replace(spec.agentText!, () => foldBackground(spec.agentText!, budget, same));
+    const brief = compact?.summary ?? text.replace(spec.agentText!, () => foldRepetitions(spec.agentText!, same));
     const note = compact?.read ?? `完整资料见 task_read_reply({itemId:"${id}"})，涉及执行依据时先核对原文。`;
     const next = `${brief}\n${note}`;
     if (next.length < text.length) {
@@ -140,7 +126,7 @@ export function prepareForSession(store: Store, session: Session, text: string, 
   }
   const ready = prepareCommunication(text, spec, id);
   if (!spec.agentText || !ready.communication.original || !session.runtimeRef) return ready;
-  // Repeat the actionable instructions. Only the unchanging background can be replaced by a shorter pointer.
+  // An earlier receipt describes delivery, never permission to omit new instructions.
   const prior = knownCommunication(store, session, ready.communication.digest);
   if (!prior || prior === ready.communication.id) return ready;
   return prepareCommunication(text, spec, ready.communication.id, true);

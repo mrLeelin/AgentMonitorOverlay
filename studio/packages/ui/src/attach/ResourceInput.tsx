@@ -8,6 +8,7 @@ import { skillTokens } from "./skillTokens.js";
 import { botAvatarHue, botAvatarSrc, openAvatarStation } from "../bots/BotAvatar.js";
 import { enterKey, useNewlineShortcut } from "../chat/inputPrefs.js";
 import { numberedListBreak } from "../lib/numberedList.js";
+import { mentionAtOffset, moveMentions, retainedMentions, type MentionInsertion, type MentionOffsets } from "./mentions.js";
 
 export const RESOURCE_CLIPBOARD_MIME = "application/x-amo-composer-text";
 
@@ -32,12 +33,12 @@ export interface ResourceInputHandle {
 export interface ResourceInputProps {
   ref?: Ref<ResourceInputHandle>;
   value: string;
-  onChange(value: string): void;
+  onChange(value: string, offsets?: MentionOffsets): void;
   onSelect?(selection: { selectionStart: number }): void;
   onKeyDown?(event: KeyboardEvent<HTMLDivElement>): void;
   onPaste?(event: ClipboardEvent<HTMLDivElement>): void;
   onDrop?: DragEventHandler<HTMLDivElement>;
-  dropBot?: { bots: readonly { id: string; name: string }[]; pick(id: string, name: string): void };
+  dropBot?: { bots: readonly { id: string; name: string }[]; pick(id: string, name: string, insertion: MentionInsertion): void };
   disabled?: boolean;
   rows?: number;
   placeholder?: string;
@@ -45,6 +46,7 @@ export interface ResourceInputProps {
   "data-testid"?: string;
   resources: readonly InputResource[];
   mentions?: readonly string[];
+  mentionOffsets?: MentionOffsets;
   routingIds?: Readonly<Record<string, string>>;
   mentionKinds?: Readonly<Record<string, RefLinkKind>>;
   botMentions?: readonly { id: string; name: string; avatar?: string | null }[];
@@ -188,7 +190,10 @@ export function ResourceInput(props: ResourceInputProps) {
       let at = 0;
       while (at < text.length) {
         const skill = skills.find((skill) => skill.start === offset + at);
-        const name = names.find((name) => text.startsWith(`@${name}`, at));
+        const name = names.find(name => {
+          const bound = latest.current.mentionOffsets?.get(name);
+          return (bound === undefined || bound === offset + at) && mentionAtOffset(text, name, at);
+        });
         if (skill) {
           const span = document.createElement("span");
           const source = latest.current.skills?.find((item) => item.name === skill.name);
@@ -210,6 +215,11 @@ export function ResourceInput(props: ResourceInputProps) {
           span.dataset.refKind = kind;
           span.dataset.refTag = REF_KIND_TAGS[kind];
           span.textContent = `@${name}`;
+          if (latest.current.mentionOffsets?.has(name)) {
+            span.dataset.boundMention = name;
+            span.dataset.resourceToken = "@" + name;
+            span.contentEditable = "false";
+          }
           const routingId = latest.current.routingIds?.[name];
           if (typeof routingId === "string" && navigate) {
             span.dataset.routingId = routingId;
@@ -353,11 +363,23 @@ export function ResourceInput(props: ResourceInputProps) {
     el.scrollTop = scroll;
   }
 
-  function change(next: Snapshot) {
+  // Native editing, IME and select-all replacements can leave identical text behind. Only surviving DOM chips keep a selection.
+  function liveMentions() {
+    const el = root.current;
+    const kept = new Map<string, number>();
+    if (el && latest.current.mentionOffsets?.size) for (const chip of el.querySelectorAll<HTMLElement>("[data-bound-mention]")) {
+      const range = document.createRange();
+      range.selectNode(chip);
+      kept.set(chip.dataset.boundMention!, selectionAt(el, held.current, range).start);
+    }
+    return kept;
+  }
+
+  function change(next: Snapshot, offsets: MentionOffsets = liveMentions()) {
     held.current = next;
     emitted.current = next.text;
     remember(next);
-    latest.current.onChange(next.text);
+    latest.current.onChange(next.text, offsets);
     latest.current.onSelect?.({ selectionStart: next.start });
   }
 
@@ -368,9 +390,11 @@ export function ResourceInput(props: ResourceInputProps) {
     history.current[historyAt.current] = { ...selection };
     const nextText = selection.text.slice(0, from) + text + selection.text.slice(selection.end);
     const next = { text: nextText, start: from + text.length, end: from + text.length };
+    const offsets = moveMentions(liveMentions(), from, selection.end, text.length);
     root.current.focus();
     draw(nextText, next, true);
-    change(next);
+    change(next, offsets);
+    return { text: nextText, at: from, offsets };
   }
 
   const dropBot: BotDrop = (source, event, hit, drop) => {
@@ -406,12 +430,14 @@ export function ResourceInput(props: ResourceInputProps) {
       const rest = props.value.slice(0, start) + props.value.slice(until);
       const next = rest.slice(0, at) + token + " " + rest.slice(at);
       const caret = at + token.length + 1;
+      const offsets = moveMentions(moveMentions(liveMentions(), start, until, 0), at, at, token.length + 1);
+      offsets.set(bot.name, at);
       el.focus();
       draw(next, { text: next, start: caret, end: caret }, true);
-      change({ text: next, start: caret, end: caret });
+      change({ text: next, start: caret, end: caret }, offsets);
     } else {
-      props.dropBot.pick(bot.id, bot.name);
-      insert(token + " ", { ...before, start: at, end: at });
+      const insertion = insert(token + " ", { ...before, start: at, end: at });
+      if (insertion) props.dropBot.pick(bot.id, bot.name, insertion);
     }
   };
 
@@ -428,8 +454,9 @@ export function ResourceInput(props: ResourceInputProps) {
     const next = { ...history.current[index]! };
     held.current = next;
     emitted.current = next.text;
+    const offsets = retainedMentions(latest.current.value, next.text, liveMentions());
     draw(next.text, next, true);
-    latest.current.onChange(next.text);
+    latest.current.onChange(next.text, offsets);
     latest.current.onSelect?.({ selectionStart: next.start });
   }
 
@@ -456,7 +483,7 @@ export function ResourceInput(props: ResourceInputProps) {
     const el = root.current;
     if (!el || composing.current) return;
     // Editable skill spans must be redrawn as names change, including punctuation typed at their boundary.
-    const nextSignature = JSON.stringify([props.resources, props.mentions, props.mentionKinds, props.routingIds, props.botMentions, !!props.onBotSettings, !!props.dropBot, props.skills, props.skills?.length ? props.value : null]);
+    const nextSignature = JSON.stringify([props.resources, props.mentions, props.mentionKinds, props.mentionOffsets && [...props.mentionOffsets], props.routingIds, props.botMentions, !!props.onBotSettings, !!props.dropBot, props.skills, props.skills?.length ? props.value : null]);
     const current = readNode(el);
     const focused = document.activeElement === el;
     let selection = restoreOnFocus.current && !focused ? held.current : selectionAt(el, held.current);

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { planeTicketChatId, type PlaneBotJob, type Session, type SessionItem, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { workbench as openBotsWorkbench } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
+import { composerModel } from "../support/bot-composer.js";
 
 test("Bot Git Diff opens the recorded patch even with a clean Git workspace", async () => {
   const studio = await launchStudio();
@@ -482,7 +483,7 @@ test("opens a homepage ticket in the station and preserves the conversation and 
 });
 
 test("clearing the Bot home starts fresh and keeps the previous conversation accessible", async () => {
-  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "可以先核对首页的布局。", waitMs: 1300 }) });
+  const studio = await launchStudio({ mockScript: composerModel(() => ({ action: "chat" }), () => ({ kind: "text", text: "可以先核对首页的布局。", waitMs: 1300 })) });
   try {
     const { page, app } = studio;
     const bot = await studio.api<StudioBot>("POST", "/api/bots", {
@@ -500,7 +501,9 @@ test("clearing the Bot home starts fresh and keeps the previous conversation acc
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     await expect(clear).toBeDisabled();
     await expect(clear).toHaveAttribute("title", /已经是空的/);
-    await studio.api("POST", "/api/sessions/" + home.id + "/messages", { text: "今天先看哪里？" });
+    const input = page.getByRole("textbox", { name: "输入消息", exact: true });
+    await input.fill("今天先看哪里？");
+    await input.press("Enter");
     await expect(clear).toHaveAttribute("title", /待处理/);
     await expect(reply).toBeVisible({ timeout: 15000 });
     await expect(clear).toBeEnabled();

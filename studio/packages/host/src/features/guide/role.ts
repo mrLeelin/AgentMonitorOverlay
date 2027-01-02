@@ -27,7 +27,7 @@ import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 // the MCP server and the tests.
 export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
 
-type CardHost = FeatureHost<"botLeads" | "config">;
+type CardHost = FeatureHost<"botLeads" | "bots" | "config">;
 
 const taskName = (t: Task) => t.title || "未命名任务";
 const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max);
@@ -60,6 +60,11 @@ export function botLeadRoleCardFor(service: CardHost, task: Task, term: BotLeadT
 }
 
 function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
+  // A robot's conversation is stored on a task for persistence. It has its own role and tool scope.
+  if (f.task?.botId && f.sessionId) {
+    const chat = service.bots.chatWhoami(f.sessionId);
+    if (chat) return [chat, NO_MODEL_PROCESS].join("\n");
+  }
   const ws = service.store.getWorkspace(f.session.workspaceId);
   const plan = f.session.kind === "sub" ? "" : planGuidance(f.session.runtime, readExecutionPlanMode(service.store));
   const sessionLine = `- 会话：${f.session.title || "（未命名）"}（${f.sessionId ?? "新会话"}，${f.session.runtime}）`;

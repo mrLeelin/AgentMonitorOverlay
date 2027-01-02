@@ -213,20 +213,21 @@ export async function readLeadResult(link: HostLink, rootId: Id, header: TaskRes
 
 export const resultLabel = (header: TaskResultHeader, userReview: boolean, acceptedCurrent: boolean) =>
   header.state === "submitted" ? userReview ? "待你验收" : header.managerTaskId ? "待直属主控验收" : "已提交"
-    : header.state === "delivered" ? "已交付" : header.state === "manual" ? "用户手动完成" : header.reopened ? "重开前的交付" : header.state === "returned" ? "已退回" : acceptedCurrent ? "已验收" : "历史验收";
+    : header.state === "delivered" ? header.recognizedAt ? "已认可" : "已交付" : header.state === "manual" ? "用户手动完成" : header.reopened ? "重开前的交付" : header.state === "returned" ? header.chatRevision ? "已提出修改" : "已退回" : acceptedCurrent ? "已验收" : "历史验收";
 
 // A result describes one delivery. Its replacement may already be in progress.
 export function workflowRowStatus(row: TaskWorkflowSummaryRow, online: boolean, userReview = false) {
   const result = row.latestResult, status = row.session?.status;
   if (result?.state === "returned" && !result.reopened && row.column === "doing") {
-    if (!online) return { label: "上版退回 · 待同步", tone: "idle" };
+    const change = result.chatRevision ? "已提出修改" : "上版退回";
+    if (!online) return { label: change + " · 待同步", tone: "idle" };
     if (status && status !== "idle" && status !== "completed") {
       const tone = status === "running" ? "running" : status === "interrupted" || status === "error" ? "error" : "attention";
-      return { label: SESSION_LOOK[status].label + " · 上版退回", tone };
+      return { label: SESSION_LOOK[status].label + " · " + change, tone };
     }
   }
   const label = result ? resultLabel(result, userReview, row.acceptedCurrent) : COLUMN_NAMES[row.column];
-  const tone = row.acceptedCurrent ? "ok" : result?.state === "returned" ? "error" : result?.state === "submitted" ? "attention" : "idle";
+  const tone = row.acceptedCurrent ? "ok" : result?.state === "returned" && !result.chatRevision ? "error" : result?.state === "submitted" ? "attention" : "idle";
   return { label, tone };
 }
 
@@ -258,7 +259,7 @@ export function ResultEvidence({ link, rootId, header, review, reviewDisabled, t
     {!!result.prerequisiteResultIds?.length && <details><summary>前置交付依据 · {result.prerequisiteResultIds.length} 项</summary><ul>{result.prerequisiteResultIds.map((id) => <li key={id}>{id}</li>)}</ul></details>}
     {result.contextMismatch && <p className="workflow-text" role="status">{result.contextMismatch}</p>}
     {result.contextResolution && <p className="workflow-text">{result.contextResolution.explanation}</p>}
-    {result.review && <><strong>验收意见</strong><p className="workflow-text">{result.review}</p></>}
+    {result.review && <><strong>{result.chatRevision ? "聊天中提出的修改要求" : "验收意见"}</strong><p className="workflow-text">{result.review}</p></>}
     {result.userReview && result.userReview.review !== result.review && <p className="workflow-text">人工意见 · {result.userReview.review}</p>}
     <div className="lead-actions"><button type="button" className="link-btn" onClick={() => onOpen(result.taskId, result.sessionId)}>打开交付会话</button></div>
     <DeliveryWorktrees result={result} tasks={tasks} />

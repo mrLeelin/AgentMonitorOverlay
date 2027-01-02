@@ -627,7 +627,7 @@ test("@派工组 quick start attaches a stable group to the first message", asyn
   await studio.api("PUT", "/api/settings", { routingConfig: { behaviors: [], defaultGroupId: "daily", groups: [{ id: "daily", name: "团队默认", lanes }, { id: "triage", name: "问题排查", lanes }] } });
   await page.keyboard.press("Control+N");
   const quick = page.getByRole("dialog", { name: "快速新任务" });
-  const text = quick.getByLabel("快速新任务");
+  const text = quick.getByRole("textbox", { name: "快速新任务", exact: true });
   await text.pressSequentially("复核修复 @派工组");
   await quick.getByRole("option", { name: /问题排查/ }).click();
   await expect(text.locator(".mention-token")).toHaveText("@派工组·问题排查");

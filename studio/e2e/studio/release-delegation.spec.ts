@@ -2,17 +2,58 @@ import { test, expect } from "@playwright/test";
 import { defaultScript, type MockScript } from "@amo-studio/testkit";
 import type { Session, Task, Topic, StudioBot, StudioSettings, BotRequest, ReleaseProgress, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
+import { composerModel } from "../support/bot-composer.js";
 import { acceptMockResult, createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
+
+test("新建任务保留整条多人消息，失败后在原会话用相同收件人和编号重试",async()=>{
+  const studio=await launchStudio({taskSidebar:false});
+  const {page}=studio;
+  try {
+    const ws=await project(studio,"RelayDraft");
+    for (const name of ["小松","小竹"]) await createBot(studio,ws,name);
+    await page.getByTestId("scope-ws-"+ws.name).click();
+    await page.getByRole("button",{name:"+ 新任务"}).click();
+    const first=page.getByLabel("第一句话");
+    const recipient=(name:string)=>page.getByTestId("bots-nav").getByRole("button",{name,exact:true});
+    await recipient("小松").dragTo(first);
+    await page.keyboard.insertText("负责检查，然后 ");
+    await recipient("小竹").dragTo(first);
+    await page.keyboard.insertText("复核这个分工是否合理？");
+    await expect(first.locator(".bot-mention-chip")).toHaveCount(2);
+    await expect(page.getByText(/发送后自动安排接力/)).toHaveCount(0);
+    await screenshot(studio.app,"studio","collaboration-newtask-recipients",page);
+    await page.route("**/api/bot-mentions",route=>route.fulfill({status:409,json:{error:{code:"conflict",message:"模拟未送达"}}}),{times:1});
+    const firstSend=page.waitForRequest("**/api/bot-mentions");
+    await page.getByTestId("draft-start").click();
+    const payload=(await firstSend).postDataJSON();
+    expect(payload.recipients).toHaveLength(2);
+    expect(payload.text).toMatch(/@小松\s*负责检查，然后\s*@小竹\s*复核这个分工是否合理？/);
+    const input=page.getByRole("textbox",{name:"输入消息"});
+    await expect(input.locator(".bot-mention-chip")).toHaveCount(2);
+    await expect(input).toContainText("复核这个分工是否合理？");
+    const nextSend=page.waitForRequest("**/api/bot-mentions");
+    await input.press("Enter");
+    expect((await nextSend).postDataJSON()).toEqual(payload);
+    await expect(input).toHaveText("");
+    expect(await studio.api("GET","/api/bot-requests")).toEqual([]);
+  } finally {await studio.close();}
+});
 
 test("派单失败后经再来一次、进度提问和继续，重新派单只接续原修复及只读验证",async()=>{
   test.setTimeout(120000);
   const goal="那你安排机器人修复一下，提交推送后继续发版。";
   const diagnosis="Studio 实际构建在源码解压阶段失败。Windows tar.exe 报 Invalid empty pathname。";
   const jobs=[
-    {bot:"公司Codex",write:true,instruction:"修复共享树中 studio/scripts/github-release.mjs 的 Git 归档中文路径解压失败问题，并在 studio/scripts/github-release.test.mjs 添加回归测试。保留已有测试、签名和校验。"},
+    {bot:"公司Codex",write:true,contract:"archive-repair",instruction:"修复共享树中 studio/scripts/github-release.mjs 的 Git 归档中文路径解压失败问题，并在 studio/scripts/github-release.test.mjs 添加回归测试。保留已有测试、签名和校验。"},
     {bot:"公司Claude",write:false,instruction:"独立只读验证中文文件名解压修复，核对 Git 归档中文路径及内容、原有校验、回归测试和变更边界。"}
   ];
   const mockScript:MockScript=req=>{
+    if (req.lastUserText.startsWith("{")) {
+      const input=JSON.parse(req.lastUserText);
+      if (input.接力授权) return {kind:"text",text:JSON.stringify(input.本人==="重新派单" ?
+        {permit:true,evidence:input.本人,retry:3,followUp:"请只补充允许提交的文件范围、发布版本及说明。"} :
+        {permit:false,reason:"未明确授权提交和推送范围"})};
+    }
     if (req.afterToolOutput && req.lastTool?.name.includes("bot_collaborate")) {
       return {kind:"text",text:req.lastTool.output.includes("本轮结束后自动派卡")?"修复和独立验证已排队，本轮结束后自动派卡。未安排提交、推送或发布。":"本次派单失败，未创建新任务。"};
     }
@@ -159,9 +200,22 @@ test("派单失败后经再来一次、进度提问和继续，重新派单只�
 });
 
 test("原对话接力交付，手输和已绑定的指令均不并发分发",async()=>{
+  let operation="";
   const studio=await launchStudio({mockScript:req=>{
+    if (req.lastUserText.startsWith("{")) {
+      const input=JSON.parse(req.lastUserText);
+      if (input.接力授权) return {kind:"text",text:JSON.stringify({permit:true,evidence:input.本人})};
+    }
     if (req.lastUserText.includes("测试长对话")) return {kind:"text",text:"这是一段用于滚动定位的回复。\n\n".repeat(60)};
     if (req.afterToolOutput && req.lastTool?.name.includes("bot_collaborate")) return {kind:"text",text:"已安排接力。"};
+    if (req.lastUserText.endsWith("停止协作")) return {kind:"text",text:"收到按钮文案，保留当前工作。"};
+    if (req.lastUserText.endsWith("这项工作到这里就好。")) {
+      return defaultScript({...req,lastUserText:"[[mcp: bot_collaborate "+JSON.stringify({relay:{action:"stop",operation}})+"]]"});
+    }
+    if (req.lastUserText.includes("修复 sample.txt 并验证") && !req.lastUserText.includes("原任务 ")) {
+      const plan={fix:"公司Codex",git:"Git小管理",paths:["sample.txt"]};
+      return defaultScript({...req,lastUserText:"[[mcp: bot_collaborate "+JSON.stringify(plan)+"]]"});
+    }
     if (req.lastUserText.includes("先排查启动问题") && !req.lastUserText.includes("原任务 ")) {
       const plan={jobs:[{bot:"公司Codex",instruction:"排查启动问题"},{bot:"Git小管理",instruction:"复核诊断结果"}]};
       return defaultScript({...req,lastUserText:`[[mcp: bot_collaborate ${JSON.stringify(plan)}]]`});
@@ -190,7 +244,7 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     const input=page.getByRole("textbox",{name:"输入消息"});
     await expect(page.getByRole("button",{name:"安排协作",exact:true})).toHaveCount(0);
     await input.fill("请安排 @公司Codex 先排查启动问题，然后 @Git小管理 复核诊断结果");
-    await expect(page.getByText(/发送后自动安排接力/)).toBeVisible();
+    await expect(page.getByText(/发送后自动安排接力/)).toHaveCount(0);
     await input.press("Enter");
     const cards=page.locator(".thread-inner").getByRole("region",{name:"协作进度"});
     const card=cards.last();
@@ -256,21 +310,28 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await page.getByRole("button",{name:"选择收件人 · Git小管理"}).click();
     await expect(input.locator(".bot-mention-chip")).toHaveCount(2);
     await input.fill("@公司Codex 修复 sample.txt 并验证，然后 @Git小管理 提交");
-    await expect(page.getByText(/发送后按顺序派卡/)).toBeVisible();
+    await expect(page.getByText(/发送后按顺序派卡/)).toHaveCount(0);
     await input.press("Enter");
     await expect(card).toContainText("仅本地提交",{timeout:15000});
     await expect(card).toContainText("等待修复验收");
     await expect(card.getByText("确认协作",{exact:true})).toHaveCount(0);
     expect(await studio.api<BotRequest[]>("GET","/api/bot-requests")).toHaveLength(0);
     await expect(cards).toHaveCount(2);
-    await expect(page.locator(".msg-user-row").last()).toContainText("@公司Codex 修复 sample.txt 并验证");
+    await expect(page.locator(".msg-user-row").last()).toContainText("公司Codex 修复 sample.txt 并验证，然后 Git小管理 提交");
+    expect((await items(studio,session.id)).some(i=>i.type==="user" && i.botLetter?.kind==="mention" &&
+      i.botLetter.text==="@公司Codex 修复 sample.txt 并验证，然后 @Git小管理 提交")).toBe(true);
     await expect(cards.first()).toHaveAttribute("data-tone","stopped");
     await screenshot(app,"studio","chat-collaboration-direct",page);
+    operation=(await card.getAttribute("data-operation"))!;
     await input.fill("停止协作");
+    await input.press("Enter");
+    await expect(page.getByText("收到按钮文案，保留当前工作。",{exact:true})).toBeVisible();
+    await expect(card).not.toHaveAttribute("data-tone","stopped");
+    await input.fill("这项工作到这里就好。");
     await input.press("Enter");
     await expect(card).toContainText("后续工作已停止");
     await input.fill("@公司Codex 先排查启动问题，然后 @Git小管理 复核诊断结果");
-    await expect(page.getByText(/发送后按顺序派卡 · 全部只读/)).toBeVisible();
+    await expect(page.getByText(/发送后按顺序派卡/)).toHaveCount(0);
     await input.press("Enter");
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
     await expect(card.getByText("确认协作",{exact:true})).toHaveCount(0);
@@ -284,13 +345,22 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
 });
 
 test("新任务与机器人新聊天的第一条接力指令只发到原会话",async()=>{
-  const studio=await launchStudio({mockScript:req=>{
+  let operation="";
+  const stopReplies:string[]=[];
+  const studio=await launchStudio({mockScript:composerModel(()=>({action:"chat"}),req=>{
     if (req.lastUserText.includes("只执行本步，交付后等待主控验收。") || req.lastUserText.startsWith("本次只读接力")) return {kind:"text",text:"正在核对启动流程。".repeat(18),chunks:80,delayMs:180};
-    if (req.afterToolOutput) return {kind:"text",text:"已核对分工。"};
+    if (req.afterToolOutput) {
+      if (operation && req.lastTool) stopReplies.push(req.lastTool.output);
+      return {kind:"text",text:"已核对分工。"};
+    }
+    if (operation && req.lastUserText.includes("取消协作")) {
+      stopReplies.push("model selected stop");
+      return defaultScript({...req,lastUserText:"[[mcp: bot_collaborate "+JSON.stringify({relay:{action:"stop",operation}})+"]]"});
+    }
     if (!req.lastUserText.includes("先分析再复核")) return defaultScript(req);
     const jobs=[{bot:"排查员",instruction:"分析启动问题"},{bot:"复核员",instruction:"复核原因"}];
     return defaultScript({...req,lastUserText:`[[mcp: bot_collaborate ${JSON.stringify({jobs})}]]`});
-  }});
+  })});
   const {page}=studio;
   try {
     const ws=await project(studio,"ChatFirst");
@@ -307,7 +377,7 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await page.getByTestId("scope-ws-"+ws.name).click();
     await page.getByRole("button",{name:"+ 新任务"}).click();
     await page.getByLabel("第一句话").fill(text);
-    await expect(page.getByText(/发送后自动安排接力/)).toBeVisible();
+    await expect(page.getByText(/发送后自动安排接力/)).toHaveCount(0);
     await page.getByTestId("draft-start").click();
     await expect(card).toContainText("等待上一步验收",{timeout:15000});
     await expect(card.locator(".work-live .work-elapsed")).toBeVisible({timeout:10000});
@@ -331,9 +401,11 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     await expect(card.locator(".collaboration-step")).toHaveCount(2);
     await expect(card.locator(".work-live .work-elapsed")).toBeVisible({timeout:10000});
     await screenshot(studio.app,"studio","bot-collaboration-live",page);
+    operation=(await card.getAttribute("data-operation"))!;
     await page.getByRole("textbox",{name:"输入消息"}).fill("取消协作");
     await page.getByRole("textbox",{name:"输入消息"}).press("Enter");
-    await expect(card).toHaveAttribute("data-tone","stopped");
+    await expect.poll(()=>stopReplies,{timeout:12000}).toContainEqual(expect.stringContaining("已停止"));
+    await expect(card).toHaveAttribute("data-tone","stopped",{timeout:10000});
     expect((await studio.api<BotRequest[]>("GET","/api/bot-requests")).some(r=>r.botName!=="协调员")).toBe(false);
   } finally { await studio.close(); }
 });

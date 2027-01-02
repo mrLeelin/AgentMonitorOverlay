@@ -5,10 +5,14 @@ import { launchStudio, screenshot } from "../support/studio.js";
 
 test("group settings, isolated discussion and deletion without an independent library", async () => {
   test.setTimeout(120_000);
-  const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => ({ kind:"text", text:lastUserText.includes("意图判断") ?
-    lastUserText.includes("生成测试报告文件")?'{"action":"assign","changesAllowed":true,"kind":"lead"}':'{"action":"discuss"}' :
-    lastUserText.includes("交办核对")?'{"action":"assign","kind":"lead","member":1,"changesAllowed":true,"evidence":"核对免费抽卡的重置逻辑并生成测试报告文件"}':
-    lastUserText.includes("装备掉落")?"请核对掉落表和保底条件。":"需要同时核对跨天重连和重复领取。" }) });
+  const work="核对免费抽卡的重置逻辑并生成测试报告文件";
+  const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => {
+    if(lastUserText.includes('"意图判断":true')) {
+      const m=JSON.parse(lastUserText);
+      return {kind:"text",text:JSON.stringify(m.议题===work ? {action:"assign",kind:"lead",member:m.可用团队[0].编号,changesAllowed:true,evidence:work} : {action:"discuss"})};
+    }
+    return {kind:"text",text:lastUserText.includes("装备掉落")?"请核对掉落表和保底条件。":"需要同时核对跨天重连和重复领取。"};
+  } });
   const { app, page } = studio;
   try {
     const oldRequests:string[]=[];
@@ -68,13 +72,24 @@ test("group settings, isolated discussion and deletion without an independent li
     await expect(guest.getByText(/临时邀请 · 已结束/)).toBeVisible();
     await expect(guest.getByRole("button",{name:"预览交办"})).toHaveCount(0);
     expect((await posts()).find(p=>p.scope?.invite)?.scope).toMatchObject({workspaceId:w.id,invite:{groupId:team.id,botIds:[expert.id]}});
-    await message.fill("EmberBattle 的免费抽卡目前怎样？");
+    await message.fill("EmberBattle：免费抽卡目前怎样？");
     await expect(room.locator(".gp-scope")).toHaveText("EmberBattle");
     await send.click();
     await expect(room.getByTestId("bot-group-post").last().getByText("已回复",{exact:true})).toBeVisible();
     const last=(await posts()).find(p=>p.scope);
     expect(last?.scope).toMatchObject({workspaceId:other.id});
     expect((await cards()).cards).toHaveLength(0);
+    await message.fill("SuperCards：核对免费抽卡 ");
+    await message.press("End");
+    await room.getByRole("button",{name:"提及",exact:true}).click();
+    await room.getByRole("listbox",{name:"提及"}).getByRole("option",{name:expert.name,exact:true}).click();
+    await expect(room.getByRole("status",{name:"本次邀请"})).toContainText(expert.name);
+    await message.press("Control+End");
+    await message.press("Shift+Enter");
+    await page.keyboard.insertText("EmberBattle：分析装备掉落");
+    await expect(room.getByRole("status",{name:"本次邀请"})).toHaveCount(0);
+    await expect(room.getByRole("alert")).toContainText("跨项目点名");
+    await expect(send).toBeDisabled();
     await message.fill("SuperCards：核对免费抽卡\nEmberBattle：分析装备掉落");
     await expect(room.getByText("分别讨论 · SuperCards、EmberBattle")).toBeVisible();
     await send.click();
@@ -98,8 +113,20 @@ test("group settings, isolated discussion and deletion without an independent li
     await expect(parts.first()).toBeInViewport();
     expect((await cards()).cards).toHaveLength(0);
     await studio.api("PATCH","/api/workspaces/"+other.id,{allowedBotIds:[expert.id]});
-    await message.fill("提到 EmberBattle 的名称，讨论本次项目");
+    await message.fill("EmberBattle：核对免费抽卡");
     await expect(send).toBeDisabled();
+    await expect(room.getByRole("alert")).toContainText("没有可在本次项目讨论的成员");
+    const compare="在 SuperCards 里讨论一下和 EmberBattle 的差别，只比较设计。";
+    await message.fill(compare);
+    await expect(room.locator(".bot-group-composer .gp-scope")).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(room.getByTestId("bot-group-post").last()).toContainText(compare);
+    await expect(room.getByTestId("bot-group-post").last().getByText("已回复",{exact:true})).toBeVisible();
+    const compared=(await posts()).filter(p=>!p.rootPostId && p.text===compare);
+    expect(compared).toHaveLength(1);
+    expect(compared[0]?.scope).toEqual({workspaceId:w.id});
+    expect((await cards()).cards).toHaveLength(0);
     await message.fill("讨论默认项目的重置规则");
     await expect(send).toBeEnabled();
     await message.fill("通用讨论：提到 EmberBattle 的名称，不关联项目");
@@ -113,6 +140,8 @@ test("group settings, isolated discussion and deletion without an independent li
     await first.getByRole("button",{name:"更多群消息操作"}).click();
     await page.getByRole("menuitem",{name:"预览交办"}).click();
     const preview=page.getByRole("dialog",{name:"按这个方案开工"});
+    await expect(preview.getByRole("button",{name:"预览交办"})).toBeDisabled();
+    await preview.getByRole("checkbox",{name:"本次只读"}).check();
     await expect(preview.getByRole("button",{name:"预览交办"})).toBeDisabled();
     await expect(preview.getByLabel(/仅这次由机器人执行/)).not.toBeChecked();
     await screenshot(app,"studio","bot-group-projects/permission",page);
@@ -130,7 +159,7 @@ test("group settings, isolated discussion and deletion without an independent li
     await send.click();
     await expect(room.getByTestId("bot-group-post").last().getByText("已回复",{exact:true})).toBeVisible();
     expect((await cards()).cards).toHaveLength(0);
-    await message.fill("核对免费抽卡的重置逻辑并生成测试报告文件");
+    await message.fill(work);
     await expect(room.getByRole("button",{name:"直接交办"})).toHaveCount(0);
     await send.click();
     await expect(room.getByRole("button",{name:/确认开工/})).toHaveCount(0);
@@ -138,7 +167,7 @@ test("group settings, isolated discussion and deletion without an independent li
     expect((await cards()).cards[0]).toMatchObject({workspaceId:w.id,ownerId:p.id});
     await screenshot(app,"studio","bot-group-projects/direct",page);
     const rows=(await posts()).length;
-    await message.fill("核对免费抽卡的重置逻辑并生成测试报告文件");
+    await message.fill(work);
     await send.click();
     const retry=room.getByRole("button",{name:/确认开工/});
     await expect(page.getByText(/同名任务/)).toBeVisible();

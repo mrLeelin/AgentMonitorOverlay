@@ -80,7 +80,7 @@ export interface Task {
   /** Snapshot-only. Points to the actual submitted version in the existing review flow. */
   commissionedReview?: { resultId: Id; sessionId: Id };
   /** Host projection for local deliveries only. A board gesture must name the version it saw. */
-  finalDelivery?: { mode: "delivery" | "strict" | "auto"; pendingId?: Id; reopenedId?: Id; manual?: true; delivered?: true; checking?: true };
+  finalDelivery?: { mode: "delivery" | "strict" | "auto"; pendingId?: Id; reopenedId?: Id; manual?: true; delivered?: true; checking?: true; adoptionPending?:true; recognizedAt?:Timestamp };
   /** Explicit local opt-in for an otherwise conversational task. */
   personalReview?: true;
   /** A separate commissioning entry exists. Always resolve the live destination before navigating. */
@@ -659,7 +659,9 @@ export type SessionItem =
   | (ItemBase & { type: "error"; message: string })
   /** `key`: notices with the same key (and runtime-repeated ones) update one row; `count` says how often it came. */
   | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; leadOperation?: LeadOperation; collaborationDecisionId?: Id; latestAddition?: string;
-    botConversation?: { botId: Id; workspaceId: Id; binding: string } & ({ kind: "progress" | "append"; taskId: Id } | { kind: "clarify"; question: string; attachments?:Id[] } |
+    /** Earlier exchanges attached to a personal job. An empty list denotes an independent new job. */
+    botContextIds?:Id[];
+    botConversation?: { botId: Id; workspaceId?: Id; binding: string } & ({ kind: "progress" | "append"; taskId: Id; resultVersion?: number; reply?: string; returned?:true; recognized?:true } | { kind: "clarify"; question: string; attachments?:Id[] } | { kind:"answer"; reply:string; attachments?:Id[] } |
       { kind:"revision";taskId:Id;resultId:Id;attachments?:Id[];requirement?:string }) })
   /**
    * The conversation's context was summarised to free room (stage 12, S12-E): Claude's compact_boundary, Codex's
@@ -808,6 +810,13 @@ export type TaskPlanPhase = (typeof TASK_PLAN_PHASES)[number];
 export const TASK_TEST_SCOPES = ["isolated", "dynamic-ui"] as const;
 export type TaskTestScope = (typeof TASK_TEST_SCOPES)[number];
 
+/** The lead selects the runner and the 1-based completion criteria requiring visual proof. */
+export interface OrderUnityScope {
+  mode: "editmode" | "playmode";
+  reason: string;
+  visualSteps: number[];
+}
+
 export interface PlannedTask {
   capabilityBotIds?: Id[];
   practiceRefs?: import("./experience.js").ExperienceRef[];
@@ -830,6 +839,7 @@ export interface PlannedTask {
   phase?: TaskPlanPhase;
   /** Evidence required of this execution card, never inferred from a title, file name or engine. */
   testScope?: TaskTestScope;
+  unityScope?: OrderUnityScope;
   /** Literal project-relative file or directory paths this execution card is allowed to write (2026-12-06). */
   ownedPaths?: string[];
   /** The first message of its first session when it starts at once. */
@@ -1094,9 +1104,11 @@ export type MailRecipient = { kind: "session"; sessionId: Id } | { kind: "task";
  */
 export interface MailMessage {
   id: Id;
+  /** Set by the sender on the Host. Older rows without a source must never be attributed by reading the body. */
+  origin?: "person" | "manager" | "plane-requester" | "relay" | "dispatch";
   /** Only the receiving session may reopen a preview. The original recipient scope is checked again. */
   receivedBy?: Id;
-  /** null: from the person (e.g. the answer to a decision request). */
+  /** null means there is no authoring session. Use origin to distinguish replies and system receipts. */
   fromSessionId: Id | null;
   fromTaskId: Id | null;
   /** Set when the sender is a topic session (absent on mail from before topics). */

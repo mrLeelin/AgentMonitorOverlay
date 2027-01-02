@@ -44,6 +44,7 @@ it("separates automatic filing and verification in progress from human acceptanc
   const root: Task = { ...task, managerTaskId: null, lead: true, column: "done" };
   const row = { column: "done", latestResult: { ...result, managerTaskId: null, state: "delivered" }, acceptedCurrent: false } as unknown as TaskWorkflowSummaryRow;
   expect(canvasDelivery(root, "idle", row, false, false).deliveryLabel).toBe("已交付");
+  expect(canvasDelivery(root, "idle", { ...row, latestResult:{ ...row.latestResult!, recognizedAt:"2027-01-02" } }, false, false).deliveryLabel).toBe("已认可");
   expect(canvasDelivery({ ...root, column: "review", finalDelivery: { mode: "auto", checking: true } }, "idle", undefined, false, false).deliveryLabel).toBe("核对交付中");
 });
 

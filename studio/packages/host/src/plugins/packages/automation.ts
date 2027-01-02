@@ -13,25 +13,17 @@ const plugin: InternalPlugin<keyof typeof automationOperations> = {
       if (!lines.length) lines.push({ title: "缺少逐项完成标准", detail: verification.replace(/\s+/gu, " ").trim().slice(0, 500) || "未提供验证说明", state: "未验证" });
       return lines;
     },
-    "automation.screen"({ criteria, title, summary, verification, snapshots }) {
-      const ui = /界面|页面|截图|布局|弹窗|按钮|视口|屏幕|面板|\bUI\b|\d+\s*[x×]\s*\d+/iu;
-      const lines: CheckLine[] = [];
-      const targets = criteria.filter(c => ui.test(c.criterion + " " + c.detail));
-      if (!targets.length && ui.test(title + " " + summary + " " + verification))
-        targets.push({ criterion: "本次界面改动", detail: verification, status: "unverified" });
-      for (const c of targets) {
-        const text = c.criterion + " " + c.detail;
-        const dimensions = [...text.matchAll(/(\d+)\s*[xX×]\s*(\d+)/g)].map(m => m[1] + "×" + m[2]);
-        const states = text.match(/浅色|深色|暗色|亮色|展开|收起|空态|加载中|悬停|选中|禁用|错误态/g) ?? [];
-        const missing: string[] = [];
-        for (const d of new Set(dimensions.length ? dimensions : [""])) for (const state of new Set(states.length ? states : [""])) {
-          if (!snapshots.some(s => (!d || s.size === d) && (!state || s.name.includes(state)) && (text.includes(s.name) || !!state)))
-            missing.push([d, state].filter(Boolean).join(" ") || "对应截图");
-        }
-        if (missing.length) lines.push({ title: c.criterion, state: "未验证", detail: "本版缺少可对应的截图 · " + missing.join("、") +
-          (snapshots.length ? "。已附 " + snapshots.map(s => s.name + " " + (s.size ?? "尺寸待核对")).join("、") : "") });
-      }
-      return lines;
+    "automation.screen"({ items, snapshots }) {
+      // Scene identity comes from the assigned reviewer. The Host supplies only this version's actual measurements.
+      return items.flatMap<CheckLine>(item=>{
+        const expected=item.width && item.height ? item.width+"×"+item.height : undefined;
+        const selected=item.images.map(n=>snapshots[n-1]);
+        const match=selected.some(snapshot=>snapshot && (!expected || snapshot.size===expected));
+        if (item.observed && match) return [];
+        const sizes=selected.map(row=>row?.size??"尺寸待核对");
+        const missing=expected && selected.length && !match ? "。要求 "+expected+"，所附图片 "+sizes.join("、") : "";
+        return [{title:item.criterion,state:"未验证",detail:item.detail+missing}];
+      });
     },
     "automation.failures"({ steps }) {
       const attempts: number[] = [];

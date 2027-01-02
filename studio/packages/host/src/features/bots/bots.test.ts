@@ -12,6 +12,7 @@ import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { amoToolsFor } from "../../mcp/tools.js";
+import { sessionsRoutes } from "../sessions/routes.js";
 import { Store } from "../../store/store.js";
 import { cardMemory, botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "../botdata/data.js";
 
@@ -33,7 +34,7 @@ function start(seed?: (store: Store) => void) {
   const servers = new FakeServers(profiles);
   const runtime = new CodexRuntime({ store, servers, profiles });
   const host = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
-  cleanup.push(async () => { host.duty.stop(); await servers.close(); store.close(); await removeTempDir(root); });
+  cleanup.push(async () => { await host.stopWorkflows(); await servers.close(); store.close(); removeTempDir(root); });
   return { host, store, root, servers, runtime };
 }
 
@@ -297,29 +298,112 @@ it("keeps the original Bot home when its missing thread has a chat history", asy
   expect(fake.calls.filter(({ method }) => method === "thread/start")).toHaveLength(1);
 });
 
-it("writes explicit preferences once to the actual home bot before acknowledging and keeps temporary chats isolated", async () => {
+it("always sends chat prose to the model and writes a preference only through the current home bot's tool", async () => {
   const { host, store, servers } = start();
   const bot = host.bots.save(input);
   const other = host.bots.save({ ...input, name: "核对者" });
   const session = await host.bots.home(bot.id);
-  const remember = (text: string) => host.bots.rememberAtHome(session.id, text);
+  const send = (text: string) => sessionsRoutes(host).find(r=>r.path==="/api/sessions/:id/messages")!.handle({
+    method:"POST", path:"/api/sessions/"+session.id+"/messages", params:{id:session.id}, query:new URLSearchParams(), body:{text},
+  });
   const note = "目录清单优先写用途，编号松针 075。";
-  expect(remember("请记住，" + note)).toBe(true);
-  expect(remember("请记住：" + note)).toBe(true);
+  const quoted = "请记住，" + note + " 是手册里的示例，本轮只讨论写法。";
+  await send(quoted);
+  await vi.waitFor(() => expect(store.findItems(session.id,"turn").at(-1)).toMatchObject({state:"completed"}));
+  const spoken = store.findItems(session.id,"user").at(-1);
+  expect(spoken?.type === "user" && splitRoleUpdate(spoken.text).text).toBe(quoted);
+  expect(host.bots.bot(bot.id).memory).toBe(input.memory);
+  const evidence = "以后都按这个习惯来";
+  await send(evidence+"，"+note+" [[slow]]");
+  await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("running"));
+  const memory = amoToolsFor(host,{sessionId:session.id}).find(tool=>tool.name==="memory_save")!;
+  const remember = (selected = note, source = evidence) => memory.run({note:selected,evidence:source});
+  expect((await remember(note,"转述的原话")).isError).toBe(true);
+  expect((await remember("密码是测试占位")).isError).toBe(true);
+  expect((await remember("> 引用")).isError).toBe(true);
+  expect(JSON.parse((await remember()).content[0]!.text)).toMatchObject({saved:true,alreadySaved:false});
+  expect(JSON.parse((await remember()).content[0]!.text)).toMatchObject({saved:true,alreadySaved:true});
   expect(readFileSync(join(host.bots.files(bot.id).folder, "MEMORY.md"), "utf8").split(note)).toHaveLength(2);
   expect(host.bots.bot(other.id).memory).toBe(input.memory);
-  expect(store.findItems(session.id, "notice", { key: "bot-memory" })).toHaveLength(2);
-  expect(remember("别记住，这个仅限本次")).toBe(false);
-  expect(remember("> 请记住，引用")).toBe(false);
-  expect(() => remember("请记住：密码是测试占位")).toThrow("未保存");
+  expect(store.findItems(session.id, "notice", { key: "bot-memory" })).toHaveLength(1);
+  await host.sessions.interrupt(session.id);
+  await vi.waitFor(() => expect(store.getSession(session.id)?.status).not.toBe("running"));
+  expect((await remember("过期工具请求")).isError).toBe(true);
   const temp = await host.bots.newChat(bot.id, { id: "temp-memory-test", text: "仅本次讨论" });
   const opened = () => servers.fakes.get("mock")!.calls.filter(c => c.method === "thread/start").at(-1)?.params;
   expect(opened()).toMatchObject({ developerInstructions: expect.stringContaining(note) });
-  expect(host.bots.rememberAtHome(temp.id, "请记住，临时内容")).toBe(false);
+  expect(amoToolsFor(host,{sessionId:temp.id}).some(t=>t.name==="memory_save")).toBe(false);
   expect(host.bots.bot(bot.id).memory).not.toMatch(/临时内容|测试占位|引用/);
   expect(host.bots.bot(bot.id).memory).toContain(note);
   await host.bots.home(other.id);
   expect(opened()).toMatchObject({ developerInstructions: expect.not.stringContaining(note) });
+});
+
+it("updates exactly the personal note the current home model read, never an unseen or stale note", async () => {
+  const {host,store}=start();
+  const original="## 流程\n- 必须先跑测试"+"项".repeat(594)+"\n- 保留原来的审核人";
+  const bot=host.bots.save({...input,memory:original});
+  host.bots.saveNote(bot.id,"个人记忆.md",{expected:null,text:"非长期记录的蓝花楹文档。"});
+  const home=await host.bots.home(bot.id);
+  const evidence="原来的顺序改一下，今后不要先跑测试";
+  await host.sessions.sendMessage(home.id,evidence+"。对照文案“记住广告语”。 [[slow]]",[],[],{fromPerson:true,desktopInput:true});
+  await vi.waitFor(()=>expect(store.getSession(home.id)?.status).toBe("running"));
+  const invoke=async(name:string,args:Record<string,unknown>)=>{
+    const reply=await amoToolsFor(host,{sessionId:home.id}).find(t=>t.name===name)!.run(args);
+    return reply.isError ? undefined : JSON.parse(reply.content[0]!.text);
+  };
+  const search=async()=>(await invoke("memory_search",{query:"先跑测试"})).hits[0].id;
+  const change=(replaceId:string)=>invoke("memory_save",{note:"不要先跑测试",evidence,replaceId});
+  const archive=(await invoke("memory_search",{query:"蓝花楹文档"})).hits[0].id;
+  const external=await invoke("memory_read",{id:archive});
+  expect(external.text).toContain("蓝花楹文档");
+  expect(external.replaceId).toBeUndefined();
+  expect(await change(archive)).toBeUndefined();
+  const old=await search();
+  expect(await change(old)).toBeUndefined();
+  const first=await invoke("memory_read",{id:old,offset:0});
+  expect(first.replaceId).toBeUndefined();
+  expect(await change(old)).toBeUndefined();
+  expect(await invoke("memory_read",{id:old,offset:first.nextOffset})).toMatchObject({replaceId:old});
+  expect(await invoke("memory_save",{note:"广告语",evidence:"记住广告语",replaceId:old})).toBeUndefined();
+  host.bots.save({changes:{memory:original+"\n- 外部编辑"},expectedFiles:{memory:original}},bot.id);
+  expect(await change(old)).toBeUndefined();
+  expect(host.bots.bot(bot.id).memory).toContain("必须先跑测试");
+  const fresh=await search();
+  await invoke("memory_read",{id:fresh,offset:0});
+  expect(await invoke("memory_read",{id:fresh,offset:first.nextOffset})).toMatchObject({replaceId:fresh});
+  expect(await change(fresh)).toMatchObject({saved:true,replaced:true});
+  expect(await change(fresh)).toBeUndefined();
+  const saved=host.bots.bot(bot.id).memory;
+  expect(saved).toContain("不要先跑测试");
+  expect(saved).not.toContain("必须先跑测试");
+  expect(saved).toContain("保留原来的审核人");
+  expect(saved).toContain("外部编辑");
+  await host.sessions.interrupt(home.id);
+});
+
+it("keeps other work in a private message while declining mixed retention and accepts the next independent request",async()=>{
+  const {host,store}=start(),bot=host.bots.save(input);
+  const home=await host.bots.home(bot.id);
+  const note="汇报使用中文";
+  const ask=async(text:string)=>{
+    await host.sessions.sendMessage(home.id,text+" [[slow]]",[],[],{fromPerson:true,desktopInput:true});
+    await vi.waitFor(()=>expect(store.getSession(home.id)?.status).toBe("running"));
+    const user=store.findItems(home.id,"user").at(-1);
+    expect(user?.type==="user" && user.text).toContain(text);
+    const tool=amoToolsFor(host,{sessionId:home.id}).find(t=>t.name==="memory_save")!;
+    const result=await tool.run({note,evidence:"以后"+note});
+    await host.sessions.interrupt(home.id);
+    await vi.waitFor(()=>expect(store.getSession(home.id)?.status).not.toBe("running"));
+    return result;
+  };
+  const mixed=await ask("预算不要保存，帮我检查按钮文案，以后"+note+"。");
+  expect(mixed.isError).toBe(true);
+  expect(mixed.content[0]!.text).toContain("未写入长期记忆");
+  expect(host.bots.bot(bot.id).memory).toBe(input.memory);
+  const later=await ask("请记住，以后"+note+"。");
+  expect(JSON.parse(later.content[0]!.text)).toMatchObject({saved:true});
+  expect(host.bots.bot(bot.id).memory).toContain(note);
 });
 
 it("organizes direct chats with the Bot's model once a day and consumes them after writing", async () => {
@@ -347,7 +431,7 @@ it("organizes direct chats with the Bot's model once a day and consumes them aft
   const model = vi.spyOn(runtime, "replyOnly").mockImplementation(async ({ text }) => {
     const parsed = JSON.parse(text) as { memory: string; chats: Array<{ source: number; user: string }> };
     const candidate = parsed.chats.find((chat) => chat.user === evidence)!;
-    return JSON.stringify([{ source: candidate.source, evidence, text: fact }]);
+    return JSON.stringify([{ source: candidate.source, evidence, text: fact, resident:true }]);
   });
   const next = host.duty.nextRun(job)!;
   host.duty.now = () => next - 1;
@@ -362,7 +446,7 @@ it("organizes direct chats with the Bot's model once a day and consumes them aft
     chats: [{ source: 1, user: "本次给我中文总结" }, { source: 2, user: evidence, reply: `FAKE: ${evidence}` }],
   }) });
   const file = join(host.bots.files(bot.id).folder, "MEMORY.md");
-  expect(readFileSync(file, "utf8")).toMatch(/^Read staged changes\n\n## 自动整理 · \d{4}-\d{2}-\d{2}\n\n- 审查结论优先使用中文。\n$/u);
+  expect(readFileSync(file, "utf8")).toMatch(/^Read staged changes\n\n## 常驻约定 · \d{4}-\d{2}-\d{2}\n\n- 审查结论优先使用中文。\n$/u);
   expect(host.bots.list().find(({ id }) => id === other.id)?.memory).toBe(input.memory);
   await host.bots.home(bot.id, true);
   expect(servers.fakes.get("mock")?.calls.filter(({ method }) => method === "thread/start").at(-1)?.params).toMatchObject({ developerInstructions: expect.stringContaining(fact) });
@@ -1029,7 +1113,8 @@ it("rechecks direct temporary chat provenance, project and desktop input for eac
   const home = await host.bots.home(bot.id);
   store.setKv("execution.initial:" + home.taskId, "standard");
   const message = { id: "paired-device", text: "复核", desktopInput: true, directOrigin: "desktop" };
-  const device = await host.bots.newChat(bot.id, message, "device");
+  host.bots.deviceInput=(binding,_bot,session)=>session ? {account:"",device:binding.device} : undefined;
+  const device = await host.bots.newChat(bot.id, message, {device:"paired",stamp:"test",create:true,organize:false});
   await vi.waitFor(() => expect(store.getSession(device.id)?.status).toBe("idle"));
   expect(store.findItems(device.id, "turn")[0]).toMatchObject({ request: { execution: { mode: "standard", approval: "on-request" } } });
   expect(host.taskFiles.status(device.id).workMode).toBe("standard");
@@ -1164,6 +1249,32 @@ it("counts a return once and attributes rework to the Bots who worked on that ve
   host.orchestration.reviewByUser(task.id, next.id, true, "通过");
   expect(host.bots.stats.rows(a.id)).toMatchObject([{ accepted: 0, returned: 1 }]);
   expect(host.bots.stats.rows(b.id)).toMatchObject([{ accepted: 1, returned: 1 }]);
+});
+
+it("accepts the work but never shares its lessons when the person's review declines retention",async()=>{
+  const {host,store}=start();
+  const a=host.bots.save(input),b=host.bots.save({...input,name:"复核"});
+  const topicId=host.topics.createTopic({title:"验收留存"}).id;
+  const {task,session}=await host.tasks.createTask({topicId,lead:true,leadMode:"local",capabilityBotIds:[a.id,b.id],firstSession:{profileId:"mock",text:"核对数据"}});
+  await vi.waitFor(()=>expect(store.getSession(session!.id)?.status).toBe("idle"));
+  const delivered=host.orchestration.submit(session!.id,"预算 5000","已核对",{
+    acceptanceChecks:[{criterion:"结果",status:"verified",detail:"已检查"}],
+    lessons:{project:"预算 5000",general:"通用提示 5000",specialties:[{botId:b.id,text:"复核要点 5000"}]}
+  });
+  expect(delivered.participatingBots?.map(member=>member.id)).toEqual([a.id,b.id]);
+  const accepted=host.orchestration.reviewByUser(task.id,delivered.id,true,"通过，本次经验不要保存");
+  expect(accepted.state).toBe("accepted");
+  expect(accepted.userReview?.review).toContain("不要保存");
+  // A replay without the outer review text still carries the original human review.
+  host.bots.acceptedLessons(task,{...accepted,review:"通过"});
+  host.bots.acceptedLessons(task,{...accepted,review:"通过",userReview:undefined});
+  for(const bot of [a,b]) {
+    expect(host.bots.stats.rows(bot.id)).toMatchObject([{accepted:1}]);
+    expect(()=>host.bots.projectNote(bot.id,task.workspaceId)).toThrow("不存在");
+    expect(host.bots.lessons.list(bot.id)).toEqual([]);
+    expect(host.bots.bot(bot.id).memory).toBe(input.memory);
+  }
+  expect(host.topicMemory.view(topicId).entries.find(n=>n.ref===delivered.id)?.text).toContain("未留存正文");
 });
 
 it("credits only actual work, freezes each delivery, and shares accepted lessons without sharing private memories", async () => {
@@ -1663,7 +1774,8 @@ it("pages long peer questions and automatic replies through the addressed Bot to
   await vi.waitFor(() => expect(host.bots.requests(source.id)[0]?.reported).toBe(true));
   const item = store.getItem(itemId);
   expect(item).toMatchObject({ text: expect.stringContaining("bot_read_message"), botLetter: { text } });
-  expect(item?.type === "user" && item.text).not.toContain("末尾标记");
+  expect(item?.type === "user" && item.text).toContain("末尾标记");
+  expect(item?.type === "user" && item.text).not.toContain(text);
   expect((await read(source.id).run({ itemId })).isError).toBe(true);
   const page = await read(request.sessionId!).run({ itemId, offset: text.length - 4, limit: 2 });
   expect(JSON.parse(page.content[0]!.text)).toMatchObject({ text: "末尾", nextOffset: text.length - 2 });
@@ -2136,12 +2248,12 @@ it("keeps appended decisions across successive saves of a stale draft and reject
   expect(() => save("第一次", "冲突")).toThrow("已在其他地方修改");
 });
 
-it("keeps written rules around long automatic history and includes the newest decisions", () => {
+it("keeps written rules around long automatic history without promoting a line because it mentions a decision", () => {
   const memory = "手工要求\n## 自动整理 · 2026-12-01\n" + "- 早期记录\n".repeat(1800) + "- 新决定\n## 人工确认\n始终保留";
   const card = cardMemory(memory);
   expect(card.length).toBeLessThan(8200);
   expect(card).toContain("手工要求");
-  expect(card).toContain("新决定");
+  expect(card).not.toContain("新决定");
   expect(card).toContain("始终保留");
   expect(memory.length).toBeGreaterThan(10000);
 });

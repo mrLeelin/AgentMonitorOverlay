@@ -29,7 +29,7 @@ export const PAGES = uniqueEntries([
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast 持续模式 Goal 目标" },
   { id: "routing", group: "models", layout: "wide", label: "模型分工", keywords: "分配模型 主控派工组 子会话 子对话 默认 Fast 思考强度 主控 派工 分组 行为池 模型 路由 合作 精密思考 codex AI生成" },
-  { id: "topic-memory", group: "models", layout: "form", label: "专题记忆", keywords: "增量 记忆 整理 自动 间隔 频率 分钟 型号 渠道 模型 本机提取 Codex Claude" },
+  { id: "topic-memory", group: "models", layout: "form", label: "专题记忆", keywords: "增量 记忆 整理 自动 间隔 频率 分钟 型号 渠道 模型 本机保留原文 待分类 Codex Claude" },
   { id: "prompt-templates", group: "models", layout: "wide", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },
   { id: "quota", group: "models", layout: "wide", label: "额度", keywords: "用量 余额 订阅 GPT Claude DeepSeek 左下角" },
   ...internalPluginPages,

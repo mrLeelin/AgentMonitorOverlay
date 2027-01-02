@@ -56,6 +56,15 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   const lead = leadCatalog(service, caller);
   const tools = installedFeatures(service).filter((f) => !off.has(f.name) && (!bot || f.name === "bots")).flatMap(f => featureTools(f, ctx))
     .filter((t) => t.name === "bot_suggestion_status" ? canReview : t.name === "bot_collaborate" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
+    // The general guide also describes project paths, task ownership and topics. A chat may only refresh its own identity.
+    .concat(bot && !off.has("bots") && !off.has("guide") ? [{
+      name: "amo_whoami", title: "我的聊天身份", readOnly: true, autoApprove: true, inputSchema: {},
+      description: "核对当前机器人的身份、职责、所在对话、消息来源、可见项目和权限。",
+      run: () => {
+        const card = caller && service.bots.chatWhoami(caller.sessionId);
+        return card ? { content: [{ type: "text", text: card }] } : fail("当前没有可核对的机器人聊天身份。");
+      },
+    } satisfies AmoTool] : [])
     // The turn checklist also belongs to Bot conversations, independent of the task-management tools.
     .concat(off.has("sessions") ? [] : planTools(service, caller, discovery === "plan"))
     .concat(!off.has("sessions") && canReview ? [reviewTool(service, caller)] : [])

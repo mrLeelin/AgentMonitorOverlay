@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
-import { MAX_ATTACHMENT_BYTES, acceptsBotMessages, activeWorkSession, homeWorkLocation, type OutcomeGroup, type OutcomePlan, type OutcomePreview, type OutcomeReceipt,
+import { MAX_ATTACHMENT_BYTES, acceptsBotMessages, activeWorkSession, type OutcomeGroup, type OutcomePlan, type OutcomePreview, type OutcomeReceipt,
   type OutcomeVersion, type OutcomeView, type Task, type TaskResult, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
+import { executionPolicyRevision } from "../../store/execution-policy.js";
 import { assignmentFingerprint, validateMaterials } from "./assignment.js";
 import { worktreePathKey } from "../checkout/registry.js";
-import { insideOutcomeRoot, outcomeFileScope, realOutcomeFile } from "./outcome-paths.js";
+import { deliveryLinks, insideOutcomeRoot, outcomeFileScope, realOutcomeFile } from "./outcome-paths.js";
 
 type Input = Record<string, unknown>;
 type Use = { operationId: string; fingerprint: string; taskId: string; status: string };
@@ -118,14 +119,9 @@ export class Outcomes {
     const rows = this.read(task.id);
     let added = false;
     // Explicit local file links only. Never crawl directories or fetch remote URLs named by an agent.
-    const links = (result.summary + "\n" + result.verification).matchAll(/\[[^\]\r\n]*\]\(([^)\r\n]+)\)|`([^`\r\n]+)`/gu);
-    let count = 0, budget = 24 * 1024 * 1024;
-    for (const match of links) {
-      if (++count > 24) break;
+    let budget = 24 * 1024 * 1024;
+    for (const {path} of deliveryLinks(result).slice(0,24)) {
       try {
-        const raw = decodeURIComponent((match[1] ?? match[2]!).replace(/^<|>$/g, "").split(/[?#]/)[0]!);
-        const path = raw.replace(/^file:\/\/\/(?=[a-z]:)/iu, "").replace(/^\/(?=[a-z]:[\\/])/iu, "");
-        if (!/\.(png|jpe?g|webp|gif|md|markdown|html?)$/i.test(path)) continue;
         const source = scope.source(task, session, path);
         if (!source) continue;
         const worktreeCwd = source.root === project.path ? undefined : source.root;
@@ -306,6 +302,8 @@ export class Outcomes {
     const snap = this.preview({ taskId: task.id, versionId: v.id });
     const bot = raw.botId ? this.host.bots.bot(id(raw.botId)) : undefined;
     const session = !bot && v.sessionId ? this.store.getSession(v.sessionId) : undefined;
+    if (raw.readOnly !== undefined && (!bot || typeof raw.readOnly !== "boolean")) throw conflict("新任务需要明确选择是否只读，原会话沿用已有权限。");
+    const readOnly = raw.readOnly !== false;
     if (bot) {
       if (!acceptsBotMessages(bot)) throw conflict("目标机器人未启用或已暂停接收消息。");
       this.host.bots.work.assertProject(bot.id, project.id);
@@ -322,7 +320,7 @@ export class Outcomes {
     }
     const title = bot ? boundedText(raw.title, "新任务标题", 100) : task.title;
     const instruction = boundedText(raw.text, "补充要求", 6000);
-    const target = bot ? "新任务 · " + bot.name + " · " + title : "原会话 · " + (session!.title || task.title);
+    const target = bot ? "新任务 · " + bot.name + " · " + title + (readOnly ? " · 只读核对" : " · 独立工作树，沿用机器人权限") : "原会话 · " + (session!.title || task.title);
     const excluded = ["原会话消息、旧授权及原文件路径", "未选用的其他版本和未确认的外部文件"];
     let original = task.firstMessageAttachments ?? [];
     if (task.commissionedWork && task.holderBot) {
@@ -353,9 +351,10 @@ export class Outcomes {
     });
     const operationId = id(raw.operationId);
     const revision = assignmentFingerprint([operationId, project.id, project.path, task.id, task.holderGeneration, v.id, v.hash, target, bot?.id,
-      root, session?.id, session?.options, profile.id, model, bot?.permission, text, attachments, imageHashes, files, excluded]);
+      root, session?.id, session?.options, profile.id, model, bot?.permission, text, attachments, imageHashes, files, excluded,
+      ...(bot ? [readOnly, bot.executionMode, bot.assignmentPolicy, project.allowedBotIds, executionPolicyRevision(this.store)] : [])]);
     const plan: OutcomePlan = { revision, target, text, attachments, excluded };
-    return { plan, rows, task, v, bot, session, title, operationId, instruction };
+    return { plan, rows, task, v, bot, session, title, operationId, readOnly };
   }
 
   plan(raw: Input) { return this.prepare(raw).plan; }
@@ -363,13 +362,13 @@ export class Outcomes {
   async continue(raw: Input): Promise<OutcomeReceipt> {
     const { task, version } = this.find(id(raw.taskId), id(raw.versionId));
     const operationId = id(raw.operationId);
-    const fingerprint = assignmentFingerprint([raw.botId, raw.title, raw.text, raw.revision]);
+    const fingerprint = assignmentFingerprint([raw.botId, raw.title, raw.text, raw.revision, ...(raw.readOnly === undefined ? [] : [raw.readOnly])]);
     const existing = version.uses.find(u => u.operationId === operationId);
     if (existing) {
       if (fingerprint !== existing.fingerprint) throw conflict("操作编号已使用，请重新预览。");
       return { taskId: existing.taskId, status: existing.status };
     }
-    const { plan, rows, v, bot, session, title, instruction } = this.prepare(raw);
+    const { plan, rows, v, bot, session, title, readOnly } = this.prepare(raw);
     if (plan.revision !== raw.revision) throw conflict("版本、权限或目标已变化，请重新预览。");
     const verify = () => {
       if (this.prepare(raw).plan.revision !== plan.revision) throw conflict("发送前目标或材料已变化。");
@@ -380,8 +379,8 @@ export class Outcomes {
     try {
       if (bot) {
         const receipt = await this.host.bots.work.start(bot.id, { operationId: "outcome-" + operationId, workspaceId: task.workspaceId,
-          title, text: plan.text, attachments: plan.attachments }, undefined, verify, undefined, undefined,
-          { kind: "outcome", readOnly: homeWorkLocation(instruction, false).readOnly });
+          title, text: plan.text, attachments: plan.attachments, readOnly }, undefined, verify, verify, verify,
+          { kind: "outcome", readOnly });
         pending.taskId = receipt.taskId;
         pending.status = receipt.status ?? (receipt.state && receipt.state !== "delivered" ? "已建卡，请核对送达。" : "已交办给" + bot.name);
       } else {

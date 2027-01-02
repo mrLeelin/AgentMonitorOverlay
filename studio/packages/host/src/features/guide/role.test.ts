@@ -212,8 +212,9 @@ describe("role card (2026-10-17)", () => {
     const stages = {
       order: ["plane-requester", "completionCriteria", "testScope=dynamic-ui", "git --no-optional-locks"],
       "order-delivery": ["功能检查：", "acceptanceChecks", "outputIncludes", "needs-human"],
-      "unity-plan": ["assemblies", "team_unity_verification(action=plan)", "fixturePaths", "混合仓库"],
-      "unity-test": ["禁止改写真实 PlayerPrefs", "-testPlatform PlayMode", "AMO_UNITY_RUN_ID", "AMO_UNITY_RUN_READY", "AMO_UNITY_CHECK", "AMO_UNITY_RUN_COMPLETE", "playModeMethod"],
+      "unity-plan": ["assemblies", "team_unity_verification(action=plan)", "fixturePaths", "混合仓库", "unityScope", "visualSteps", "alternatives"],
+      "unity-editmode": ["UiPreview.Run", "ui.Click", "uiKit=", "OpenUIForm", "ui.Check", "samples", "finally"],
+      "unity-test": ["禁止改写真实 PlayerPrefs", "-testPlatform EditMode", "-testPlatform PlayMode", "unityEditModeTest", "logicOnly=true", "AMO_UNITY_RUN_ID", "AMO_UNITY_RUN_READY", "AMO_UNITY_CHECK", "AMO_UNITY_RUN_COMPLETE", "playModeMethod"],
       "unity-visual": ["frame-index.tsv", "screenshots.json", "visualAudit", "videoRanges"],
       "unity-submit": ["unityPlayModeTest", "playModeCheckCount", "unityRequireFramework", "unityAdditionalTests", "unityReuse"],
       "unity-rework": ["newRepairPaths", "correct-repair-paths", "rework-entry"],
@@ -227,6 +228,7 @@ describe("role card (2026-10-17)", () => {
       // The first term identifies each stage. Only cross-references should appear in other guides.
       for (const [other, [uniqueTerm]] of Object.entries(stages)) if (other !== section) expect(guideText(section)).not.toContain(uniqueTerm);
     }
+    for (const section of ["unity-plan", "unity-test", "unity-submit"]) expect(guideText(section)).toContain("unityEditModeTest");
     expect(guideText("unity-test")).not.toContain("备份还原");
   });
 

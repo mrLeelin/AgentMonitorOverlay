@@ -24,10 +24,10 @@ export const PLANE_BOT_ORDERS_TOOL = "team_bot_orders";
 export const PLANE_BOT_FEEDBACK_TOOL = "team_bot_feedback";
 export function botConversationTool(name: string): boolean {
   if (name === "bot_duty_add") return true;
-  if (name === "memory_search" || name === "memory_read") return true;
+  if (name === "memory_search" || name === "memory_read" || name === "memory_save") return true;
   return isBotWorkTool(name) || name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || name === BOT_SUGGEST_TOOL || name === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(name) || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
-export const AUTO_APPROVED_WRITE_TOOLS = ["plan_review", "bot_collaborate", "release_step", "topic_memory_save", "bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, "bot_item_add", "bot_item_set", "bot_work_follow", "bot_work_start", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_command_recovery", "task_worker_review", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open", "unity_editor_slot"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["plan_review", "bot_collaborate", "release_step", "topic_memory_save", "memory_save", "bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, "bot_item_add", "bot_item_set", "bot_work_follow", "bot_work_start", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_command_recovery", "task_worker_review", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open", "unity_editor_slot"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.

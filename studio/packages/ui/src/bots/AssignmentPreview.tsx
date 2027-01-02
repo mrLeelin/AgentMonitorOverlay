@@ -11,7 +11,7 @@ import "./assignmentPreview.css";
 
 type Recipient = { id: string; name: string; avatar?: string | null };
 type AssignmentRecipient = Recipient & { message: ReturnType<typeof resourceMessage>; title?: string };
-type Prepared = { project: string; rows: Row[]; send(): Promise<void> };
+type Prepared = { project: string; rows: Row[]; readOnly: boolean; send(): Promise<void> };
 
 export function useAssignmentPreview(scope: string | null, targets: ReturnType<typeof useBotRecipients>, text: string,
   images: Parameters<typeof resourceMessage>[1], expand: (s: string) => string, report?: (s: string) => void, destination?: unknown) {
@@ -32,12 +32,12 @@ export function useAssignmentPreview(scope: string | null, targets: ReturnType<t
   }
   function open() {
     try {
-      if (targets.dispatch?.error) throw new Error(targets.dispatch.error);
       const recipients = targets.recipients.map(({ botId }) => {
         const bot = targets.input.botMentions.find(b => b.id === botId);
         if (!bot) throw new Error("提及的机器人已不可用，请重新选择。");
-        const body = targets.dispatch?.messages ? targets.dispatch.messages.get(botId) : targets.requestText(text);
-        if (!body) throw new Error("请填写给" + bot.name + "的要求。");
+        const request = targets.requestText(text);
+        if (!request) throw new Error("请填写给" + bot.name + "的要求。");
+        const body = targets.recipients.length > 1 ? text.trim() : request;
         if (expand(body) !== body) throw new Error("交办中含其他提及，请移除项目、会话或指令标签后再交办。");
         const message = resourceMessage(body, images);
         assignmentDraft(message);
@@ -52,7 +52,7 @@ export function useAssignmentPreview(scope: string | null, targets: ReturnType<t
   }
   const notice = (reopen = open) => prepared && <div className="assignment-ready" role="status">
     {changed ? "草稿或目标已变化，请重新核对交办。" : <>
-      <b>待交办 · {prepared.project}</b>
+      <b>待交办 · {prepared.project}{prepared.readOnly && " · 本次只读"}</b>
       {prepared.rows.map(row => <span key={row.id} title={row.title}><BotAvatar botId={row.id} name={row.name} avatar={row.avatar} size={20}/>{row.name} · {row.appendTo ? "追加" : "新建"}「{row.title}」</span>)}
       <small>发送将使用已核对的要求和材料</small>
     </>}
@@ -64,7 +64,7 @@ export function useAssignmentPreview(scope: string | null, targets: ReturnType<t
 }
 type Props = {
   link: HostLink; tasks: readonly Task[]; topics: readonly Topic[]; workspaces: readonly Workspace[];
-  scope: string; workspaceId?: string; topicId?: string; recipients: AssignmentRecipient[];
+  scope: string; workspaceId?: string; topicId?: string; recipients: AssignmentRecipient[]; readOnly?: boolean; useWorktree?: boolean;
   onTask(id: string): void; onClose(): void; onDone(): void;
 } & ({ prepared: boolean; onPrepare(next: Prepared): void; confirmHere?: false } | { confirmHere: true; prepared?: never; onPrepare?: never });
 
@@ -89,7 +89,7 @@ export function QuickAssignment({ bot, link, state, message, scope, onClose, onD
 type Check = { data?: BotAssignment; result?: BotAssignmentPreview; error?: string; key?: string };
 type Row = Recipient & { title: string; draft: AssignmentDraft; selected: boolean; appendTo?: string; receipt?: BotWorkStartReceipt; failure?: string };
 // Retain per-recipient edits when visiting the original card. Paths and instructions stay in this renderer.
-const drafts = new Map<string, { source: string; rows: Row[]; topicId: string; workspaceId: string }>();
+const drafts = new Map<string, { source: string; rows: Row[]; topicId: string; workspaceId: string; readOnly: boolean }>();
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function Materials({ draft, change, locked }: { draft: AssignmentDraft; change(next: AssignmentDraft): void; locked: boolean }) {
@@ -129,11 +129,12 @@ function initialRows(recipients: AssignmentRecipient[]): Row[] {
 export function AssignmentPreview(props: Props) {
   const { link, tasks, topics, workspaces, onTask } = props;
   const projects = projectWorkspaces(workspaces);
-  const source = JSON.stringify([props.workspaceId, props.topicId, props.recipients]);
+  const source = JSON.stringify([props.workspaceId, props.topicId, props.recipients, props.readOnly, props.useWorktree]);
   const saved = drafts.get(props.scope);
   const restore = saved?.source === source ? saved : undefined;
   const [topicId, setTopic] = useState(restore?.topicId ?? props.topicId ?? "");
   const [workspaceId, setProject] = useState(restore?.workspaceId ?? props.workspaceId ?? "");
+  const [readOnly, setReadOnly] = useState(props.readOnly ?? restore?.readOnly ?? false);
   const [rows, setRows] = useState(() => restore?.rows ?? initialRows(props.recipients));
   const [checks, setChecks] = useState<Record<string, Check>>({});
   const [busy, setBusy] = useState(false);
@@ -146,9 +147,9 @@ export function AssignmentPreview(props: Props) {
   const locked = busy || rows.some(row => row.receipt);
   useEffect(() => {
     drafts.delete(props.scope);
-    drafts.set(props.scope, { source, rows: rows.map(r => ({ ...r, appendTo: undefined, receipt: undefined })), workspaceId, topicId });
+    drafts.set(props.scope, { source, rows: rows.map(r => ({ ...r, appendTo: undefined, receipt: undefined })), workspaceId, topicId, readOnly });
     if (drafts.size > 12) drafts.delete(drafts.keys().next().value!);
-  }, [props.scope, source, rows, workspaceId, topicId]);
+  }, [props.scope, source, rows, workspaceId, topicId, readOnly]);
   function recheck() {
     setRows(old => old.map(r => ({ ...r, appendTo: undefined })));
     setChecks({});
@@ -165,7 +166,7 @@ export function AssignmentPreview(props: Props) {
     try {
       const message = assignmentMessage(r.draft);
       if (!r.title.trim() || !message.text) throw new Error("请填写标题和交办要求。");
-      return { id: r.id, data: { workspaceId, ...(topicId ? { topicId, linkedProject: !!ids.length } : {}), title: r.title.trim(), ...message } };
+      return { id: r.id, data: { workspaceId, ...(topicId ? { topicId, linkedProject: !!ids.length } : {}), title: r.title.trim(), ...message, readOnly, useWorktree: props.useWorktree } };
     } catch (e) { return { id: r.id, error: reason(e) }; }
   }));
   useEffect(() => {
@@ -280,6 +281,10 @@ export function AssignmentPreview(props: Props) {
         <option value="" disabled>请选择执行项目</option>{choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>
     </div>
+    <div className="bot-ticket-options">
+      <label title="不勾选时沿用现有项目权限"><input type="checkbox" checked={readOnly} disabled={locked} onChange={e => { recheck(); setReadOnly(e.target.checked); }}/>本次只读</label>
+      {props.useWorktree && <span>新任务使用独立工作树，追加时沿用原任务目录。</span>}
+    </div>
     <div className="assignment-rows">{rows.map(row => {
       const check = checks[row.id];
       const candidates = check?.result?.candidates;
@@ -323,7 +328,7 @@ export function AssignmentPreview(props: Props) {
         props.confirmHere ? <button type="button" className="btn-primary" disabled={!canSend || busy} onClick={() => void send()}>
           {busy ? "交办中…" : pending[0]?.appendTo ? "确认追加" : "确认交办"}</button> :
         <button type="button" className="btn-primary" disabled={!canSend || busy}
-          onClick={() => props.onPrepare({ project: choices.find(p => p.id === workspaceId)!.name, rows: pending, send })}>
+          onClick={() => props.onPrepare({ project: choices.find(p => p.id === workspaceId)!.name, rows: pending, readOnly, send })}>
           {busy ? "交办中…" : count ? `回输入框重试剩余 ${pending.length} 位` : `回输入框发送（${pending.length} 位）`}</button>}
     </footer>
   </Modal>;

@@ -4,6 +4,7 @@ import { createServer as createHttpServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { SessionGoal } from "@amo-studio/protocol";
 import { listenInStudioRange } from "./ports.js";
+import { userTextParts } from "./user-text.js";
 
 // Scripted stand-in for `codex app-server` over WebSocket. It implements the JSON-RPC subset the Host uses and mirrors
 // the behaviour measured in studio/spikes/RESULTS.md:
@@ -510,7 +511,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
   }
 
   const textOf = (input: unknown) =>
-    Array.isArray(input) ? input.map((i) => (i && typeof i === "object" && "text" in i ? String((i as { text: unknown }).text) : "")).join("") : "";
+    Array.isArray(input) ? userTextParts(input).join("") : "";
 
   const imagesOf = (input: unknown) => (Array.isArray(input) ? input.filter((i) => i && typeof i === "object" && (i as { type?: unknown }).type === "localImage").length : 0);
 

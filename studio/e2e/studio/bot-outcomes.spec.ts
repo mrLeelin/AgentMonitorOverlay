@@ -194,8 +194,11 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
     await expect(modal.locator(".outcome-picture")).toBeVisible();
     await modal.getByRole("button", { name: "继续修改" }).click();
     await modal.getByLabel("接收方").selectOption({ label: "新任务 · 实现助手" });
+    await modal.getByLabel("只在原目录查看").check();
+    await screenshot(app, "studio", "bot-outcome-access", page);
     await modal.getByLabel("本次补充").fill("仅调整按钮间距");
     await modal.getByText("预览发送内容").click();
+    await expect(modal).toContainText("只读核对");
     await expect(modal).toContainText(chosen);
     await expect(modal).toContainText("顶部留白更合适");
     await expect(modal).not.toContainText("已被新方案覆盖");
@@ -207,6 +210,7 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
     await modal.getByLabel("接收方").selectOption({ label: "新任务 · 实现助手" });
     await modal.getByLabel("本次补充").fill("仅调整按钮间距");
     await modal.getByText("预览发送内容").click();
+    await expect(modal).toContainText("独立工作树，沿用机器人权限");
     await modal.getByText("确认发送").click();
     await expect(modal).toContainText("已交办给实现助手");
     const after = await state();

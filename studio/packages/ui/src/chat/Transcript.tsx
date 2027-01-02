@@ -616,7 +616,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
           </span>
         )}
         {revision ? <div data-testid="delivery-return-message">
-          <strong className="bot-letter-heading">{revision.by === "user" ? "用户" : "直属主控"}退回第 {revision.version} 版</strong>
+          <strong className="bot-letter-heading">{revision.by === "chat" ? `聊天中提出的修改要求 · 第 ${revision.version} 版` : `${revision.by === "user" ? "用户" : "直属主控"}退回第 ${revision.version} 版`}</strong>
           <Markdown source={revision.review}/>
           <OriginalMessage body={item.communication?.original ?? sent}/>
         </div> : text && (

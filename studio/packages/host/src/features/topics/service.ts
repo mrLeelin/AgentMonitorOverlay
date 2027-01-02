@@ -26,8 +26,6 @@ export class TopicsFeature extends Feature<"tasks"> {
     if (task.topicId) { this.requireLiveTopic(task.topicId); return null; }
     if (task.managerTaskId) throw new HostError("conflict", "无专题的受管任务不能自行迁移上级；请由根主控先建立专题，保留原管理范围。");
     const title = boundedText(input ?? task.title, "topicTitle", 100);
-    // Reject only standalone generic labels, not meaningful short product/module names.
-    if (/^(审查|检查|任务|专题|项目|主控|工作|review|task|topic|project|work)$/i.test(title)) throw new HostError("bad_request", "topicTitle 请写对象和具体目标或交付，例如：DarkEvil-Story分支交叉检查：定位缺陷并交付合并风险报告。");
     const members = this.storedTree(task.id);
     for (const member of members) {
       if (member.topicId || member.archivedAt || member.remote || member.workspaceId !== task.workspaceId || (member.managerTaskId && !members.find((t) => t.id === member.managerTaskId)?.lead)) throw new HostError("conflict", "管理树存在其他专题、归档、远程或无效上级任务，不能自动迁移；请先核对管理范围。");

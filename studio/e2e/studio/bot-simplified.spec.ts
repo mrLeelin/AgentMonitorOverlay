@@ -2,9 +2,14 @@ import { expect, test } from "@playwright/test";
 import { DEFAULT_BOT_PREFERENCES, type BotWorkBoard, type StudioBot, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { legacyWatch } from "../support/legacy-watch.js";
+import { composerModel } from "../support/bot-composer.js";
 
 test("ownership, borrowed capabilities and reminders stay separate across chat, station and team", async () => {
-  const studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "核对商城界面布局，检查窄屏。".repeat(75), chunks: 200, delayMs: 220 }) });
+  let interpretations = 0;
+  const studio = await launchStudio({ mockScript: composerModel(() => {
+    interpretations++;
+    return { action: "chat" };
+  }, () => ({ kind: "text", text: "核对商城界面布局，检查窄屏。".repeat(75), chunks: 200, delayMs: 220 })) });
   const { page, app } = studio;
   try {
     const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Shop") });
@@ -47,6 +52,7 @@ test("ownership, borrowed capabilities and reminders stay separate across chat, 
     await expect(page.getByRole("button", { name: "发送并创建任务" })).toBeDisabled();
     await page.getByRole("button", { name: "取消创建任务" }).click();
     await expect(composer).toHaveText("先说说商城界面怎么改");
+    expect(interpretations).toBe(0);
     await page.getByTestId("bot-tab-home").click();
     const list = page.getByRole("region", { name:"机器人工作清单" });
     await expect(list).toContainText("暂时没有负责的任务");

@@ -10,6 +10,7 @@ import { assertBotTaskEnabled, isBotHome, isBotTask } from "../botdata/data.js";
 import { folderTool } from "./folders.js";
 import { memoryTools } from "./memory-tools.js";
 import { proposalSchema } from "./release-plan.js";
+import { botChatSkill } from "../../core/bot-chat-skill.js";
 import { workSearchKey } from "./work.js";
 import { experienceMatches, projectExperiences, retainedSource } from "../botdata/experience.js";
 
@@ -92,7 +93,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run: args => write(caller, c => folderTool(service, c.sessionId, "move", args)),
   } satisfies AmoTool] : []), ...(conversation && automation ? botDutyTools(service, caller, automation) : []), ...(conversation ? [{
     name:"bot_collaborate", title:"安排机器人接力", readOnly:false, autoApprove:true,
-    description:'本人目标明确且需要接力交付时，只安排一次，遵守点名和顺序，否则自主选择允许协作的机器人，名字不加 @。jobs 按顺序给 instruction、write，只有明确要求修改才可写。Git 和发布不得用 jobs。本人要求修复但后续授权不全时仅用 jobs，先以“修复”开头写入，再独立只读验证，验收后仅问缺失授权。派发失败后本人明确要求重试时只传 jobs，沿用原范围，询问进度不重试。新交付 Git 或发布授权齐全才省略 jobs，核对本人指定的受控路径，逐项指定 fix、paths、git（提交）、push（同分支）、publish（发布机器人）、releases（产品、版本、公开说明，正式发布才 promote）。核对排队回执，结束本轮等后台派卡，不重复确认或声称已交付。私聊只读接力由你验收。已有接力先用 relay={action:"status"}，收到交付核对原始证据，只传 relay={operation,resultId,action:"accept"或"return",review}，最后汇总实绩。仅同一接力有本人明确新增要求时传 relay={operation,action:"amend",fromStep:1}，从最早受影响的步骤（从 1 起）更新，Host 读取本人原话。询问、暂停和查进度不改要求，不另开接力。',
+    description:botChatSkill("collaboration"),
     inputSchema:proposalSchema.shape,
     run:args=>writeAsync(caller,c=>service.releasePlans.propose(c.sessionId,args)),
   } satisfies AmoTool] : []),...(session?.kind==="main" && session.taskId && service.store.getTask(session.taskId)?.holderBot ? [{
@@ -167,9 +168,11 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     }),
   } satisfies AmoTool] : []), {
     name: BOT_TOPIC_PROPOSE_TOOL, title: "提议开专题", readOnly: false, autoApprove: true,
-    description: "Propose a new topic (专题) that you would lead as its root lead (主控), when the person's request in this chat is big enough to split into several execution cards. Nothing is built yet: a card with 「同意，开专题」 and 「不用了」 appears under your reply. On agree, Studio creates the topic and a lead card from exactly what you filed here and starts you there read-only with your own model; you then split the work with task_plan_propose. Use a project id from bot_work_find in the direct home chat. If you cannot find it, ask the person to select a project. goal says what the topic must deliver; split is how you plan to divide it into cards. Studio isolates development in a shared worktree. For a read-only audit state the read-only scope explicitly in goal. Reuse operationId only to retry the same proposal. Tell the person in your reply what you proposed and wait for their click.",
+    description: "Propose a topic (专题) to lead when the work needs several execution cards. Use the visible project id from bot_work_find. Explain the deliverable in goal and the division of work in split. Decide the execution scope from the person's request in context. The lead itself runs read-only. The person sees the scope and can accept or decline the proposal in chat. Only acceptance creates the topic and starts the lead. Reuse operationId only to retry the same proposal.",
     inputSchema: { operationId, workspaceId: z.string().min(1).max(200), topicTitle: z.string().min(1).max(100),
-      goal: z.string().min(1).max(BOT_TOPIC_PROPOSAL_GOAL_MAX), split: z.string().min(1).max(BOT_TOPIC_PROPOSAL_SPLIT_MAX) },
+      goal: z.string().min(1).max(BOT_TOPIC_PROPOSAL_GOAL_MAX), split: z.string().min(1).max(BOT_TOPIC_PROPOSAL_SPLIT_MAX),
+      readOnly: z.boolean().describe("Keep all execution cards read-only unless the person requested project changes. False still respects existing permissions."),
+      useWorktree: z.boolean().optional().describe("Project changes require an isolated shared worktree. Read-only checks default to the current directory. Select true to inspect a separate checkout.") },
     run: (args) => write(caller, (c) => {
       const { proposal, repeated } = service.bots.proposeTopic(c.sessionId, args);
       return { proposalId: proposal.id, status: proposal.status, note: repeated ? "这份提案已经提过，状态如上。" : "提案卡片已显示在这条回复下面，等用户点「同意，开专题」或「不用了」。" };
@@ -243,7 +246,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       const { projects, topics, load } = board;
       const listing = !args.workspaceId && args.search === undefined && !args.taskId;
       const cards = listing ? board.cards.filter(ownsBotWork) : board.cards;
-      const startProjectId = !message.images ? service.bots.work.directTarget(bot, message.text) : undefined;
+      const startProjectId = !message.images ? service.bots.work.directTarget(bot) : undefined;
       const query = workSearchKey(String(args.search ?? ""));
       // Page the directory independently of the current card slice. A card carries its project and topic even on a title-only match.
       const matched = projects.filter(p => args.taskId ? p.id === cards[0]?.workspaceId : (!args.workspaceId || p.id === args.workspaceId) &&
@@ -257,7 +260,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       const more = end !== undefined && (board.nextOffset !== undefined || page.length > size || Math.max(matched.length,matchedTopics.length,reminders.length) > end);
       const start = paged ? offset : 0;
       return { projects: matched.slice(start,end), topics: matchedTopics.slice(start,end),
-        defaultProject: projects.find(p => p.id === bot.workspaceId)?.id, startProjectId, canStartIndependently: !!startProjectId,
+        defaultProject: projects.find(p => p.id === bot.workspaceId)?.id, startProjectId, canStartIndependently: !message.images && !!bot.preferences?.directWork && !("homeWorkMode" in bot.preferences) && !!projects.length,
         ...(projects.length === 0 ? { notice: "没有可见的本机项目，请检查档案中的工作范围和项目可接卡名单。" } : {}),
         ...(more ? {nextOffset:end,revision:board.revision} : {nextOffset:board.nextOffset}),
         ...(listing ? { load, reminders: reminders.slice(start,end).map(c => ({
@@ -282,15 +285,13 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     }),
   } satisfies AmoTool, {
     name: "bot_work_start", title: "交给机器人独立执行", readOnly: false, autoApprove: true,
-    description: "Only for an explicit new deliverable in local home chat with direct work enabled. Check bot_work_find first. Pass the exact latest user request and use startProjectId as workspaceId only if it matches the person's intended project. A reference to another project is not a request to work there. Use defaultProject only when no target was specified. If unclear, unavailable or ambiguous, ask for one project and the work in the same message. Never use for questions, discussions or existing tasks.",
-    inputSchema: { workspaceId: z.string().min(1).max(200), title: z.string().min(1).max(100), request: text,
+    description: "Only for an explicit new deliverable in local home chat with direct work enabled. Check bot_work_find first. Pass the exact latest user request and the visible workspaceId selected from the full conversation. startProjectId is the visible default only. A reference to another project is not a request to work there. Use defaultProject only when no target was specified. If unclear, unavailable or ambiguous, ask for one project and the work in the same message. Never use for questions, discussions or existing tasks.",
+    inputSchema: { workspaceId: z.string().min(1).max(200), title: z.string().min(1).max(100), request: text, readOnly:z.boolean().describe("Whether the new work is limited to reading. Never infer write access from a quotation or a check."),
       testScope: z.enum(["isolated", "dynamic-ui"]).optional().describe("For deliverables using test fixtures choose isolated, or dynamic-ui for dynamic UI bindings. All new assignments require task_submit_result. Omit when no test data is involved.") },
     run: (args) => writeAsync(caller, async c => {
       const { bot, message } = service.bots.work.caller(c.sessionId);
       if (message.text !== args.request || message.images) throw new HostError("read_only", "独立开工需要本人在主聊天最新一条纯文字消息的完整原文。图片任务请在任务页直接交办。");
-      if (/[?？]$|(?:先别|不要|不用|暂不|先不|禁止)(?:直接|现在|马上)?(?:在|给|改|做|动|执行|建|开|实施)|(?:只|先)(?:是|想)?(?:讨论|聊聊|探讨|看看|问问|查进度)|(?:跟进|盯着|提醒我|进度如何|怎么样了)|\b(?:do not|don't|just discuss|remind me|follow up)\b/iu.test(message.text))
-        throw new HostError("read_only", "这条消息可能只是在询问、讨论或跟进，请先沿用原工作。独立开工需要明确的新委托。");
-      return service.bots.work.start(bot.id, { workspaceId: args.workspaceId, title: args.title, text: message.text, testScope: args.testScope,
+      return service.bots.work.start(bot.id, { workspaceId: args.workspaceId, title: args.title, text: message.text, testScope: args.testScope,readOnly:args.readOnly,
         sessionId: c.sessionId, sourceItemId: message.id, operationId: "message-" + createHash("sha256").update(message.id).digest("hex") });
     }),
   } satisfies AmoTool, {

@@ -165,6 +165,8 @@ export interface BotFollow {
   itemId?: Id;
   /** Only the person can authorise starting a new execution after acceptance. */
   afterAcceptance?: string;
+  readOnly?: boolean;
+  useWorktree?: boolean;
   continuedTaskId?: Id;
   note?: string;
   reportedAt?: Timestamp;
@@ -185,6 +187,7 @@ export interface BotWorkBoard {
 
 export interface BotWorkStart {
   useWorktree?: boolean;
+  readOnly?: boolean;
   testScope?: import("./entities.js").TaskTestScope;
   linkedProject?: boolean;
   topicId?: Id;
@@ -233,6 +236,7 @@ export interface BotWorkCommission {
 
 export interface BotAssignment {
   useWorktree?: boolean;
+  readOnly?: boolean;
   testScope?: import("./entities.js").TaskTestScope;
   workspaceId: Id;
   topicId?: Id;
@@ -284,6 +288,8 @@ export interface BotHomeWorkPreview {
   context?: string;
   /** A temporary chat cannot use or create a standing home-chat grant. */
   once?: boolean;
+  /** Limited to a first deliverable in an isolated checkout, without approving implementation. */
+  trial?: true;
   /** A matching title alone cannot select a recipient. */
   duplicateTitle?: boolean;
   project?: { id: Id; name: string };
@@ -303,14 +309,14 @@ export interface BotWorkRoutes extends BotCheckRoutes, WorkSearchRoutes, TeamRou
   "POST /api/bots/:id/home-work/resolve": { req: BotHomeWorkDraft & { requestId?:Id }; res: BotHomeWorkPreview };
   "POST /api/bots/:id/home-work/cancel": { req: {requestId:Id};res:{ok:true} };
   "POST /api/bots/:id/home-work/dispatch": { req: BotHomeWorkDraft & {
-    revision: string; action: "execute" | "lead" | "append" | "reply"; confirm?: boolean; taskId?: Id;
+    revision: string; action: "execute" | "lead" | "append" | "reply"; confirm?: boolean; taskId?: Id; reopenResultId?:Id;
   }; res: BotWorkStartReceipt };
   "POST /api/bots/:id/work/preview": { req: BotAssignment; res: BotAssignmentPreview };
   "POST /api/bots/:id/work/dispatch": { req: BotAssignment & { revision: string; appendTo?: Id }; res: BotWorkStartReceipt };
   "GET /api/bots/:id/work/:taskId/original": { req: void; res: { text: string; attachments: Id[]; missingImages?: number[] } };
   "GET /api/bot-reminders": { req: void; res: BotReminder[] };
   "GET /api/bots/:id/work": { req: void; res: BotWorkBoard };
-  "POST /api/bots/:id/work/follow": { req: { taskId: Id; when: BotFollowWhen; sessionId?: Id; itemId?: Id; afterAcceptance?: string }; res: BotFollow };
+  "POST /api/bots/:id/work/follow": { req: { taskId: Id; when: BotFollowWhen; sessionId?: Id; itemId?: Id; afterAcceptance?: string; readOnly?: boolean; useWorktree?: boolean }; res: BotFollow };
   "POST /api/bots/:id/work/:followId/action": { req: { action: "stop" | "seen" }; res: BotFollow };
   "POST /api/bots/:id/work/start": { req: BotWorkStart; res: BotWorkStartReceipt };
   /** Safe retry on the original card: checks the task, scope, attachments and existing sessions before sending again. */

@@ -195,12 +195,12 @@ const until = async (pred: () => Promise<boolean> | boolean, label: string, time
   }
 };
 
-async function createTask(text = "hello") {
+async function createTask(text = "hello", permission?:"read-only"|"workspace-write") {
   const existing = (await ok<StateSnapshot>("GET", "/api/state")).workspaces.find((w) => w.name === "alpha");
   const ws = existing ?? (await ok<Workspace>("POST", "/api/workspaces", { path: join(root, "alpha") }));
   const created = await ok<{ task: Task; session: Session }>("POST", "/api/tasks", {
     workspaceId: ws.id,
-    firstSession: { profileId: "p-ds", text },
+    firstSession: { profileId: "p-ds", text, ...(permission && {options:{permission}}) },
   });
   return { ws, ...created };
 }
@@ -413,7 +413,7 @@ describe("Host API", () => {
   });
 
   it("branches a completed reply at the same level with independent title, options and archive lifecycle", async () => {
-    const { session } = await createTask("seed");
+    const { session } = await createTask("seed","read-only");
     await until(() => store.getSession(session.id)?.status === "idle", "seed");
     const turn = (await items(session.id)).find(i => i.type === "turn" && i.state === "completed")!;
     const url = `/api/sessions/${session.id}/fork`;
@@ -431,22 +431,23 @@ describe("Host API", () => {
   });
 
   it("refuses invalid or locked fork options before creating a thread", async () => {
-    const { task, session } = await createTask("seed");
+    const { task, session } = await createTask("seed","read-only");
     await until(() => store.getSession(session.id)?.status === "idle", "seed");
     const turnItemId = (await items(session.id)).find(i => i.type === "turn")!.id;
     const url = `/api/sessions/${session.id}/fork`;
     for (const invalid of [{ placement: "main" }, { title: " " }, { title: "a".repeat(101) }, { options: { mcp: {} } }, { options: { fast: "yes" } },
-      { options: { model: "fake-slow", fast: true } }, { options: { model: "fake-model", effort: "invalid" } }, { options: { permission: "invalid" } }]) {
+      { options: { model: "fake-slow", fast: true } }, { options: { model: "fake-model", effort: "invalid" } }, { options: { permission: "" } }]) {
       expect((await api("POST", url, { turnItemId, ...invalid })).status).toBe(400);
     }
     setTaskExecutionPermission(store, task.id, "read-only");
     expect(await ok("GET", url + "-options")).toMatchObject({ permissionLocked: true });
+    expect((await api("POST", url, { turnItemId, options: { permission: "invalid" } })).status).toBe(409);
     expect((await api("POST", url, { turnItemId, options: { permission: "full-auto" } })).status).toBe(409);
     expect(servers.fakes.get("p-ds")!.calls.some(c => c.method === "thread/fork")).toBe(false);
   });
 
   it("handles approvals, steer, fork and archive through the API", async () => {
-    const { session } = await createTask("seed");
+    const { session } = await createTask("seed","workspace-write");
     await until(async () => (await lastAgentText(session.id)) === "FAKE: seed", "seed");
 
     expect(await ok("POST", `/api/sessions/${session.id}/messages`, { text: "[[shell: cmd /c echo x]]" })).toEqual({ mode: "start" });
@@ -456,6 +457,8 @@ describe("Host API", () => {
       approvalId = a?.approvalId ?? "";
       return !!a;
     }, "approval");
+    const current=(await items(session.id)).filter(i=>i.type==="turn").at(-1);
+    expect(current).toMatchObject({request:{execution:{mode:"standard",approval:"on-request",verified:true}}});
     expect(await ok("POST", `/api/approvals/${approvalId}`, { sessionId: session.id, decision: "accept" })).toEqual({ ok: true });
     expect((await api("POST", `/api/approvals/${approvalId}`, { sessionId: session.id, decision: "accept" })).status).toBe(409);
     await until(async () => (await lastAgentText(session.id)) === "FAKE-RAN", "approved run");
