@@ -26,7 +26,7 @@ const capabilities = {
   dsh: { label: "DSH", letter: "D", plan: "native", leadDiscussion: true,
     leadPermission: "read-only", ordinaryReadOnly: true,  botDefault: "read-only",   isolatedReply: false, fast: false, goal: true },
   deepseek: { label: "API 直连", letter: "D", plan: "bridge", leadDiscussion: false,
-    leadPermission: "read-only", ordinaryReadOnly: true,  botDefault: "read-only",   isolatedReply: false, fast: false, goal: false },
+    leadPermission: "read-only", ordinaryReadOnly: true,  botDefault: "read-only",   isolatedReply: true,  fast: false, goal: false },
   pi: { label: "Pi", letter: "P", plan: "bridge", leadDiscussion: false,
     leadPermission: "read-only", ordinaryReadOnly: false, botDefault: "full-access", isolatedReply: false, fast: false, goal: false },
   antigravity: { label: "Antigravity", letter: "A", plan: "bridge", leadDiscussion: false,

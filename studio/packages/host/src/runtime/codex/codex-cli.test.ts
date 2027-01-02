@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem, Workspace } from "@amo-studio/protocol";
+import { relayExecutionStamp } from "../../store/execution-policy.js";
 import { Store } from "../../store/store.js";
 import { CodexRuntime, RuntimeRouter } from "../../host-runtimes.js";
 import { codexRetry, describeTool, reviewTarget } from "./codex-runtime.js";
@@ -201,8 +202,11 @@ describe("Codex CLI features", () => {
     const s = await start("[[retry]]");
     await until(() => replied(s.id, "FAKE-RETRIED"), "reply");
     // This fixture emits retry 1 before acknowledging turn/start. The receipt updates
-    // the same turn with the channel, without incrementing or clearing the retry.
-    const request = { profileId: "p-ds", channel: "DS" };
+    // the same turn with the channel and execution policy, without changing the retry.
+    const request = { profileId: "p-ds", channel: "DS", execution: {
+      mode: "full", sandbox: "dangerFullAccess", approval: "untrusted", reviewer: "user",
+      purpose: "work", revision: relayExecutionStamp(store, taskId), verified: true,
+    } };
     const first = { attempt: 1, max: 5, reason: "连接中断" };
     expect(seen.map(item => ({ retry: item.retry, request: item.request }))).toEqual([
       { retry: first, request: undefined },

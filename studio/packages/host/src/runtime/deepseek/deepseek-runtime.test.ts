@@ -68,6 +68,122 @@ function testImage() {
   return { id: "image-1", name: "sample.png", mime: "image/png", size: bytes.length, path, createdAt: new Date().toISOString() };
 }
 
+function isolated(text = "可以", signal = new AbortController().signal) {
+  return { profileId: profiles[0]!.id, options: {}, cwd: workspace.path, instructions: "本轮角色与聊天规则", text, signal };
+}
+
+it("runs one isolated DeepSeek reply using just the selected model, instructions and current image", async () => {
+  const s = await start("原聊天不能复用"); await ended(s);
+  const items = store.listItems(s.id), history = store.getKv("deepseek:history:" + s.id);
+  writeFileSync(join(workspace.path, "AGENTS.md"), "不能引入本地文件");
+  store.setKv(DEEPSEEK_MAX_OUTPUT_KEY, "8192");
+  const input = isolated("看看这张图片 $project-skill");
+  script = () => ({ kind: "text", text: '  {"action":"chat"}  ', thinking: "不能返回思考内容" });
+  await expect(runtime.replyOnly({ ...input, options: { effort: "off" }, images: [testImage()] })).resolves.toBe('{"action":"chat"}');
+  expect(mock.requests).toHaveLength(2);
+  const call = mock.requests[1]!;
+  expect(call).toMatchObject({ tools: [], images: 1, lastUserText: input.text, body: {
+    model: "deepseek-flash", system: input.instructions, max_tokens: 8192, thinking: { type: "disabled" },
+  } });
+  expect(call.body.tools).toBeUndefined();
+  expect(call.body.messages).toHaveLength(1);
+  expect(JSON.stringify(call.body)).not.toMatch(/原聊天不能复用|不能引入本地文件|SKILL.md|test-key/);
+  await runtime.replyOnly({ ...isolated(), options: { model: "deepseek-v4-pro", effort: "max" } });
+  expect(mock.requests[2]?.body).toMatchObject({ model: "deepseek-v4-pro", output_config: { effort: "max" }, messages: [{ role: "user", content: "可以" }] });
+  expect(store.listSessions().map(r => r.id)).toEqual([s.id]);
+  expect(store.listItems(s.id)).toEqual(items);
+  expect(store.getKv("deepseek:history:" + s.id)).toEqual(history);
+});
+
+it("rejects tool calls, refusals, incomplete output and provider errors without retrying or saving model turns", async () => {
+  script = () => ({ kind: "tool_use", name: "write", input: {} });
+  await expect(runtime.replyOnly(isolated())).rejects.toThrow(/完整/);
+  script = () => ({ kind: "text", text: '{"action":"assign"}', refuse: true });
+  await expect(runtime.replyOnly(isolated())).rejects.toThrow(/完整/);
+  script = () => ({ kind: "error", status: 429, type: "rate_limit_error", message: "test-key" });
+  const error = await runtime.replyOnly(isolated()).catch((e: Error) => e.message);
+  expect(error).toContain("429");
+  expect(error).not.toContain("test-key");
+  expect(mock.requests).toHaveLength(3);
+  streamOnce(opened, finished("max_tokens"));
+  await expect(runtime.replyOnly(isolated())).rejects.toThrow(/完整/);
+  expect(store.listSessions()).toHaveLength(0);
+  expect(store.listKv("deepseek:history:")).toHaveLength(0);
+});
+
+it("never substitutes a channel or a vision model for an unsupported isolated request", async () => {
+  await expect(runtime.replyOnly({ ...isolated(), profileId: "missing" })).rejects.toThrow(/渠道/);
+  await expect(runtime.replyOnly({ ...isolated(), options: { model: "unavailable" } })).rejects.toThrow(/型号/);
+  await expect(runtime.replyOnly({ ...isolated(), options: { model: "deepseek-v4-pro" }, images: [testImage()] })).rejects.toThrow(/图片/);
+  const foreign = new DeepSeekRuntime(store, [{ ...profiles[0]!, runtime: "dsh" }], {
+    credentials: { read: () => "test-key" }, client: key => deepSeekClient(key, mock.baseUrl),
+  });
+  await expect(foreign.replyOnly(isolated())).rejects.toThrow(/渠道/);
+  await foreign.closeAll();
+  expect(mock.requests).toEqual([]);
+});
+
+it("discards a late isolated answer when the same profile switches to DSH", async () => {
+  const selected = { ...profiles[0]! };
+  const transport = new DeepSeekRuntime(store, [selected], {
+    credentials: { read: () => "test-key" }, client: key => deepSeekClient(key, mock.baseUrl),
+  });
+  script = () => {
+    selected.runtime = "dsh";
+    return { kind: "text", text: '{"action":"assign","kind":"execute","changesAllowed":true}' };
+  };
+  await expect(transport.replyOnly(isolated())).rejects.toThrow(/渠道/);
+  expect(mock.requests).toHaveLength(1);
+  await transport.closeAll();
+});
+
+it.each(["caller", "close"])("cancels a pending isolated DeepSeek reply on %s without adopting late output", async mode => {
+  script = () => ({ kind: "text", text: '{"action":"assign","kind":"execute","changesAllowed":true}', chunks: 6, delayMs: 100 });
+  const controller = new AbortController();
+  const pending = runtime.replyOnly(isolated("模拟对话", controller.signal));
+  await until(() => mock.requests.length === 1);
+  const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  if (mode === "caller") controller.abort();
+  else await runtime.closeAll();
+  await rejected;
+  await expect(runtime.replyOnly(isolated("取消重发", controller.signal))).rejects.toMatchObject({ name: "AbortError" });
+  expect(mock.requests).toHaveLength(1);
+  expect(store.listSessions()).toEqual([]);
+});
+
+it("uses the same role and chat Skill for DeepSeek private follow-ups and a project group, without mixing their contexts", async () => {
+  const host = deliveryHost = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
+  const bot = host.bots.save({ name: "小夏", profileId: profiles[0]!.id, permission: "read-only", workspaceId: workspace.id, purpose: "检查布局", memory: "", enabled: true });
+  const home = await host.bots.home(bot.id);
+  const question = "看看卡册的布局", answer = "先核对宽屏界面，可以吗？";
+  script = () => ({ kind: "text", text: answer });
+  await host.sessions.sendMessage(home.id, question, [], [], { fromPerson: true, desktopInput: true });
+  await ended(home);
+  script = () => ({ kind: "text", text: JSON.stringify({ action: "delegate", kind: "execute", changesAllowed: false, round: 1 }) });
+  const plan = await host.bots.work.resolveHome(bot.id, { sessionId: home.id, operationId: "private", text: "可以" });
+  expect(plan).toMatchObject({ kind: "execute", execution: { readOnly: true } });
+  const privateCall = mock.requests.at(-1)!;
+  expect(JSON.parse(privateCall.lastUserText)).toMatchObject({ 单聊意图: true, 本人: "可以", 上下文: [{ 本人: question, 回复: answer }] });
+  const peer = host.bots.save({ ...bot, name: "同伴" });
+  const group = host.bots.saveGroup({ name: "虚构项目", memberIds: [bot.id, peer.id] });
+  host.bots.patchGroup(group.id, { ownerId: bot.id, policy: { mode: "direct", workspaceId: workspace.id } });
+  script = () => ({ kind: "text", text: JSON.stringify({ action: "clarify", question: "要查看哪个页面？" }) });
+  await host.bots.post(group.id, { id: "group", text: "可以", targetIds: [], organize: "discuss",
+    natural: { mode: "direct", topicId: null, defaultWorkspaceId: workspace.id, autoDispatch: true }, scope: { workspaceId: workspace.id } });
+  await until(() => !!host.bots.posts(group.id).find(p => p.rootPostId === "group")?.replies[0]?.result);
+  const groupCall = mock.requests.at(-1)!;
+  expect(JSON.parse(groupCall.lastUserText)).toMatchObject({ 意图判断: true, 议题: "可以" });
+  expect(JSON.stringify(groupCall.body)).not.toContain(answer);
+  expect(mock.requests).toHaveLength(3);
+  for (const call of [privateCall, groupCall]) {
+    expect(call.tools).toEqual([]);
+    expect(call.body.system).toContain("amo_whoami");
+    expect(call.body.system).toContain(bot.name);
+    expect(call.body.system).toContain("完整对话");
+  }
+  await host.stopWorkflows();
+}, 15000);
+
 it("advertises only available Bot tools for a read-only home or group message",async()=>{
   const host = deliveryHost = new HostService(store,runtime,profiles,{commonDir:join(root,"common")});
   const bot = host.bots.save({name:"核对",profileId:profiles[0]!.id,permission:"read-only",workspaceId:workspace.id,purpose:"检查范围",memory:"",enabled:true});

@@ -18,7 +18,7 @@ function inputs() {
     const dir = join(root, path);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isFile() && /\.(json|html|ts)$/.test(entry.name)) files.push(join(dir, entry.name));
-      if (entry.isDirectory() && (["src", "public"].includes(entry.name) || (path === "packages/app" && entry.name === "assets"))) {
+      if (entry.isDirectory() && (["src", "public"].includes(entry.name) || (["packages/app", "packages/host"].includes(path) && entry.name === "assets"))) {
         for (const file of readdirSync(join(dir, entry.name), { withFileTypes: true, recursive: true })) {
           if (file.isFile()) files.push(join(file.parentPath, file.name));
         }
@@ -57,6 +57,7 @@ checkInternalPluginFiles(join(out, "packages/host/dist"));
 
 // The Host reads its distribution beside dist, including when an isolated stage is run before activation.
 cpSync(join(root, "packages/host/package.json"), join(out, "packages/host/package.json"));
+cpSync(join(root, "packages/host/assets"), join(out, "packages/host/assets"), { recursive: true });
 
 // A staged Electron used by AMO_E2E_BUILD_DIR resolves icons relative to dist.
 // Missing icons open a blocking native error dialog even in a hidden test window.

@@ -8,7 +8,7 @@ describe("local runtime capabilities", () => {
     codex:       ["read-only", "read-only",   true,  true,  true,  true,  "workspace-write", "workspace-write"],
     claude:      ["plan",      "plan",        true,  true,  true,  true,  "auto",            "bypassPermissions"],
     dsh:         ["read-only", "read-only",   true,  false, false, true,  "workspace-write", "workspace-write"],
-    deepseek:    ["read-only", "read-only",   true,  false, false, false, null,              "full-access"],
+    deepseek:    ["read-only", "read-only",   true,  true,  false, false, null,              "full-access"],
     pi:          ["read-only", "full-access", false, false, false, false, null,              "full-access"],
     antigravity: ["read-only", "ask",         false, false, false, false, "ask",             "full-access"],
   } satisfies Record<LocalRuntime, [string, string, boolean, boolean, boolean, boolean, string | null, string]>;

@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { botChatSkill, studioWhoami } from "../../core/bot-chat-skill.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -116,7 +117,6 @@ const skinPayloadSchema = z.object({
 });
 
 const instructions = [
-  "你是 AMO Studio 的资深 UI 视觉设计师，负责根据用户的自然语言描述生成一套高级、克制、协调的桌面应用皮肤 JSON。无需调用任何工具。",
   "只返回一个纯 JSON 对象，不要输出 Markdown 代码块或任何额外解释。",
   "字段规范：",
   '- name: 2~10字中文皮肤名（贴合氛围，如「京都夜雨」「极简雪纸」「抹茶书房」）。',
@@ -181,7 +181,8 @@ export async function generateSkinConfig({ prompt, mode, currentSkin, generator,
     reply = await replyOnly({
       profileId: generator.id,
       options: model ? { model } : {},
-      instructions,
+      instructions:[studioWhoami("AMO Studio 桌面外观设计师",{入口:mode==="refine"?"微调现有皮肤":"生成皮肤",权限:"只提交外观草案，无工具"}),
+        botChatSkill("proposal"),instructions].join("\n\n"),
       cwd,
       signal: deadline,
       text: JSON.stringify({

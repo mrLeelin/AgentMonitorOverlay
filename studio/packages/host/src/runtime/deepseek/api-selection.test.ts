@@ -66,6 +66,27 @@ it("keeps an existing DSH session on ACP when the next session selects API", asy
   expect(replies).toEqual([expect.stringMatching(/^MOCK-DSH: [\s\S]*\n\nstill ACP$/)]);
 });
 
+it("routes isolated replies only while the shared DeepSeek profile is using the API transport", async () => {
+  root = mkdtempSync(join(tmpdir(), "amo-studio-test-direct-reply-"));
+  const mock = await startMockAnthropic({ script: () => ({ kind: "text", text: '{"action":"chat"}' }) });
+  try {
+    const profileId = "dsh-deepseek";
+    host = await startHost({ dataDir: join(root, "data"), port: 0, profiles: [{ id: profileId, label: "DeepSeek", runtime: "dsh",
+      provider: "deepseek-official", model: null, credentialId: "deepseek-v4" }], servers: new FakeServers([]),
+      credentials: new StaticCredentialReader({ "deepseek-v4": "test-key" }), dshAgent: fakeAcpAgent(), deepseekClient: key => deepSeekClient(key, mock.baseUrl) });
+    const input = { profileId, options: {}, cwd: root, instructions: "只返回本轮结果", text: "虚构讨论", signal: new AbortController().signal };
+    const reply = () => host!.service.runtime.replyOnly!(input);
+    await expect(reply()).rejects.toThrow(/独立文本/);
+    await call("PUT", "/api/dsh", { source: "api" });
+    await expect(reply()).resolves.toBe('{"action":"chat"}');
+    await call("PUT", "/api/dsh", { source: "auto" });
+    await expect(reply()).rejects.toThrow(/独立文本/);
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0]).toMatchObject({ tools: [], lastUserText: input.text });
+    expect(host.service.store.listSessions()).toEqual([]);
+  } finally { await mock.close(); }
+});
+
 it("checks the key using only the unbilled model-list endpoint", async () => {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ data: [{ id: "deepseek-flash" }] })));
   vi.stubGlobal("fetch", fetchMock);

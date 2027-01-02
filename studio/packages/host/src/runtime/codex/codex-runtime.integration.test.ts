@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem, Workspace } from "@amo-studio/protocol";
 import { DEMO_FILE, DEMO_FILE_TEXT, TINY_PNG_BASE64, defaultScript, mockCodexProvider, removeTempDir, startMockModel, type MockModelServer } from "@amo-studio/testkit";
 import { readExecutionPlan } from "@amo-studio/protocol";
+import { relayExecutionStamp } from "../../store/execution-policy.js";
 import { Store } from "../../store/store.js";
 import { writeAutoCompactProfiles } from "../compact.js";
 import { StaticCredentialReader } from "../credentials.js";
@@ -21,6 +22,10 @@ const root = mkdtempSync(join(tmpdir(), "amo-studio-test-runtime-"));
 const dataDir = join(root, "data");
 const dbPath = join(dataDir, "studio.db");
 const wsDir = join(root, "workspace");
+const standard = { permission: "workspace-write", executionMode: "standard" } as const;
+const readOnly = { permission: "read-only", executionMode: "read-only" } as const;
+const commandCheck = "cmd /c echo studio-approval";
+const envCheck = "cmd /c echo K=%AMO_MOCK_API_KEY% M=%AMO_STUDIO_MCP_TOKEN% E=%PATHEXT%";
 mkdirSync(join(root, "codex-home"), { recursive: true });
 mkdirSync(wsDir, { recursive: true });
 
@@ -50,7 +55,7 @@ function startHost(): Host {
     portRange: [47930, 47939],
     backoffMs: { first: 200, max: 1000 },
   });
-  const runtime = new CodexRuntime({ store, servers: manager, profiles: PROFILES, approvalPolicy: "untrusted", sandbox: "read-only" });
+  const runtime = new CodexRuntime({ store, servers: manager, profiles: PROFILES });
   const host = { store, manager, runtime };
   hosts.push(host);
   return host;
@@ -65,7 +70,14 @@ const until = async (pred: () => boolean, label: string, timeoutMs = 30_000) => 
 };
 
 beforeAll(async () => {
+  vi.stubEnv("CODEX_HOME", join(root, "codex-home"));
   mock = await startMockModel({ script(req) {
+    // Standard mode asks only on an explicit request. Keep the lead's write inside its read-only sandbox.
+    if (req.lastUserText === `[[shell: ${commandCheck}]]` || req.lastUserText === `[[shell: ${envCheck}]]`) {
+      const reply = defaultScript(req);
+      if (reply.kind !== "function_call") return reply;
+      return { ...reply, arguments: { ...reply.arguments, sandbox_permissions: "require_escalated", justification: "Run this isolated approval test command" } };
+    }
     if (req.lastUserText !== "native checklist") return defaultScript(req);
     const updates = req.toolOutputsSinceUser;
     if (!req.tools.includes("update_plan") || updates >= 2) return { kind: "text", text: "checklist reply" };
@@ -76,6 +88,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   for (const h of hosts) {
     await h.manager.stopAll();
     h.store.close();
@@ -94,6 +107,7 @@ describe("Codex runtime against the real app-server", () => {
   const lastAgent = (id: string) => items(id).filter((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent").at(-1);
   const status = (id: string) => host.store.getSession(id)!.status;
   const settled = (id: string) => () => status(id) === "idle" && !items(id).some((i) => i.type === "agent" && i.streaming);
+  const standardReceipt = () => ({ mode: "standard", sandbox: "readOnly", approval: "on-request", reviewer: "user", purpose: "work", revision: relayExecutionStamp(host.store, taskId), verified: true });
 
   it("runs a lead in the real read-only sandbox and denies a project write without asking", async () => {
     const own = startHost();
@@ -104,9 +118,13 @@ describe("Codex runtime against the real app-server", () => {
       const task = own.store.createTask({ title: "lead", workspaceId: ws.id, lead: true });
       const s = await own.runtime.startSession({ taskId: task.id, topicId: null, profileId: "codex-mock", workspace: ws, options: { permission: "full-auto" }, text: "[[shell: cmd /c echo forbidden > lead-write.txt]]" });
       await until(() => own.store.listItems(s.id).some((i) => i.type === "agent" && !i.streaming) && own.store.getSession(s.id)?.status === "idle", "lead sandbox reply");
+      expect(own.store.listItems(s.id).find(i => i.type === "tool")).toMatchObject({ name: "shell", input: expect.stringContaining("lead-write.txt"), status: "failed" });
       expect(existsSync(join(leadDir, "lead-write.txt"))).toBe(false);
       expect(own.store.listItems(s.id).some((i) => i.type === "approval")).toBe(false);
       expect(own.store.getSession(s.id)?.options.permission).toBe("read-only");
+      expect(own.store.listItems(s.id).find(i => i.type === "turn")?.request?.execution).toEqual({
+        mode: "read-only", sandbox: "readOnly", approval: "never", reviewer: "user", purpose: "work", revision: relayExecutionStamp(own.store, task.id), verified: true,
+      });
     } finally {
       // The following crash test needs a manager that owns its child, rather than adopting this test's server.
       await own.manager.stopAll();
@@ -120,7 +138,7 @@ describe("Codex runtime against the real app-server", () => {
     workspace = host.store.addWorkspace({ path: wsDir, name: "workspace" });
     taskId = host.store.createTask({ title: "integration", workspaceId: workspace.id }).id;
     writeAutoCompactProfiles(host.store, ["codex-mock"], { "codex-mock": 450_000 });
-    const s = await host.runtime.startSession({ taskId, topicId: null, profileId: "codex-mock", workspace, text: "hello" });
+    const s = await host.runtime.startSession({ taskId, topicId: null, profileId: "codex-mock", workspace, options: standard, text: "hello" });
     mainId = s.id;
     // A new session is idle before its first turn starts, so wait for the reply itself.
     await until(() => lastAgent(mainId)?.markdown === "MOCK: hello" && settled(mainId)(), "first reply");
@@ -130,12 +148,13 @@ describe("Codex runtime against the real app-server", () => {
     expect(turn).toMatchObject({ state: "completed", usage: { input: expect.any(Number), output: expect.any(Number) } });
     expect(turn.usage?.contextWindow).toBe(475_000);
     expect(turn.endedAt).toBeTruthy();
+    expect(turn.request?.execution).toEqual(standardReceipt());
     expect(items(mainId).every((i) => i.raw?.turnId === turn.turnId)).toBe(true);
   }, 60_000);
 
   it("offers update_plan and delivers two native updates as one checklist", async () => {
     const task = host.store.createTask({ title: "plan", workspaceId: workspace.id });
-    const s = await host.runtime.startSession({ taskId: task.id, topicId: null, profileId: "codex-mock", workspace, text: "native checklist" });
+    const s = await host.runtime.startSession({ taskId: task.id, topicId: null, profileId: "codex-mock", workspace, options: readOnly, text: "native checklist" });
     await until(() => lastAgent(s.id)?.markdown === "checklist reply" && settled(s.id)(), "checklist reply");
     const plans = items(s.id).map(readExecutionPlan).filter(Boolean);
     expect(plans).toMatchObject([{ completed: 2, steps: [{ title: "Inspect" }, { title: "Verify" }] }]);
@@ -153,48 +172,52 @@ describe("Codex runtime against the real app-server", () => {
     expect(JSON.stringify(mock.requests.at(-1)!.body)).toContain("data:image/png;base64,");
   }, 60_000);
 
-  it("routes a command approval and records the tool result", async () => {
-    await host.runtime.sendMessage(mainId, "[[shell: cmd /c echo studio-approval]]");
+  async function approveCommand(command: string) {
+    const before = items(mainId).length;
+    await host.runtime.sendMessage(mainId, `[[shell: ${command}]]`);
     await until(() => status(mainId) === "awaiting-approval", "approval");
-    const approval = items(mainId).find((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval")!;
-    expect(approval.state).toBe("pending");
+    const added = items(mainId).slice(before);
+    const turn = added.find(i => i.type === "turn")!;
+    expect(turn.request?.execution).toEqual(standardReceipt());
+    const approval = added.find(i => i.type === "approval")!;
+    expect(approval).toMatchObject({ kind: "command", state: "pending", summary: expect.stringContaining(command), raw: { turnId: turn.turnId, itemId: expect.any(String) } });
     await host.runtime.respondApproval(mainId, approval.approvalId, "accept");
     await until(settled(mainId), "after approval");
-    const tool = items(mainId).find((i) => i.type === "tool");
-    expect(tool).toMatchObject({ name: "shell", status: "completed" });
-    expect((tool as { detail?: string }).detail).toContain("studio-approval");
+    expect(host.store.getItem(approval.id)).toMatchObject({ state: "accepted", approvalId: approval.approvalId });
+    const tool = items(mainId).slice(before).find(i => i.type === "tool")!;
+    expect(tool).toMatchObject({ name: "shell", status: "completed", exitCode: 0, raw: { turnId: turn.turnId, itemId: approval.raw!.itemId } });
+    return tool;
+  }
+
+  it("routes a command approval and records the tool result", async () => {
+    const tool = await approveCommand(commandCheck);
+    expect(tool.detail).toContain("studio-approval");
     expect(lastAgent(mainId)!.markdown).toBe("MOCK-DONE");
   }, 60_000);
 
   it("keeps the provider key and the MCP token out of the agent's commands", async () => {
-    const before = items(mainId).filter((i) => i.type === "tool").length;
     // Only the variables in question: a full listing would be cut to its last 4000 characters.
-    await host.runtime.sendMessage(mainId, "[[shell: cmd /c echo K=%AMO_MOCK_API_KEY% M=%AMO_STUDIO_MCP_TOKEN% E=%PATHEXT%]]");
-    await until(() => status(mainId) === "awaiting-approval", "approval");
-    const approval = items(mainId).filter((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval").at(-1)!;
-    await host.runtime.respondApproval(mainId, approval.approvalId, "accept");
-    await until(settled(mainId), "after approval");
-    const tool = items(mainId).filter((i) => i.type === "tool")[before] as { detail?: string };
+    const tool = await approveCommand(envCheck);
     expect(tool.detail).toMatch(/E=\.COM/i); // the command really ran and expanded variables
     expect(tool.detail).not.toContain("mock-key");
     expect(tool.detail).not.toContain("mcp-token-in-server-env");
   }, 60_000);
 
   it("shows a working turn: thinking, reading, editing, running a check, answering", async () => {
-    writeFileSync(join(wsDir, DEMO_FILE), DEMO_FILE_TEXT);
-    const before = items(mainId).length;
-    await host.runtime.sendMessage(mainId, "[[demo]] 给导入器加上重试");
-    // Approve whatever the turn asks for until it is done.
-    const start = Date.now();
-    for (;;) {
-      if (Date.now() - start > 60_000) throw new Error("demo turn did not finish");
-      const pending = items(mainId).find((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval" && i.state === "pending");
-      if (pending) await host.runtime.respondApproval(mainId, pending.approvalId, "accept");
-      const turn = items(mainId).slice(before).find((i) => i.type === "turn");
-      if (turn?.type === "turn" && turn.state !== "running" && settled(mainId)()) break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    const added = items(mainId).slice(before);
+    // Standard approves single commands only. The native apply_patch demo needs its own writable sandbox.
+    const dir = join(root, "demo-workspace");
+    mkdirSync(dir);
+    writeFileSync(join(dir, DEMO_FILE), DEMO_FILE_TEXT);
+    const demo = host.store.addWorkspace({ path: dir, name: "demo" });
+    const task = host.store.createTask({ title: "demo", workspaceId: demo.id });
+    const s = await host.runtime.startSession({ taskId: task.id, topicId: null, profileId: "codex-mock", workspace: demo,
+      options: { permission: "workspace-write", executionMode: "limited" }, text: "[[demo]] 给导入器加上重试" });
+    await until(() => items(s.id).some(i => i.type === "turn" && i.state === "completed") && settled(s.id)(), "demo turn", 60_000);
+    const added = items(s.id);
+    expect(added.find(i => i.type === "turn")?.request?.execution).toEqual({
+      mode: "limited", sandbox: "workspaceWrite", approval: "never", reviewer: "user", purpose: "work", revision: relayExecutionStamp(host.store, task.id), verified: true,
+    });
+    expect(added.some(i => i.type === "approval")).toBe(false);
     const thinking = added.filter((i): i is Extract<SessionItem, { type: "reasoning" }> => i.type === "reasoning");
     expect(thinking.length).toBeGreaterThan(0);
     expect(thinking[0]!.text).toContain("importer.py");
@@ -202,10 +225,12 @@ describe("Codex runtime against the real app-server", () => {
     const tools = added.filter((i): i is Extract<SessionItem, { type: "tool" }> => i.type === "tool");
     expect(tools.find((t) => t.kind === "read")).toMatchObject({ summary: DEMO_FILE, status: "completed" });
     const edit = tools.find((t) => t.kind === "edit")!;
+    expect(edit.status).toBe("completed");
     expect(edit.files?.[0]).toMatchObject({ path: DEMO_FILE, change: "update" });
     expect(edit.files![0]!.added).toBeGreaterThan(5);
+    expect(readFileSync(join(dir, DEMO_FILE), "utf8")).toContain("def fetch(url, retries=3, backoff=0.5):");
     expect(tools.find((t) => t.kind === "command")).toMatchObject({ exitCode: 0, status: "completed" });
-    expect(lastAgent(mainId)!.markdown).toContain("| `retries` | 3 |");
+    expect(lastAgent(s.id)!.markdown).toContain("| `retries` | 3 |");
   }, 90_000);
 
   it("lists the profile's models with their efforts, and switches effort and permissions per session", async () => {
@@ -214,22 +239,22 @@ describe("Codex runtime against the real app-server", () => {
     expect(mockModel.efforts).toEqual(expect.arrayContaining(["low", "high", "max"]));
     expect(choices.permissions.map((p) => p.id)).toEqual(["ask", "auto-review", "on-request", "full-auto", "workspace-write", "read-only"]);
 
-    // The runtime here is fixed to untrusted/read-only by the test setup, so only model and effort are checked against
-    // the requests; the permission mapping itself is covered by the unit tests.
-    await host.runtime.setOptions(mainId, { model: "mock-model", effort: "max" });
-    expect(host.store.getSession(mainId)!.options).toEqual({ model: "mock-model", effort: "max" });
+    await host.runtime.setOptions(mainId, { ...readOnly, model: "mock-model", effort: "max" });
+    expect(host.store.getSession(mainId)!.options).toEqual({ ...readOnly, model: "mock-model", effort: "max" });
     const before = mock.requests.length;
     await host.runtime.sendMessage(mainId, "effort check");
     await until(() => lastAgent(mainId)?.markdown === "MOCK: effort check" && settled(mainId)(), "reply");
     const body = mock.requests[before]!.body as { model?: string; reasoning?: { effort?: string } };
     expect(body.model).toBe("mock-model");
     expect(body.reasoning?.effort).toBe("max");
+    expect(items(mainId).filter(i => i.type === "turn").at(-1)?.request?.execution).toEqual({ ...standardReceipt(), mode: "read-only", approval: "never" });
 
-    await host.runtime.setOptions(mainId, { effort: "low" });
+    await host.runtime.setOptions(mainId, { ...standard, effort: "low" });
     const next = mock.requests.length;
     await host.runtime.sendMessage(mainId, "effort low");
     await until(() => lastAgent(mainId)?.markdown === "MOCK: effort low" && settled(mainId)(), "reply");
     expect((mock.requests[next]!.body as { reasoning?: { effort?: string } }).reasoning?.effort).toBe("low");
+    expect(items(mainId).filter(i => i.type === "turn").at(-1)?.request?.execution).toEqual(standardReceipt());
   }, 60_000);
 
   it("forks on the same provider and keeps context", async () => {
@@ -244,7 +269,7 @@ describe("Codex runtime against the real app-server", () => {
 
   it("forks through a historical reply and persists the new working directory", async () => {
     const task = host.store.createTask({ title: "historical fork", workspaceId: workspace.id });
-    const source = await host.runtime.startSession({ taskId: task.id, topicId: null, profileId: "codex-mock", workspace, text: "before fork" });
+    const source = await host.runtime.startSession({ taskId: task.id, topicId: null, profileId: "codex-mock", workspace, options: readOnly, text: "before fork" });
     await until(() => lastAgent(source.id)?.markdown === "MOCK: before fork" && settled(source.id)(), "first reply");
     const turn = items(source.id).find((i) => i.type === "turn");
     if (!turn) throw new Error("missing source turn");
@@ -290,6 +315,7 @@ describe("Codex runtime against the real app-server", () => {
     // item/completed can precede turn/completed. Archiving before the turn is
     // settled races the next test's unarchive and can steer a thread already gone.
     await until(() => lastAgent(mainId)?.markdown === "MOCK: after host restart" && settled(mainId)(), "reply after host restart");
+    expect(items(mainId).filter(i => i.type === "turn").at(-1)?.request?.execution).toEqual(standardReceipt());
   }, 90_000);
 
   it("archives the session with its fork and blocks further writes", async () => {

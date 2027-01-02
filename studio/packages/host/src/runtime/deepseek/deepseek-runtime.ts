@@ -10,7 +10,7 @@ import { PLAN_TOOL } from "../../mcp/names.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
-import { botContextBlock, RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
+import { botContextBlock, RuntimeBase, type ReplyOnlyInput, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
 import { tracksInboxTurn } from "../items.js";
@@ -19,7 +19,7 @@ import { deepSeekClient, deepSeekFailure, listDeepSeekModels } from "./api.js";
 import { amoDirectTool, fileTools, type DirectTool } from "./tools.js";
 import { assertDeliveryTools, requiredDeliveryTools } from "../delivery-tools.js";
 import { readDeepSeekMaxOutput } from "./settings.js";
-import { describeImages, imageSource, type VisionImage } from "./vision.js";
+import { describeImages, imageSource, knownImageInput, type VisionImage } from "./vision.js";
 import { imageReferences, visionFiles, visionOrigin, visionToolDescription, visionToolSchema } from "./vision-files.js";
 import { z } from "zod";
 
@@ -47,6 +47,10 @@ const historyKey = (id: Id) => `deepseek:history:${id}`;
 const instructionsKey = (id: Id) => `deepseek:instructions:${id}`;
 const REMOTE_MODELS_KEY = "deepseek:remote-models";
 const DEEPSEEK_EFFORTS = ["off", "high", "max"];
+function outputOptions(store: Store, effort: string | undefined) {
+  return { max_tokens: readDeepSeekMaxOutput(store), ...(effort === "off" ? { thinking: { type: "disabled" } } as const :
+    { output_config: { effort: effort === "max" ? "max" : "high" } } as const) };
+}
 const DEEPSEEK_BUILTIN_LABELS: Record<string, string> = {
   "deepseek-flash": "DeepSeek Flash",
   "deepseek-v4-pro": "DeepSeek V4 Pro",
@@ -80,6 +84,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
   }
 
   private readonly running = new Map<Id, Running>();
+  private readonly isolatedReplies = new AbortController();
   private readonly queues = new Map<Id, Pending[]>();
   private readonly skillCache = new Map<string, { at: number; hits: SkillHit[] }>();
   private closing = false;
@@ -130,6 +135,44 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     }
   }
 
+  /** A single request with only the caller's role, visible context and attached images. No session, tools or history. */
+  async replyOnly(input: ReplyOnlyInput): Promise<string> {
+    const signal = AbortSignal.any([input.signal, this.isolatedReplies.signal]);
+    signal.throwIfAborted();
+    // The same profile id can switch between ACP and API while a request is in flight.
+    const directProfile = () => {
+      const current = this.profiles.find(p => p.id === input.profileId && p.runtime === "deepseek" && !p.hidden && !p.unavailable);
+      if (!current) throw fail("当前 DeepSeek API 直连渠道不可用。");
+      return current;
+    };
+    const profile = directProfile();
+    const options = await this.validOptions(profile.id, { model: input.options.model ?? profile.model ?? undefined,
+      effort: input.options.effort ?? profile.reasoningEffort });
+    signal.throwIfAborted();
+    directProfile();
+    const model = options.model!;
+    if (input.images?.length && knownImageInput(model) === false) throw fail("所选 DeepSeek 型号不能直接读取图片，请选择支持图片的型号。");
+    const content: MessageParam["content"] = input.images?.length
+      ? [{ type: "text", text: input.text }, ...readImages(input.images).map(imageSource)] : input.text;
+    const key = this.key();
+    let message: Anthropic.Message;
+    try {
+      const client = (this.options.client ?? deepSeekClient)(key);
+      message = await client.messages.stream({ model, ...outputOptions(this.store, options.effort), system: input.instructions,
+        messages: [{ role: "user", content }] }, { signal }).finalMessage();
+    } catch (error) {
+      signal.throwIfAborted();
+      throw fail(deepSeekFailure(error, key));
+    }
+    signal.throwIfAborted();
+    directProfile();
+    if (message.stop_reason !== "end_turn" || message.content.some(b => b.type !== "text" && b.type !== "thinking" && b.type !== "redacted_thinking"))
+      throw fail("DeepSeek 未返回完整的独立文本答复，本次结果未采用。");
+    const answer = message.content.flatMap(b => b.type === "text" ? [b.text] : []).join("\n").trim();
+    if (!answer) throw fail("DeepSeek 没有返回答复。");
+    return answer;
+  }
+
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     this.key();
     if (input.resumeFrom) throw fail("API 直连不能接续外部客户端会话。");
@@ -162,7 +205,10 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     this.verifiedAmoTools(session, options.purpose);
     const blocks = readImages(images);
     const busy = this.running.has(id);
-    const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.fromPerson ? { fromPerson: true } : {}), ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
+    const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.fromPerson ? { fromPerson: true } : {}),
+      ...(options.desktopInput ? { desktopInput: true } : {}), ...(options.queuedFromDevice ? { queuedFromDevice: options.queuedFromDevice } : {}),
+      ...(options.asyncAnswer ? { asyncAnswer: options.asyncAnswer } : {}),
+      ...(images.length ? { images: images.map((image) => ({ id: image.id, path: image.path })) } : {}) });
     this.enqueue(id, { itemId: item.id, images: blocks, text, options, readOnly: this.readOnly(session, options.purpose) });
     if (options.now && busy) this.running.get(id)?.controller.abort();
     return { mode: busy ? "queue" : "start" };
@@ -288,7 +334,6 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       const persona = botParts ? undefined : this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
       if (!session.title) this.updateSession(id, { title: pending.text.slice(0, 60) || "图片" });
       let inputTokens = 0, outputTokens = 0, cachedInput = 0, reasoningTokens = 0;
-      const effort = session.options.effort === "max" ? "max" : "high";
       for (let step = 0; step < 100; step++) {
         signal.throwIfAborted();
         const amo = amoTools();
@@ -308,7 +353,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
           if (agent) this.updateItem(agent, (row) => row.type === "agent" ? { ...row, markdown: text, streaming: !end } : row);
           if (reasoning) this.updateItem(reasoning, (row) => row.type === "reasoning" ? { ...row, text: thought, streaming: !end } : row);
         };
-        const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", max_tokens: readDeepSeekMaxOutput(this.store), ...(session.options.effort === "off" ? { thinking: { type: "disabled" } } : { output_config: { effort } }), system, messages: pro ? withoutImages(history) : history, tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] })) }, { signal });
+        const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", ...outputOptions(this.store, session.options.effort), system, messages: pro ? withoutImages(history) : history, tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] })) }, { signal });
         stream.on("streamEvent", (event) => {
           if (delivered || event.type !== "message_start") return;
           acknowledge?.(pending.readOnly ? writes === 0 : writes === 3);
@@ -471,5 +516,5 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
   async attachInfo(): Promise<{ url: string; token: string; threadId: string }> { throw fail("API 直连没有外部终端。"); }
   async respondApproval(): Promise<void> { throw fail("API 直连没有逐项审批。"); }
   async answerQuestion(): Promise<void> { throw fail("请直接在输入框回答。"); }
-  async closeAll(): Promise<void> { this.closing = true; const running = [...this.running.entries()]; for (const [id, live] of running) { this.unsent(id); live.controller.abort(); } await Promise.all(running.map(([, live]) => live.done)); }
+  async closeAll(): Promise<void> { this.closing = true; this.isolatedReplies.abort(); const running = [...this.running.entries()]; for (const [id, live] of running) { this.unsent(id); live.controller.abort(); } await Promise.all(running.map(([, live]) => live.done)); }
 }

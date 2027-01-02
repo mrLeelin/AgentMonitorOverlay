@@ -130,7 +130,12 @@ describe("Goal and message dispatch reservations", () => {
     const interrupt = native.interrupt.bind(native);
     vi.spyOn(native, "interrupt").mockImplementationOnce(async (id) => { entered(); await gate; await interrupt(id); });
     const activate = vi.spyOn(native, "setGoal");
-    const sending = service.sessions.sendMessage(session.id, "Read-only message sent now", [], [], { purpose: "inquiry", now: true });
+    // A read-only question cannot interrupt a write just by arriving. The explicit queue command owns that transition.
+    const text="Read-only message sent now";
+    expect(await service.sessions.sendMessage(session.id,text,[],[],{purpose:"inquiry",now:true})).toMatchObject({mode:"queue"});
+    expect(userItem(text)).toMatchObject({delivery:"held",afterTurn:true});
+    expect(native.interrupt).not.toHaveBeenCalled();
+    const sending = service.sessions.sendNow(session.id,userItem(text)!.id);
     await atGate;
     try {
       await expect(service.runtime.setGoal!(session.id, { objective: "Do not overtake the boundary", status: "active" })).rejects.toThrow("当前消息还在发送");

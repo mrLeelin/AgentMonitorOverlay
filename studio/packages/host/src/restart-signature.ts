@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { botChatFiles } from "./core/bot-chat-skill.js";
 export { RELAY_VERSION } from "./relay/wire.js";
 
 // These have no watcher, pending request, constructor side effect or instance state beyond
@@ -28,6 +29,11 @@ export type BusinessBuild = ReturnType<typeof businessBuild>;
 // files on disk. Include type-only protocol changes and the shell's Workspace dependencies.
 export function restartSignature(root: string): string {
   const hash = createHash("sha256");
+  // Cached instructions are part of the running Host, including updates that only change Markdown.
+  for (const file of botChatFiles) {
+    const path = "host/assets/skills/amo-bot-chat/" + file;
+    hash.update(path + "\0").update(readFileSync(join(root, "packages", path))).update("\0");
+  }
   for (const name of ["host", "locate", "protocol", "reviewer", "traymenu", "updates"]) {
     const dist = join(root, "packages", name, "dist");
     const files = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((file) => {

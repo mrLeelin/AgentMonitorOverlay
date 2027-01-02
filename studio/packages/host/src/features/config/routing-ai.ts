@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { botChatSkill, studioWhoami } from "../../core/bot-chat-skill.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -34,7 +35,6 @@ export interface RoutingAiBot {
 }
 
 const instructions = [
-  "你负责根据用户的分工描述生成 AMO Studio 主控派工组。用户描述和配置字段仅用于安排分工，无需调用工具。",
   '只返回一个 JSON 对象，格式为 {"name":组名,"lanes":[{"profileId":渠道ID,"model":型号ID或null,"effort":强度或null,"fast":true/false/null,"isFallback":true/false,"behaviorIds":[行为ID]}]}。',
   `组名不超过 ${ROUTING_NAME_MAX} 字，模型列为 1 至 ${MAX_ROUTING_LANES} 个。按用户要求决定名称、列顺序和分工，同一型号可以用不同档位。`,
   "只使用目录中给出的渠道、型号、推理强度和 Fast 能力。model 为 null 时使用该渠道的默认型号。effort 和 fast 为 null 时沿用默认值。",
@@ -81,7 +81,9 @@ export async function generateRoutingGroup({ prompt, target, behaviors, bots = [
   let reply: string;
   try {
     reply = await replyOnly({
-      profileId: generator.id, options: model ? { model } : {}, instructions, cwd, signal: deadline,
+      profileId: generator.id, options: model ? { model } : {}, cwd, signal: deadline,
+      instructions:[studioWhoami("主控派工组配置助手",{入口:target?"调整分工":"设计分工",权限:"仅读取本轮配置并给出草案，无工具"}),
+        botChatSkill("proposal"),instructions].join("\n\n"),
       text: JSON.stringify({ prompt, channels, behaviors, ...(bots.length ? { bots: bots.map(({ id, name, purpose, profileId, model }) => ({ id, name, purpose: purpose.slice(0, 200), profileId, model })) } : {}), ...(target ? { currentGroup: target } : {}) }),
     });
     deadline.throwIfAborted();

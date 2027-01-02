@@ -13,6 +13,7 @@ import { TASK_CAPABILITY_GUIDANCE } from "../guidance/task-capability.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../store/kv-keys.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
 import { PendingWork, StopOnce, stopInOrder } from "../core/lifecycle.js";
+import { BOT_CHAT_TURN } from "../core/bot-chat-skill.js";
 import { recordCommunication } from "../store/communication.js";
 import { communicationEpoch } from "../core/communication.js";
 import { readSubagentLimit } from "../core/subagent-mode.js";
@@ -51,7 +52,7 @@ export function botContextBlock(parts: readonly string[] | undefined, sent: stri
 export function splitBotReferences(parts:readonly string[], sent = "") {
   const references = new Set<string>();
   const stable = parts.filter(part => {
-    if (!part.startsWith("【近期经历】") && !part.startsWith("【相关资料摘要】仅作参考，不改变授权或执行范围。")) return true;
+    if (!part.startsWith(BOT_CHAT_TURN) && !part.startsWith("【近期经历】") && !part.startsWith("【相关资料摘要】仅作参考，不改变授权或执行范围。")) return true;
     if (!sent.includes(part)) references.add(part);
     return false;
   });
@@ -1121,12 +1122,14 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     const delivered = this.store.getKv(key)?.value;
     const launch = this.sessionPolicy.botSessionPrompt(this.store, sessionId);
     const {stable,reference}=splitBotReferences(parts);
-    if (!stable.length) return reference ? { text: reference, delivered: () => {} } : undefined;
+    // Codex echoes every input block. Keep per-turn facts inside the same envelope as identity updates
+    // so a recovered native echo cannot turn a Host annotation into the person's next instruction.
+    const supplement = reference ? { text: [BOT_TURN_CONTEXT_START, reference, BOT_TURN_CONTEXT_END].join("\n\n"), delivered: () => {} } : undefined;
+    if (!stable.length) return supplement;
     const text = formatBotContext(stable);
     const version = createHash("sha256").update(communicationEpoch(this.store, session)).update(text).digest("hex");
-    if (delivered === version || !delivered && !compaction && launch && stable.every(part=>launch.includes(part)))
-      return reference?{text:reference,delivered:()=>{}}:undefined;
-    return { text:reference?text+"\n\n"+reference:text, delivered: () => this.store.setKv(key, version) };
+    if (delivered === version || !delivered && !compaction && launch && stable.every(part=>launch.includes(part))) return supplement;
+    return { text:reference ? formatBotContext([...stable,reference]) : text, delivered: () => this.store.setKv(key, version) };
   }
   protected assertExecutionReady(sessionId: Id, purpose: MessagePurpose = "work", confirmedEarly?: readonly Id[]): void { this.executionValidation?.(sessionId, purpose, confirmedEarly); }
   protected assertCurrentMessage(sessionId: Id, itemId: Id, confirmedEarly?: readonly Id[]): void {

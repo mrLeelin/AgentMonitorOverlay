@@ -68,6 +68,7 @@ async function api(route, body) {
 
 const packages = ["host", "protocol", "locate", "reviewer", "updates", "traymenu"];
 function compileFixture(dest) {
+  cpSync(join(build, "packages/host/assets"), join(dest, "packages/host/assets"), { recursive: true });
   for (const name of packages) {
     const dir = "packages/" + name;
     cpSync(join(build, dir, "dist"), join(dest, dir, "dist"), { recursive: true, filter: (file) => !file.endsWith(".map") });
