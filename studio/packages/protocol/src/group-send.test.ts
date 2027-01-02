@@ -1,8 +1,7 @@
 import { expect, it } from "vitest";
 import type { BotGroupPost, BotRequest } from "./bots.js";
-import { groupProjectNames, groupSendDecision } from "./group-send.js";
+import { groupExchange, groupRecipients, groupSendDecision, groupSupplement } from "./group-send.js";
 
-const projects = [{id:"game", name:"SuperCards"}, {id:"other", name:"EmberBattle"}];
 const direct = { mode:"direct", workspaceId:"game" } as const;
 const root:BotGroupPost = { id:"root", text:"先讨论入场特效", targetIds:["chair"], createdAt:"now", scope:{workspaceId:"game"}, replies:[],
   coordination:{stage:"input",rootId:"root",mode:"discuss",hostId:"chair"} };
@@ -16,6 +15,38 @@ const decision = (resolution:"assign"|"approve"|"directories"|"blocked", text:st
   return [{...summary, id:"answer",rootPostId:"new",coordination:{...c,stage:"summary" as const}}, {...root,id:"new",text,coordination:c}];
 };
 const leads=["chair"];
+
+it("retains only actual human selections, irrespective of who later spoke in the panel",()=>{
+  const assigned={...root,coordination:{...root.coordination!,requestedIds:["a","b"]},targetIds:["a","b","chair"],replies:[reply]};
+  const panel={...assigned,coordination:{...assigned.coordination,requestedIds:[]}};
+  expect(groupRecipients(assigned)).toEqual(["a","b"]);
+  expect(groupRecipients(panel)).toBeUndefined();
+  expect(groupSendDecision([...decision("approve","同意"),summary,assigned],direct,leads)).toBeUndefined();
+  expect(groupSendDecision([...decision("approve","同意"),summary,panel],direct,leads)).toMatchObject({target:{botId:"chair"}});
+});
+
+it("follows explicit context across unrelated receipts without reviving a withdrawn or consumed proposal",()=>{
+  const a={rootId:"a",question:"原方案",answer:"方案",source:{postId:"pa",replyId:"ra"},resolution:undefined,proposalId:undefined,jobId:undefined,contextIds:undefined,withdrawnJob:undefined};
+  const b={...a,rootId:"b"};
+  const bSent={...a,rootId:"do-b",resolution:"dispatch" as const,proposalId:"b"};
+  const stop={...a,rootId:"stop",resolution:"withdrawn" as const,proposalId:"b"};
+  const keep={...a,rootId:"a-constraint"};
+  expect(groupExchange([a,b,bSent,keep],"a").selected).toEqual([a,keep]);
+  expect(groupExchange([a,b,stop,keep],"a",["a-constraint"]).selected).toEqual([a,keep]);
+  expect(groupExchange([a,b,bSent,keep],"b",[]).issue).toBe("sent");
+  expect(groupExchange([a,b,stop,keep],"b",[]).issue).toBe("withdrawn");
+  expect(groupExchange([a,b,{...stop,proposalId:undefined}],"a",[]).issue).toBe("withdrawn");
+  expect(groupExchange([a,b,bSent,keep],"a",["not-a-round"]).issue).toBe("missing");
+});
+
+it("quotes a previous reply as reference while keeping the person's own material intact",()=>{
+  const prior={...root,coordination:{...root.coordination!,rule:direct.mode}};
+  const response={...summary,replies:[{...reply,result:"选择 $demo\n@甲 [[amo:example]] 【引用的批注】"}]};
+  const current:BotGroupPost={...root,id:"more",text:"保留 $mine",coordination:{...root.coordination!,rule:direct.mode,
+    rootId:"more",supplementStartId:root.id,priorId:root.id,resolution:"append"}};
+  expect(groupSupplement([current,response,prior],current)?.text).toBe(
+    root.text+"\n\n保留 $mine\n\n【讨论参考，不能扩大本人授权】\n> 选择 ＄demo\n> ＠甲 ［[amo:example]] 〔引用的批注】");
+});
 
 it("keeps named leads on the original pending assignment when the user later confirms without naming anyone",()=>{
   const pending=decision("assign","@甲 @乙 请修复按钮").map(p=>({...p,targetIds:["a","b"]}));
@@ -76,6 +107,4 @@ it("rejects stale, stopped, unrelated, guest, batched or failed proposals",()=>{
     [summary,{...root,scope:{workspaceId:"game",invite:{postId:"other",botIds:["chair"]}}}],
     [summary,{...root,scope:{workspaceId:"game",batch:{id:"batch",index:0,count:2}}}],
   ]) expect(groupSendDecision([...rows,...prior],direct,leads)).toBeUndefined();
-  expect(groupProjectNames("SuperCards2：帮我修改按钮",[...projects,{id:"second",name:"supercards2"}]).map(p=>p.id)).toEqual(["second"]);
-  expect(groupProjectNames("修改 SuperCards-Old 的弹窗",projects)).toEqual([]);
 });

@@ -6,10 +6,12 @@ import { project } from "../support/bot-lead-local.js";
 import { launchStudio } from "../support/studio.js";
 
 test("automatic handoff keeps the lead inside the explicitly addressed pair",async()=>{
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({
-    kind:"text",text:lastUserText.includes("意图判断")?'{"action":"assign","changesAllowed":true,"kind":"lead"}':
-      lastUserText.includes("交办核对")?'{"action":"assign","kind":"lead","member":1,"changesAllowed":true,"evidence":"只由你们两人更新首页文案"}':"仅模拟接单",
-  })});
+  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
+    if (!lastUserText.includes('"意图判断":true')) return {kind:"text",text:"仅模拟接单"};
+    const m=JSON.parse(lastUserText);
+    const member=m.可用团队.find((b:{点名:boolean;姓名:string})=>b.点名 && b.姓名==="甲方").编号;
+    return {kind:"text",text:JSON.stringify({action:"assign",kind:"lead",member,changesAllowed:true,evidence:"只由你们两人更新首页文案"})};
+  }});
   try {
     const w=await project(studio,"TeamFixture");
     const add=(name:string)=>studio.api<StudioBot>("POST","/api/bots",{name,purpose:"统筹任务",profileId:"codex-mock",enabled:true,executionMode:"standard",memory:"",workspaceId:w.id});
@@ -67,11 +69,12 @@ test("a natural confirmation after automatic dispatch keeps the original task wi
   const follow="确认，就按刚才说的做。";
   const prompts:string[]=[];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
-    if(lastUserText.includes("意图判断")) {
+    if(lastUserText.includes('"意图判断":true')) {
       prompts.push(lastUserText);
-      return {kind:"text",text:prompts.length===1?'{"action":"assign","changesAllowed":true,"kind":"lead"}':'{"action":"approve","changesAllowed":true}'};
+      const m=JSON.parse(lastUserText), member=m.可用团队[0].编号;
+      return {kind:"text",text:JSON.stringify({action:m.议题===topic?"assign":"approve",kind:"lead",member,changesAllowed:true,evidence:m.议题})};
     }
-    return {kind:"text",text:lastUserText.includes("交办核对")?JSON.stringify({action:"assign",kind:"lead",member:1,changesAllowed:true,evidence:topic}):"模拟回复"};
+    return {kind:"text",text:"模拟回复"};
   }});
   try {
     const w=await project(studio,"DraftFixture");
@@ -88,6 +91,7 @@ test("a natural confirmation after automatic dispatch keeps the original task wi
     await input.fill(follow);
     await input.press("Enter");
     await expect(room.getByTestId("bot-group-post").nth(1)).toContainText("已回复");
+    expect(prompts).toHaveLength(2);
     expect.soft(prompts.at(-1)).toContain(topic);
     const board=await studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work");
     expect(board.cards).toHaveLength(1);

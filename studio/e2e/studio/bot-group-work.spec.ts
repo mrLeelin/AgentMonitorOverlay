@@ -148,10 +148,17 @@ test("group discussion carries the selected reply into one managed task and foll
     await input.press("Enter");
     await timeline.getByRole("button", { name: "更多回复操作" }).last().click({ timeout: 20000 });
     await start.click();
+    await editor.getByRole("button", { name: "新建任务", exact:true }).click();
+    await editor.getByRole("checkbox", { name: "本次只读" }).check();
+    await editor.getByRole("button", { name: "追加到原任务", exact:true }).click();
+    await expect(editor.getByRole("checkbox", { name: "本次只读" })).toHaveCount(0);
     await editor.getByRole("button", { name: /原有战斗主控/ }).click();
     const localText = "只把这条发给本地主控";
     await editor.getByLabel("本次要求").fill(localText);
+    const appendRequest=page.waitForRequest(request=>request.method()==="POST" && request.url().endsWith(url+"/work/preview"));
     await editor.getByRole("button", { name: "预览交办" }).click();
+    expect((await appendRequest).postDataJSON()).not.toHaveProperty("readOnly");
+    await expect(preview.locator(".gw-review-pills")).not.toContainText("本次只读");
     await preview.getByRole("button", { name: "确认追加" }).click();
     await expect.poll(() => count(old.session.id, localText), { timeout: 30000 }).toBe(1);
     expect(await count(original.id, localText)).toBe(0);
@@ -244,6 +251,60 @@ test("group discussion carries the selected reply into one managed task and foll
   } finally { await studio.close(); }
 });
 
+test("manual read-only handoff follows the chosen permission and checkout, including the real execution session", async () => {
+  const studio=await launchStudio({taskSidebar:false,mockScript:()=>({kind:"text",text:"已只读查看示例文件。"})});
+  const {page,app}=studio;
+  try {
+    const w=await project(studio,"手动交办");
+    const bot=await createBot(studio,w,"核对员");
+    const group=await studio.api<BotGroup>("POST","/api/bot-groups",{name:"文件核对",memberIds:[bot.id],ownerId:bot.id});
+    const url="/api/bot-groups/"+group.id;
+    await studio.api("POST",url+"/posts",{id:"manual",text:"只读查看文件，不开工作树。",targetIds:[]});
+    await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
+    await page.getByRole("button",{name:"从这条消息交办"}).click();
+    const edit=page.getByRole("dialog",{name:"按这个方案开工"});
+    const review=page.getByRole("dialog",{name:"核对交办内容"});
+    const limited=edit.getByRole("checkbox",{name:"本次只读"});
+    const tree=edit.getByRole("checkbox",{name:/使用独立工作树/});
+    const check=async(target:object,readOnly:boolean,location:string)=>{
+      const request=page.waitForRequest(r=>r.method()==="POST" && r.url().endsWith(url+"/work/preview"));
+      await edit.getByRole("button",{name:"预览交办"}).click();
+      expect((await request).postDataJSON()).toMatchObject({target,readOnly});
+      await expect(review.locator(".gw-review-pills")).toContainText(readOnly?"本次只读":"沿用已有权限");
+      await expect(review.locator(".gw-review-pills")).toContainText(location);
+    };
+    await expect(limited).not.toBeChecked();
+    await expect(tree).toBeChecked();
+    await limited.check();
+    await edit.getByLabel("本次要求").fill("查看 sample.txt，汇报内容。");
+    await expect(limited).toBeChecked();
+    await check({action:"lead",botId:bot.id,useWorktree:true},true,"独立工作树");
+    await review.getByRole("button",{name:"返回修改"}).click();
+    await edit.getByRole("button",{name:"本地主控",exact:true}).click();
+    await edit.getByRole("button",{name:/Mock 模型/}).first().click();
+    await tree.uncheck();
+    await check({action:"local",useWorktree:false},true,"原项目目录");
+    await review.getByRole("button",{name:"返回修改"}).click();
+    await edit.getByRole("button",{name:"成员独立做",exact:true}).click();
+    await expect(tree).toHaveCount(0);
+    await limited.uncheck();
+    await check({action:"execute",botId:bot.id},false,"独立工作树");
+    await review.getByRole("button",{name:"返回修改"}).click();
+    await limited.check();
+    await screenshot(app,"studio","group-handoff-readonly",page);
+    await check({action:"execute",botId:bot.id},true,"原项目目录");
+    await screenshot(app,"studio","group-handoff-readonly-preview",page);
+    const dispatch=page.waitForRequest(r=>r.method()==="POST" && r.url().endsWith(url+"/work/dispatch"));
+    await review.getByRole("button",{name:"确认独立执行"}).click();
+    expect((await dispatch).postDataJSON()).toMatchObject({readOnly:true,target:{action:"execute",botId:bot.id}});
+    const cards=async()=>(await studio.api<GroupWorkBoard>("GET",url+"/work")).cards;
+    await expect.poll(cards,{timeout:20000}).toMatchObject([{ownerId:bot.id,receipt:{action:"execute",state:"delivered"}}]);
+    const session=await firstSession(studio,(await cards())[0]!.taskId);
+    expect(session.cwd??w.path).toBe(w.path);
+    expect(session.options.permission).toBe("read-only");
+  } finally {await studio.close();}
+});
+
 test("two distinct selected replies can start independent work and a model-led task in the same group", async () => {
   const studio = await launchStudio({mockScript:()=>({kind:"text",text:"已有方案，可以单独执行。"})});
   const { page, app } = studio;
@@ -255,7 +316,10 @@ test("two distinct selected replies can start independent work and a model-led t
     await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
     const room=page.getByRole("region",{name:"Bot 团队"});
     const input=room.getByRole("textbox",{name:"团队消息"});
-    await input.fill("@everyone 分别提个建议");
+    await room.getByRole("button",{name:"提及",exact:true}).click();
+    await room.getByRole("listbox",{name:"提及"}).getByRole("option",{name:"everyone",exact:true}).click();
+    await page.keyboard.insertText("分别提个建议");
+    await expect(room.getByRole("status",{name:"本次收件人"})).toContainText("发送给全体 · 2 人");
     await input.press("Enter");
     const options=room.getByRole("button",{name:"更多回复操作"});
     await expect(options).toHaveCount(2,{timeout:30_000});
@@ -344,7 +408,7 @@ test("group cards distinguish one active owner from a team and respect reduced m
   } finally { await studio.close(); }
 });
 
-test("a named lead is preselected only on an explicit request and the preview retains chosen materials", async () => {
+test("manual handoff keeps the same controls for any wording and preserves explicit choices", async () => {
   const studio = await launchStudio({ mockScript: req => ({kind:"text", text:req.lastUserText.includes("你是 阿青。") ?
     "候选方案 A，主要考察移动手感。" : "候选方案 B，主要考察武器手感。" }) });
   try {
@@ -356,11 +420,13 @@ test("a named lead is preselected only on an explicit request and the preview re
     await page.getByTestId("bot-groups-nav").getByRole("button",{ name:group.name, exact:true }).click();
     const room = page.getByRole("region",{ name:"Bot 团队" });
     const input = room.getByRole("textbox",{name:"团队消息"});
-    await input.fill("@everyone 先讨论方案，先别开工。");
+    await room.getByRole("button",{name:"提及",exact:true}).click();
+    await room.getByRole("listbox",{name:"提及"}).getByRole("option",{name:"everyone",exact:true}).click();
+    await page.keyboard.insertText("先讨论方案，先别开工。");
     await input.press("Enter");
     const adopt = room.getByRole("button",{ name:"更多回复操作" });
     await expect(adopt).toHaveCount(2,{timeout:30000});
-    await expect(room.getByText("从这条消息交办")).toHaveCount(0);
+    await expect(room.getByText("从这条消息交办")).toHaveCount(1);
     await adopt.first().click();
     await page.getByRole("menuitem",{name:"按这个方案开工"}).click();
     const edit = page.getByRole("dialog",{name:"按这个方案开工"});
@@ -369,8 +435,20 @@ test("a named lead is preselected only on an explicit request and the preview re
     const ask = "@小游 你来带队，采用第二个方案，先做一场试玩。";
     await input.fill(ask);
     await input.press("Enter");
-    await room.getByRole("button",{name:"从这条消息交办"}).click();
-    await expect(edit.getByRole("button",{name:/小游/})).toHaveAttribute("aria-pressed","true");
+    const message=room.getByTestId("bot-group-post").filter({hasText:"你来带队"});
+    await message.getByRole("button",{name:"从这条消息交办"}).click();
+    const member=edit.getByRole("button",{name:/小游/});
+    await expect(member).toHaveAttribute("aria-pressed","false");
+    await member.click();
+    await expect(member).toHaveAttribute("aria-pressed","true");
+    const tree=edit.getByRole("checkbox",{name:/使用独立工作树/});
+    await expect(tree).toBeChecked();
+    await edit.getByLabel("本次要求").fill("请在原项目目录工作，不开工作树。");
+    await expect(tree).toBeChecked();
+    await tree.uncheck();
+    await edit.getByLabel("本次要求").fill(ask);
+    await expect(tree).not.toBeChecked();
+    await tree.check();
     await expect(edit.getByLabel("本次要求")).toHaveValue(ask);
     await edit.getByRole("button",{name:"选取回复"}).click();
     await edit.getByRole("button",{name:/候选方案 B/}).last().click();

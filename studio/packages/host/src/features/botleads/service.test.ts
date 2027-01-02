@@ -18,6 +18,7 @@ import { CodexServerManager } from "../../runtime/codex/server-manager.js";
 import { StaticCredentialReader } from "../../runtime/credentials.js";
 import { HostService } from "../../service.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
+import { readTaskExecutionRecord } from "../../store/execution-policy.js";
 import { Store } from "../../store/store.js";
 
 const profiles: ModelProfile[] = [{ id: "local", label: "Local", runtime: "codex", provider: null, model: "mock" }];
@@ -1265,9 +1266,22 @@ it("skips a blocked Codex thread during runtime recovery and reattaches it on an
   expect(resumedOld()).toBe(true);
 });
 
+it("binds chat appointment access to the structured choice, including legacy input and replay", async () => {
+  const ticket = { ...newRoot("chat-scope"), originChat: { botId: bot.id, sessionId: null }, sourceUse: "new-goal", start: false, useWorktree: false,
+    firstMessage: "修改只读提示的措辞" };
+  await expect(host.botLeads.appointFromUi({ ...ticket, readOnly: "false" })).rejects.toThrow(/只读/);
+  const { taskId } = await host.botLeads.appointFromUi({ ...ticket, readOnly: false });
+  expect(readTaskExecutionRecord(store, taskId)).toBeUndefined();
+  await expect(host.botLeads.appointFromUi({ ...ticket, readOnly: true })).rejects.toThrow();
+  const legacy = await host.botLeads.appointFromUi({ ...ticket, title: "历史工单", firstMessage: "调整提示文案", operationId: "legacy" });
+  expect(readTaskExecutionRecord(store, legacy.taskId)).toMatchObject({ mode: "read-only", includeChildren: true });
+  const limited = await host.botLeads.appointFromUi({ ...ticket, title: "核对文案", firstMessage: "评估修改方案", operationId: "limited", readOnly: true });
+  expect(readTaskExecutionRecord(store, limited.taskId)).toMatchObject({ mode: "read-only", includeChildren: true });
+});
+
 it("builds a topic once from a Bot's own topic proposal and appoints that Bot as its read-only root lead", async () => {
   const chat = await host.bots.home(bot.id);
-  const filed = host.bots.proposeTopic(chat.id, { operationId: "docs-topic", workspaceId: workspace.id, topicTitle: "使用说明专题", goal: "只读核对使用说明。", split: "安装一张卡，配置一张卡。", useWorktree: false });
+  const filed = host.bots.proposeTopic(chat.id, { operationId: "docs-topic", workspaceId: workspace.id, topicTitle: "使用说明专题", goal: "评估使用说明里的取消只读操作。", split: "安装一张卡，配置一张卡。", readOnly: true, useWorktree: false });
   expect(filed).toMatchObject({ repeated: false, proposal: { status: "open", sessionId: chat.id } });
   expect(host.bots.sessionTopicProposals(chat.id).map((entry) => entry.id)).toEqual([filed.proposal.id]);
   // Only the agree route builds from a proposal; the generic appointment route refuses this source.
@@ -1291,6 +1305,7 @@ it("builds a topic once from a Bot's own topic proposal and appoints that Bot as
   const term = host.botLeads.currentTerm(accepted.taskId!)!;
   expect(term).toMatchObject({ botId: bot.id, source: { kind: "bot-proposal", proposalId: filed.proposal.id } });
   expect(store.getTask(accepted.taskId!)).toMatchObject({ title: "使用说明专题", topicId: accepted.topicId, lead: true });
+  expect(readTaskExecutionRecord(store, accepted.taskId!)).toMatchObject({ mode: "read-only", includeChildren: true });
   expect(store.getSession(term.sessionId!)?.options.permission).toBe("read-only");
   expect(store.findItems(term.sessionId!, "user").map((item) => item.type === "user" ? item.text : "").join("\n")).toContain("安装一张卡，配置一张卡。");
   // A second click returns the same topic; declining it afterwards is refused.

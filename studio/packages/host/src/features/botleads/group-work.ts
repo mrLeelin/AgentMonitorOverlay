@@ -1,4 +1,4 @@
-import { botCanSeeProject, groupApprovalRounds, groupSendDecision, GROUP_WORK_TEXT_MAX, splitRoleUpdate, supportsLeadRuntime, taskManagement, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX,
+import { botCanSeeProject, groupApprovalRounds, groupSendDecision, GROUP_WORK_TEXT_MAX, quoteBotReference, splitRoleUpdate, supportsLeadRuntime, taskManagement, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX,
   type BotGroup, type GroupWorkBoard, type GroupWorkCard, type GroupWorkDraft, type GroupWorkPreview, type GroupWorkReceipt,
   type GroupWorkSource, type GroupWorkTarget, type Id, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
@@ -15,16 +15,18 @@ import { assignmentIssue, rememberGroup } from "../botdata/team-choice.js";
 import { readBotPurpose } from "../botdata/files.js";
 import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { assignmentFingerprint as fingerprint, validateMaterials } from "../bots/assignment.js";
-import { dispatchSource, GroupSelectionDeclined, type DirectAssignment } from "../botdata/group-dispatch.js";
+import { assertLocalCommitAvailable, dispatchMaterials, dispatchSource, type DirectAssignment } from "../botdata/group-dispatch.js";
+import { freezeBrief, repairChecks } from "../botdata/task-brief.js";
+import { trialInstruction } from "../botdata/proposal-trial.js";
 import { probeGitHead } from "../repository/git.js";
-import { commissionReply } from "../bots/commission-reply.js";
+import { commissionReply, displayAnswer } from "../bots/commission-reply.js";
 import { collaborationContact } from "../../store/responsibility.js";
 import { effectiveTaskExecution, executionPolicyRevision, projectExecutionRule, readExecutionPolicy, saveTaskExecutionSetting } from "../../store/execution-policy.js";
-import { homeWorkLocation, sessionExecutionMode, supportsReadOnlyBotRuntime } from "@amo-studio/protocol";
+import { sessionExecutionMode, supportsReadOnlyBotRuntime } from "@amo-studio/protocol";
 
 type Host = FeatureHost<"bots" | "botLeads" | "sessions" | "topics" | "tasks" | "taskPlans" | "orchestration">;
 // Exists only for the duration of one Host workflow, never read from a preview/dispatch request.
-type Automatic = { job:DirectAssignment; snapshot:string; draft:GroupWorkDraft; kind:"commit"|"execute"|"lead"; readOnly:boolean; attachments?:Id[] };
+type Automatic = { job:DirectAssignment; snapshot:string; draft:GroupWorkDraft; kind:"commit"|"execute"|"lead"; readOnly:boolean };
 type Link = Pick<GroupWorkDraft, "operationId" | "workspaceId" | "sources"> & {
   adopted?: GroupWorkSource;
   localCommit?:true;
@@ -34,17 +36,36 @@ type Link = Pick<GroupWorkDraft, "operationId" | "workspaceId" | "sources"> & {
 const changed = (reason = "原消息、项目、成员或主控已变化，请重新预览。") => new HostError("conflict", reason);
 const id = (v: unknown) => boundedText(v, "编号", 200);
 
+/** Both the local card and the original group's isolated decision use the same verified chain of replies. */
+export function groupOpeningReply(host:Pick<Host,"store"|"botLeads">,groupId:Id,taskId:Id,sessionId:Id,known?:Link) {
+  const {store}=host;
+  const link=known??(JSON.parse(store.getKv(GROUP_WORK_PREFIX+groupId)?.value??"[]") as Link[]).find(l=>l.taskId===taskId);
+  if (!link || link.taskId!==taskId || link.failedStart || link.action!=="execute" && link.action!=="lead") return;
+  const task=store.getTask(taskId), session=store.getSession(sessionId);
+  if (!task || task.workspaceId!==link.workspaceId || session?.taskId!==task.id || session.workspaceId!==task.workspaceId) return;
+  const contact=collaborationContact(store,task,sessionId);
+  if (contact.kind!=="group" || contact.id!==groupId || !contact.postId || contact.postId!==link.sources[0]?.postId) return;
+  const leadInput=link.action==="lead" ? host.botLeads.operation(link.operationId).delivery?.messageId : undefined;
+  return commissionReply(store,sessionId,(item,index)=>{
+    if (!index) return link.action==="lead" ? item.id===leadInput :
+      (!link.localMessageId || item.id===link.localMessageId) && fingerprint(splitRoleUpdate(item.text).text)===link.openingHash;
+    const source=item.responsibilityFollowUp;
+    return source?.kind==="group" && source.id===groupId && source.rootId===task.id && !!source.groupPost &&
+      source.groupPost.originalId===contact.postId;
+  });
+}
+
 // Quoted material must not become a mention, file or skill directive in the lead's opening message.
 function asQuote(content:string, limit?:number) {
-  const safe = content.replaceAll("@", "＠").replaceAll("[[amo:", "［[amo:").replaceAll("【", "〔").replaceAll("$", "＄");
-  const excerpt = limit && safe.length > limit ? safe.slice(0, limit) + "\n（本条仅引用前 " + limit + " 字）" : safe;
-  return excerpt.replace(/^/gm, "> ");
+  return quoteBotReference(limit && content.length > limit ? content.slice(0, limit) + "\n（本条仅引用前 " + limit + " 字）" : content);
 }
 
 function draft(raw: Record<string, unknown>): GroupWorkDraft {
   const target = obj(raw.target);
   const coordination = raw.coordination;
   const autoStart = raw.autoStart;
+  if (raw.readOnly!==undefined && (typeof raw.readOnly!=="boolean" || raw.readOnly && (autoStart || target.action==="append")))
+    throw changed("只读选项只能用于新交办的工作。");
   if (autoStart !== undefined && (autoStart !== "direct" && autoStart !== "plan" || raw.direct || raw.once || coordination !== undefined))
     throw changed("开工规则已变化，请重新发送。");
   if (coordination !== undefined && ((coordination !== "collaborate" && coordination !== "relay") ||
@@ -62,6 +83,7 @@ function draft(raw: Record<string, unknown>): GroupWorkDraft {
     ...(typeof raw.originalLength === "number" && Number.isSafeInteger(raw.originalLength) ? {originalLength:raw.originalLength} : {}),
     ...(autoStart ? {autoStart} : {}),
     ...(raw.once===true ? {once:true}:{}),
+    ...(raw.readOnly===true ? {readOnly:true}:{}),
     ...(raw.direct===true ? {direct:true}:{}),
     ...(coordination ? { coordination } : {}),
     target: target.action === "append" ? { action: "append", taskId: id(target.taskId) } :
@@ -84,7 +106,7 @@ export class GroupWork {
   private readonly group: BotGroup;
   private readonly members: StudioBot[];
   private readonly links: Link[];
-  constructor(private readonly host: Host, groupId: Id, private readonly automatic?:Automatic) {
+  constructor(private readonly host: Host, groupId: Id, private readonly automatic?:Automatic, private readonly deviceCheck?:()=>void) {
     assertBotsEnabled(host.store);
     this.group = host.bots.group(groupId);
     this.members = host.bots.groupRoster(this.group);
@@ -123,24 +145,50 @@ export class GroupWork {
     return owner && ids.includes(owner) ? [owner, ...ids.filter(id => id !== owner)] : ids;
   }
 
+  assignmentOptions(workspaceId:Id) {
+    const project=this.host.requireLiveWorkspace(workspaceId);
+    const access=Object.fromEntries(this.eligible(project).map(bot=>[bot.id,this.access(project,bot)]));
+    const roles=new Map<Id,string|null>();
+    const write=this.autoLeads(project,access,roles),read=this.autoLeads(project,access,roles,true);
+    return new Map(this.eligible(project).map(bot=>{
+      const purpose=roles.get(bot.id)??bot.purpose;
+      const stamp=fingerprint([bot.id,bot.name,bot.profileId,bot.model,bot.effort,purpose,access[bot.id],bot.preferences,bot.permission,
+        read.includes(bot.id),write.includes(bot.id),project.path,project.allowedBotIds,executionPolicyRevision(this.host.store)]);
+      return [bot.id,{purpose,read:read.includes(bot.id),write:write.includes(bot.id),stamp}];
+    }));
+  }
+
   private checkAutoStart(d: GroupWorkDraft, project: Workspace) {
     const { host, group } = this;
     const policy = group.policy;
-    if (!policy || policy.mode !== d.autoStart || d.target.action !== "lead" || !d.target.useWorktree ||
+    if (!policy || policy.mode !== d.autoStart || (d.target.action!=="execute" && (d.target.action!=="lead" || !d.target.useWorktree)) ||
         d.sources.length > 2 || d.sources[0]?.postId !== d.operationId || d.sources[0].replyId ||
         !/^[\w-]{1,80}$/u.test(d.operationId))
       throw changed("开工规则或消息已变化，请重新发送。");
     if (JSON.parse(host.store.getKv(DISABLED_FEATURES_KEY)?.value ?? "[]").includes("botGroupWork"))
       throw new HostError("read_only","群聊交办已关闭。");
     const leads = this.autoLeads(project, Object.fromEntries(this.eligible(project).map(b=>[b.id,this.access(project,b)])));
-    const expected = groupSendDecision(host.bots.posts(group.id),policy,leads);
-    if (!leads.length || expected && expected.target.action === "lead" && d.target.botId !== expected.target.botId)
+    const posts=host.bots.posts(group.id);
+    const expected = groupSendDecision(posts,policy,leads,this.deviceCheck ? true : undefined);
+    if (!leads.length || !leads.includes(d.target.botId) || expected && "botId" in expected.target && d.target.botId!==expected.target.botId)
       throw changed("带队成员或执行权限已变化，未开工。请核对成员权限。");
     if (!expected || fingerprint(draft({...expected})) !== fingerprint(d))
       throw changed("讨论、项目或最新方案已变化，未开工。请核对后重新发送。");
     const source = expected.sources[1];
     if (source && this.links.some(link => link.sources[0]?.postId === source.postId || link.adopted?.postId === source.postId))
       throw changed("这份方案已经交办，请从原任务继续。");
+    const root=posts.find(p=>p.id===expected.operationId)!;
+    const prior=source ? groupApprovalRounds(posts,root,project.id) : [];
+    const chain=[...prior.map(r=>posts.find(p=>p.id===r.rootId)!),root];
+    if (chain.some(p=>p.coordination?.rule && (p.coordination.rule!==policy.mode || p.coordination.defaultWorkspaceId!==root.coordination?.defaultWorkspaceId)))
+      throw changed("开工规则或默认项目已变化，请重新说明要求。");
+    const proposed=root.coordination?.proposedWork;
+    if (proposed && (proposed.stamp!==this.assignmentOptions(project.id).get(proposed.botId)?.stamp ||
+        proposed.delegatingChair && proposed.delegatingChair!==group.ownerId)) throw changed("已选成员的职责、群主或权限已变化，请重新确认方案。");
+    const request=root.coordination?.request;
+    if (proposed?.trial && (!request || !proposed.title || proposed.kind!=="execute")) throw changed();
+    return {...dispatchMaterials(chain),prior,contract:root.coordination?.contract,request,includeContextReplies:root.coordination?.includeContextReplies,
+      trial:proposed?.trial ? {title:proposed.title!,request:request!} : undefined};
   }
 
   private automaticScope(job:DirectAssignment, created?:Id) {
@@ -153,17 +201,7 @@ export class GroupWork {
     const prior=source.original;
     if (prior && this.links.some(l=>l.taskId!==created && (l.sources[0]?.postId===prior.rootId || l.sources[0]?.postId===prior.source.postId || l.adopted?.postId===prior.source.postId)))
       throw changed("这项工作已交办，请从原任务继续。");
-    if (source.kind==="commit") {
-      // Even two different groups can share the same index. Check inside the creation transaction as well.
-      for (const row of host.store.listKv(GROUP_WORK_PREFIX)) {
-        for (const link of JSON.parse(row.value) as Link[]) {
-          if (!link.localCommit || link.workspaceId!==project.id || link.taskId===created) continue;
-          const task=host.store.getTask(link.taskId);
-          if (task && !task.archivedAt && task.workspaceId===project.id && (task.column==="doing" || task.column==="todo"))
-            throw changed("当前项目已有本地提交任务，请先查看它的进度。");
-        }
-      }
-    }
+    if (source.kind==="commit") assertLocalCommitAvailable(host.store,project.id,created);
     const access=Object.fromEntries(this.eligible(project).map(bot=>[bot.id,this.access(project,bot)]));
     const roles=new Map<Id,string|null>();
     const people=this.autoLeads(project,access,roles,source.readOnly).filter(id=>source.recipients.every(ids=>ids.includes(id))).map(id=>{
@@ -177,17 +215,17 @@ export class GroupWork {
   async startAutomatic(job:DirectAssignment) {
     const {source,people,snapshot,project}=this.automaticScope(job);
     if (!people.length) throw changed("没有符合点名和权限要求的可执行成员。请核对项目授权和成员的工作范围。");
-    const index=await job.select(people.map((p,i)=>({编号:i+1,姓名:p.name,职责:p.purpose.slice(0,300),群主:p.id===this.group.ownerId})),source.needsChairConsent);
-    const person=index && people[index-1];
-    if (!person) throw new GroupSelectionDeclined();
-    const {kind,text,title,original,attachments}=source;
+    // The filtered list may have a different order. Never reinterpret an earlier roster number.
+    const person=people.find(p=>p.id===job.memberId);
+    if (!person) throw changed("选定的成员不在本次可执行名单中，未开工。请核对成员权限和点名范围。");
+    const {kind,text,title,original}=source;
     if (kind==="commit") {
       const head=await probeGitHead(project.path,5000);
       if (head.state==="non-git" || head.state==="unavailable") throw changed("当前项目没有可用的 Git 仓库，未安排提交。");
     }
     const d:GroupWorkDraft={operationId:job.postId,workspaceId:project.id,text,sources:[{postId:job.postId},...(original?[original.source]:[])],
       target:kind==="lead" ? {action:"lead",botId:person.id,title,useWorktree:true} : {action:"execute",botId:person.id,title}};
-    const fresh=new GroupWork(this.host,this.group.id,{job,snapshot,draft:d,kind,readOnly:source.readOnly,attachments:attachments.length ? attachments : undefined});
+    const fresh=new GroupWork(this.host,this.group.id,{job,snapshot,draft:d,kind,readOnly:source.readOnly});
     const checked=fresh.preview({...d});
     if (checked.receipt) return checked.receipt;
     const receipt=await fresh.submit({...d,revision:checked.revision});
@@ -251,26 +289,6 @@ export class GroupWork {
       ? "unknown" : stage === "failed" ? "failed" : stage === "queued" ? "queued" : "carded" };
   }
 
-  // A worker can finish a turn with a question or blocker instead of filing a delivery.
-  // Show only the original commission's answer locally, never a subsequent private conversation.
-  private openingReply(link:Link, target:GroupWorkTarget) {
-    const {sessionId}=target;
-    if (!sessionId || link.failedStart || link.action!=="execute" && link.action!=="lead") return;
-    const {store}=this.host;
-    const task=store.getTask(link.taskId);
-    if (!task) return;
-    const contact=collaborationContact(store,task,sessionId);
-    if (contact.kind!=="group" || contact.id!==this.group.id || contact.postId!==link.sources[0]?.postId) return;
-    const leadInput=link.action==="lead" ? this.host.botLeads.operation(link.operationId).delivery?.messageId : undefined;
-    return commissionReply(store,sessionId,(item,index)=>{
-      if (!index) return link.action==="lead" ? item.id===leadInput :
-        (!link.localMessageId || item.id===link.localMessageId) && fingerprint(splitRoleUpdate(item.text).text)===link.openingHash;
-      const source=item.responsibilityFollowUp;
-      return source?.kind==="group" && source.id===this.group.id && source.rootId===task.id && !!source.groupPost &&
-        source.groupPost.originalId===contact.postId;
-    });
-  }
-
   board(picker: boolean): GroupWorkBoard {
     if (!picker && !this.links.length) return { cards: [], projects: [], targets: [] };
     const projects = new Map(this.host.store.listWorkspaces().filter(p => this.eligible(p).length).map(p => [p.id, p]));
@@ -317,10 +335,13 @@ export class GroupWork {
       });
       const target=targets.get(id)!, item=work.get(id)!, link=latest.get(id)!;
       const receipt=this.receipt(link);
-      const openingReply=receipt.state==="delivered" && !item.evidence && !item.live && !item.decision && item.activity!=="running"
-        ? this.openingReply(link,target) : undefined;
+      const verified=receipt.state==="delivered" && target.sessionId && !item.evidence && !item.live && !item.decision && item.activity!=="running"
+        ? groupOpeningReply(this.host,this.group.id,id,target.sessionId,link) : undefined;
+      const openingReply=verified && displayAnswer(verified);
       const openingCwd=openingReply && target.sessionId ? this.host.store.getSession(target.sessionId)?.cwd : undefined;
-      return { ...target, sources: sources.get(id) ?? [], work:item, receipt, openingReply, openingCwd,
+      const contact=collaborationContact(this.host.store,this.host.requireTask(id),target.sessionId??"");
+      const originPostId=contact.kind==="group" && contact.id===this.group.id ? contact.postId : undefined;
+      return { ...target, originPostId, sources: sources.get(id) ?? [], work:item, receipt, openingReply, openingCwd,
         ...(steps?.length ? { steps } : {}), leadControl: controls.get(id) };
     });
     const roles = new Map<Id,string|null>();
@@ -353,6 +374,8 @@ export class GroupWork {
   }
 
   private plan(d: GroupWorkDraft, excluding?: Id) {
+    this.deviceCheck?.();
+    if (this.deviceCheck && (!d.autoStart || (d.target.action!=="execute" && d.target.action!=="lead"))) throw changed();
     const { host } = this;
     const op = "group:" + fingerprint([this.group.id, d.operationId]);
     const signature = fingerprint({ ...d, operationId: undefined });
@@ -374,7 +397,7 @@ export class GroupWork {
       if (!this.visible(task, project)) throw changed();
       return { replay: this.receipt(old), task };
     }
-    const verified=automatic && this.automaticScope(automatic.job);
+    const verified=automatic && this.automaticScope(automatic.job,excluding);
     if (automatic && (verified?.snapshot!==automatic.snapshot || fingerprint(draft({...automatic.draft}))!==fingerprint(d)))
       throw changed("执行成员、权限或原始要求已变化，未开工。");
     // Old windows prefilled only the first 6000 characters. Never issue a fresh preview for that silent cut.
@@ -382,19 +405,21 @@ export class GroupWork {
     if (original && original.length > GROUP_WORK_TEXT_MAX && d.originalLength !== original.length &&
         d.text === original.slice(0,GROUP_WORK_TEXT_MAX).trim())
       throw changed("原消息尾部可能被截断，请重新打开交办窗口，核对完整要求后再预览。");
-    if (d.autoStart) this.checkAutoStart(d, project);
+    const confirmed=d.autoStart ? this.checkAutoStart(d,project) : undefined;
+    const source=verified?.source??confirmed;
+    const contract=automatic?.job.decision.contract??confirmed?.contract;
     if (anchor && this.links.some(l=>l.adopted?.postId===anchor.postId)) throw changed("这份方案已经交办，请从原任务继续。");
-    const approval=d.autoStart || automatic?.job.decision.action==="approve";
+    const trial=automatic?.job.decision.action==="trial" ? automatic.job.decision : confirmed?.trial;
+    const approval=d.autoStart || automatic?.job.decision.action==="approve" || !!trial;
+    const includeContextReplies=automatic ? automatic.job.decision.includePreviousAnswer || !!automatic.job.decision.contextRounds?.length : confirmed?.includeContextReplies;
     if (approval && d.sources[1]) {
       const proposal = this.quote(d.sources[1], project, 4000);
-      const posts = host.bots.posts(this.group.id);
-      const root = posts.find(p=>p.id===d.operationId);
-      const [original,...followUps] = root ? groupApprovalRounds(posts,root,project.id) : [];
+      const [original,...followUps]=source?.prior??[];
       if (!original || original.rootId !== proposal.coordination!.rootId) throw changed();
       if (this.links.some(link=>link.sources[0]?.postId === original.rootId)) throw changed("这份方案已经交办，请从原任务继续。");
       // Keep the whole original scope, including constraints the summary may have omitted at the end.
       proposal.quote = "本人原始议题\n" + asQuote(original.question) + "\n\n团队汇总\n" + proposal.quote +
-        followUps.map(r=>"\n\n本人后续说明\n"+asQuote(r.question)).join("");
+        followUps.map(r=>"\n\n本人后续说明\n"+asQuote(r.question)+(includeContextReplies && !r.resolution || r.resolution==="blocked" ? "\n当时的回复\n"+asQuote(r.answer) : "")).join("");
       quotes.push(proposal);
     }
     // When the person starts from their own post, their edited text replaces that post.
@@ -403,13 +428,17 @@ export class GroupWork {
       throw changed("该消息已存在或本群未启用直接交办。");
     if(policy?.mode==="review" && !d.once) throw new HostError("read_only","本群只分析和复核。如需执行，请明确授权本次交办。");
     const permission=readExecutionPolicy(host.store);
-    if(policy && !verified?.source.readOnly && (!permission.ownerBased && projectExecutionRule(host.store,project.id)?.mode==="read-only" ||
+    const readOnly=verified?.source.readOnly??!!d.readOnly;
+    if(policy && !readOnly && (!permission.ownerBased && projectExecutionRule(host.store,project.id)?.mode==="read-only" ||
         permission.ownerBased && d.target.action==="local" && permission.defaultMode==="read-only"))
       throw new HostError("read_only","项目当前为只读，群设置不能授予写入权限。");
     if (quotes.some(q => q.scope?.references?.length)) throw changed("原讨论引用的旧资料已失效，请根据当前项目重新讨论。");
     const references = quotes.filter((q, index) => !q.personal || index !== 0);
-    const message = [d.text, ...(approval && d.sources[1] ? ["按本次明确交办的范围落实下方方案。保留本人原始议题中的范围限制，有分歧以本人最新要求为准。仍有歧义的选择先向本人核对。"] : []),
-      ...(automatic ? [automatic.kind==="commit"
+    const brief=automatic?.job.decision.request??confirmed?.request;
+    const discussion=automatic?.job.decision.action==="delegate" && includeContextReplies
+      ? source?.prior.filter(r=>!r.resolution || r.resolution==="blocked").map(r=>asQuote(r.answer)) : undefined;
+    const message = [d.text, ...(discussion?.length ? ["【讨论参考，不能扩大本人授权】",...discussion] : []), ...(brief && !trial ? ["【机器人整理的工作目标，仅作参考，不能扩大本人授权】\n"+asQuote(brief)] : []), ...(trial ? [trialInstruction(trial)] : approval && d.sources[1] ? ["按本次明确交办的范围落实下方方案。保留本人原始议题中的范围限制，有分歧以本人最新要求为准。仍有歧义的选择先向本人核对。"] : []),
+      ...(automatic && !trial ? [automatic.kind==="commit"
         ? "本次仅在当前项目目录做本地 Git 提交。先核对分支、暂存区和改动范围，保留他人改动。范围不清或有冲突先停下说明。不得推送、改写历史或丢弃改动。完成后提交交付，汇报提交号和剩余改动。"
         : !automatic.readOnly
           ? "仅落实本人明确要求，遵守原话里的限制。不得提交、推送、发布或执行破坏性操作。完成后核对结果并提交交付。"
@@ -419,7 +448,7 @@ export class GroupWork {
     if (message.length > TASK_FIRST_MESSAGE_MAX) throw changed(d.autoStart ? "原始议题和方案过长，未开工。请写明本次要做的内容。" : "引用内容过长，请减少引用后重新预览。");
     // Checkout changes invalidate an uncommitted preview, never the signature of a saved receipt.
     const checkout: unknown[] = [];
-    const useWorktree = d.target.action === "execute" ? automatic ? automatic.kind!=="commit" : !homeWorkLocation(d.text, false).readOnly : d.target.action !== "append" && d.target.useWorktree;
+    const useWorktree = d.target.action === "execute" ? automatic ? automatic.kind!=="commit" : !readOnly : d.target.action !== "append" && d.target.useWorktree;
     if (useWorktree) {
       const { checkoutMode, sparsePolicy } = resolveProjectWorktreeSettings(host.store, project.id);
       checkout.push(host.taskPlans.worktrees.projectHead(project.id), checkoutMode, checkoutMode === "sparse" ? sparsePolicy : undefined);
@@ -448,13 +477,14 @@ export class GroupWork {
       const bot = eligible.find(b => b.id === target.botId);
       if (!bot || target.action === "lead" && !this.canLead(bot)) throw changed("请选当前群中能在这个项目开工的机器人。");
       const access=policy?this.access(project,bot):undefined;
-      if(access==="unavailable" || access==="read-only" && !verified?.source.readOnly)throw new HostError("read_only","当前成员只读或渠道无法落实权限，请调整执行人。");
-      if (verified) for (const [i,text] of verified.source.materials.entries())
-        validateMaterials(project,{text,attachments:i===0 ? automatic?.attachments : undefined},host.requireProfile(bot.profileId),bot.model,id=>host.bots.imageAvailable(id));
+      if(access==="unavailable" || access==="read-only" && !readOnly || readOnly && !supportsReadOnlyBotRuntime(host.requireProfile(bot.profileId).runtime))
+        throw new HostError("read_only","当前成员只读或渠道无法落实权限，请调整执行人。");
+      const files=source?.materials.map(row=>validateMaterials(project,row,host.requireProfile(bot.profileId),bot.model,id=>host.bots.imageAvailable(id)));
+      const attachments=source?.attachments.length ? source.attachments : undefined;
       const revision = hash([bot.id, bot.name, bot.profileId, bot.model, bot.effort, bot.fast, bot.permission, bot.routingGroupId, bot.assignmentPolicy,readModelPrefs(host.store)[bot.profileId],
-        ...(policy?[bot.executionMode,access]:[])]);
+        ...(policy?[bot.executionMode,access]:[]),...(source?[source.materials,files,contract]:[])]);
       const preview: GroupWorkPreview = { revision, message, project: project.name, title: target.title, recipient: bot.name, botId: bot.id, useWorktree };
-      return { link, preview, target };
+      return { link, preview, target, attachments, contract };
     }
     const task = host.requireTask(target.taskId);
     if (!this.visible(task, project) || (!d.sources.length && !this.links.some(l => l.taskId === task.id && l.workspaceId === project.id)))
@@ -513,24 +543,25 @@ export class GroupWork {
     if (target.action === "execute") {
       // Work.start serializes per recipient. Recheck the anchor across recipients in the creation transaction.
       const check = (created?: Id) => {
-        const fresh = new GroupWork(host, this.group.id,this.automatic);
+        const fresh = new GroupWork(host, this.group.id,this.automatic,this.deviceCheck);
         const next = fresh.plan(d, created);
         if (next.replay || next.preview.revision !== raw.revision) throw changed();
         return fresh;
       };
       const result = await host.bots.work.start(target.botId, { operationId: link.operationId, workspaceId: d.workspaceId,
-        title: target.title, text: preview.message, useWorktree:preview.useWorktree, attachments:this.automatic?.attachments }, undefined, () => check(), task => {
+        title: target.title, text: preview.message, useWorktree:preview.useWorktree, attachments:plan.attachments }, undefined, () => check(), task => {
         const fresh = check(task.id);
         link.taskId = task.id;
         fresh.save(link);
       }, () => {
+        this.deviceCheck?.();
         const current=host.requireTask(link.taskId);
         const live=new GroupWork(host,this.group.id);
         if (current.holderBot?.id!==target.botId || !live.visible(current,host.requireLiveWorkspace(d.workspaceId))) throw changed();
         if (this.automatic && live.automaticScope(this.automatic.job,link.taskId).snapshot!==this.automatic.snapshot) throw changed();
         host.bots.work.assertProject(target.botId,d.workspaceId);
-      }, { kind: "group", readOnly: this.automatic?.readOnly ?? !preview.useWorktree, localCommit:this.automatic?.kind==="commit" }).catch(e=>{
-        const retry=new GroupWork(host,this.group.id,this.automatic).plan(d);
+      }, { kind: "group", contract:plan.contract, readOnly: this.automatic?.readOnly ?? !!d.readOnly, localCommit:this.automatic?.kind==="commit" }).catch(e=>{
+        const retry=new GroupWork(host,this.group.id,this.automatic,this.deviceCheck).plan(d);
         if (retry.replay) return {taskId:retry.replay.taskId,replay:retry.replay};
         throw e;
       });
@@ -542,16 +573,13 @@ export class GroupWork {
     try {
       registerTree = await host.taskPlans.worktrees.planLocalLead(host.requireLiveWorkspace(d.workspaceId), target.useWorktree);
     } catch (error) {
-      const retry = new GroupWork(host, this.group.id,this.automatic).plan(d);
+      const retry = new GroupWork(host, this.group.id,this.automatic,this.deviceCheck).plan(d);
       if (retry.replay) return retry.replay;
       throw error;
     }
     // A different window may have already created this card, or changed the group while Git was reading.
-    const live = new GroupWork(host, this.group.id,this.automatic);
-    if (target.action === "lead") return live.dispatch({ ...d, revision: preview.revision }, taskId => {
-      if (this.automatic?.readOnly ?? homeWorkLocation(d.text, false).readOnly) saveTaskExecutionSetting(host.store, host.requireTask(taskId), { choice: "read-only", includeChildren: true });
-      registerTree(taskId);
-    });
+    const live = new GroupWork(host, this.group.id,this.automatic,this.deviceCheck);
+    if (target.action === "lead") return live.dispatch({ ...d, revision: preview.revision }, registerTree);
     const replay = host.transaction(() => {
       const latest = live.plan(d);
       if (latest.replay) return latest.replay;
@@ -559,6 +587,7 @@ export class GroupWork {
       const topic = host.topics.createTopic({ title: target.title, workspaceIds: [d.workspaceId] });
       const task = host.tasks.createTaskRecord({ workspaceId: d.workspaceId, title: target.title, lead: true, leadMode:"local",
         column:"todo", topicId:topic.id, firstMessage:preview.message, description:d.text.slice(0,TASK_DESCRIPTION_MAX) }, created => {
+        if (d.readOnly) saveTaskExecutionSetting(host.store,created,{choice:"read-only",includeChildren:true});
         registerTree(created.id);
         rememberGroup(host.store, created, this.group.id);
       });
@@ -591,8 +620,11 @@ export class GroupWork {
         if(d.direct)host.bots.recordDirectWork(this.group.id,d.operationId,d.text,d.workspaceId);
         link.taskId = host.botLeads.appoint({ ...base, intent: "create", botId: target.botId, workspaceId: d.workspaceId,
           topic: { topicTitle: target.title }, title: target.title, description: d.text.slice(0, TASK_DESCRIPTION_MAX),
-          firstMessage: preview.message, firstMessageAttachments:this.automatic?.attachments, useWorktree: target.useWorktree, start: true }, undefined, registerTree).taskId;
-        rememberGroup(host.store, host.requireTask(link.taskId), this.group.id);
+          firstMessage: preview.message, firstMessageAttachments:plan.attachments, useWorktree: target.useWorktree,
+          readOnly:this.automatic?.readOnly??d.readOnly, start: true }, undefined, registerTree).taskId;
+        const task=host.requireTask(link.taskId);
+        if (plan.contract) freezeBrief(host.store,task,undefined,repairChecks(plan.contract));
+        rememberGroup(host.store, task, this.group.id);
       } else if (term) {
         link.taskId = host.botLeads.appoint({ ...base, intent: "continue", taskId: target.taskId,
           expectedTerm: { termId: term.termId, generation: term.generation }, text: preview.message, purpose: "work" }).taskId;

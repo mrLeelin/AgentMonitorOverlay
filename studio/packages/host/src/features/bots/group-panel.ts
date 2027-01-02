@@ -18,7 +18,7 @@ export function panelMembers(panel:GroupPanel, roster:StudioBot[], addressed:str
   return people;
 }
 
-/** Look up an older public observation independently of the three-turn assignment window. Never include invites, other projects or private sources. */
+/** Reuse only public observations from this project. */
 export function directoryRecord(posts:BotGroupPost[], workspaceId:string) {
   for (const root of posts) {
     if (root.rootPostId || root.author || root.acknowledgement) continue;
@@ -38,15 +38,13 @@ export const panelSummaryPrompt = [
 
 const summarySchema = z.object({summary:z.string().trim().min(1).max(2200),note:z.string().trim().max(800).optional()}).strict();
 
-// Only the actual per-member replies can be attributed to a speaker. Reject synthetic rosters, even in a well-formed response.
-export function panelSummary(raw:string, people:StudioBot[]) {
+// The summary is always rendered as the chair's own statement. Member replies come from their actual sessions.
+export function panelSummary(raw:string) {
   const fallback = "已收到成员的独立意见。主持人未能给出可核对的归纳，请查看讨论过程中的原文。";
   try {
     const result = summarySchema.safeParse(JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i,"$1")));
     if (!result.success) return fallback;
     const {summary,note} = result.data;
-    const text = [summary,note].join("\n").normalize("NFKC").toLowerCase();
-    if (people.some(b=>text.includes(b.name.normalize("NFKC").toLowerCase()))) return fallback;
     return "**主持人归纳**\n\n"+summary+(note ? "\n\n**主持人补充**\n\n"+note : "");
   } catch { return fallback; }
 }

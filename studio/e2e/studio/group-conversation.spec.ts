@@ -6,13 +6,15 @@ import type { BotGroup, GroupWorkBoard, StudioBot } from "@amo-studio/protocol";
 import { firstSession, items, project } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("an appearance question survives a veto on starting a separate task",async()=>{
+test("an appearance question can go straight to a read-only source inspection without opening a task",async()=>{
   const question="现在我看看卡册界面什么样子";
+  let decisions=0;
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
     const m=JSON.parse(text);
-    if(m.交办核对) return {kind:"text",text:'{"action":"hold"}'};
-    if(m.意图判断 && !m.仅限答复) return {kind:"text",text:'{"action":"assign","kind":"execute","changesAllowed":false}'};
-    if(m.仅限答复) return {kind:"text",text:'{"action":"inspect","query":{"kind":"source","terms":["album"]}}'};
+    if(m.意图判断) {
+      decisions++;
+      return {kind:"text",text:'{"action":"inspect","query":{"kind":"source","terms":["album"]}}'};
+    }
     return {kind:"text",text:JSON.stringify(m.只读依据).includes("columns: 4") ? "卡册每行放 4 张卡。这个布局来自代码，我还没看到运行画面。" : "没有找到依据"};
   }});
   const {page,app}=studio;
@@ -28,6 +30,7 @@ test("an appearance question survives a veto on starting a separate task",async(
     await input.press("Enter");
     const row=room.getByTestId("bot-group-post").filter({hasText:question});
     await expect(row).toContainText("已回复");
+    expect(decisions).toBe(1);
     expect((await studio.api<GroupWorkBoard>("GET","/api/bot-groups/"+group.id+"/work")).cards).toHaveLength(0);
     await expect(row).toContainText("卡册每行放 4 张卡");
     await expect(row).toContainText("album.ts");
@@ -42,11 +45,12 @@ test("a verified preview shows the worker's own checkout image in the card and i
     {question:"背包界面也让我看看",name:"bag",label:"背包",width:300,columns:3},
   ];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const job={action:"assign",kind:"execute",changesAllowed:false};
-    if(text.includes('"意图判断":true')) return {kind:"text",text:JSON.stringify(text.includes('"议题":"结果呢"') ? {action:"progress",job:1} : job)};
-    const message:string=text.includes('"交办核对":true') ? JSON.parse(text).本人 : text;
-    const entry=examples.find(e=>message.includes(e.question))!;
-    if(text.includes('"交办核对":true')) return {kind:"text",text:JSON.stringify({...job,member:1,evidence:entry.question})};
+    if(text.includes('"意图判断":true')) {
+      const m=JSON.parse(text);
+      const job={action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:m.议题};
+      return {kind:"text",text:JSON.stringify(m.议题==="结果呢" ? {action:"progress",job:m.近期交办[0].编号} : job)};
+    }
+    const entry=examples.find(e=>text.includes(e.question))!;
     return {kind:"text",text:entry.label+"预览如下。\n\n!["+entry.label+"]("+entry.name+".png)"};
   }});
   const {page,app}=studio;
@@ -150,13 +154,15 @@ test("the chair keeps a casual exchange in chat without a specialist round or wo
 test("a short approval after a card gallery discussion starts one lead and carries the approved scope",async()=>{
   const feedback="卡册还是太像手游了，想要端游的感觉。", confirmation="对的 确实你安排吧";
   const proposal="卡册按宽屏分三栏，左侧分类、中间陈列卡牌、右侧显示详情。支持鼠标悬停预览和滚轮浏览。";
+  const decisions:string[]=[];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const approve={action:"approve",round:1,changesAllowed:true};
-    if(text.includes('"意图判断":true')) return {kind:"text",text:JSON.stringify(JSON.parse(text).议题===feedback ? {action:"chat"} : approve)};
-    if(text.includes('"交办核对":true')) {
-      const check=JSON.parse(text);
-      const agreed=check.本人===confirmation && check.上下文[0]===feedback && check.轮次记录?.[0]?.状态==="讨论已回复" && !text.includes(proposal);
-      return {kind:"text",text:JSON.stringify(agreed ? {...approve,kind:"lead",member:1,evidence:"你安排吧"} : {action:"hold"})};
+    if(text.includes('"意图判断":true')) {
+      const m=JSON.parse(text);
+      decisions.push(m.议题);
+      if(m.议题===feedback) return {kind:"text",text:'{"action":"chat"}'};
+      const member=m.可用团队.find((b:{姓名:string;可接写入工作:boolean})=>b.姓名==="小码" && b.可接写入工作)?.编号;
+      const agreed=m.议题===confirmation && m.上下文?.[0]?.本人===feedback && m.上下文[0].回复===proposal && m.轮次记录?.[0]?.状态==="讨论已回复";
+      return {kind:"text",text:JSON.stringify(agreed ? {action:"approve",round:1,changesAllowed:true,kind:"lead",member,evidence:"你安排吧"} : {action:"unavailable"})};
     }
     return {kind:"text",text:text.includes('"议题"') ? proposal : "已收到卡册改版要求。"};
   }});
@@ -181,6 +187,7 @@ test("a short approval after a card gallery discussion starts one lead and carri
     await expect(room.locator(".bot-group-timeline .gw-card")).toHaveCount(1);
     await expect(room.getByRole("button",{name:/确认开工/})).toHaveCount(0);
     await expect.poll(cards,{timeout:20000}).toMatchObject([{ownerId:lead.id,receipt:{action:"lead",state:"delivered"}}]);
+    expect(decisions).toEqual([feedback,confirmation]);
     await expect(row.locator(".gw-receipt-line")).toHaveCount(0,{timeout:15000});
     await expect(row.locator(".gw-card-status")).not.toHaveText("主控启动中");
     const [card]=await cards();
@@ -198,9 +205,11 @@ test("a direct task reports its actual reply in the local conversation", async()
   const other="已检查图标，缺少深色版本。";
   const ask="刚才怎么没回音？";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const job={action:"assign",kind:"execute",changesAllowed:false};
-    if(text.includes('"意图判断":true')) return {kind:"text",text:JSON.stringify(text.includes('"议题":"'+ask+'"') ? {action:"progress",job:1} : job)};
-    if(text.includes('"交办核对":true')) return {kind:"text",text:JSON.stringify({...job,member:1,evidence:text.includes(second)?second:task})};
+    if(text.includes('"意图判断":true')) {
+      const m=JSON.parse(text);
+      const job={action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:m.议题};
+      return {kind:"text",text:JSON.stringify(m.议题===ask ? {action:"progress",job:m.近期交办[0].编号} : job)};
+    }
     return {kind:"text",text:text.includes(second)?other:report};
   }});
   const {page,app}=studio;

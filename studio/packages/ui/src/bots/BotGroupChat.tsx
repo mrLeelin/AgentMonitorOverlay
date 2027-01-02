@@ -1,4 +1,4 @@
-import { acceptsBotMessages, groupSendDecision, groupSupplement, latestGroupTopic } from "@amo-studio/protocol";
+import { acceptsBotMessages, botMentionNames, groupSendDecision, groupSupplement, latestGroupTopic } from "@amo-studio/protocol";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BotGroup, BotGroupPost, BotRequest, GroupPostInput, GroupWorkCard, GroupWorkDraft, GroupWorkReceipt, StateSnapshot, StudioBot } from "@amo-studio/protocol";
 import { mentionSpans, splitMentionRefs } from "../attach/mentions.js";
@@ -21,6 +21,7 @@ import { BotGroupComposer, type BotGroupComposerHandle } from "./BotGroupCompose
 import { GroupCoordination } from "./GroupCoordination.js";
 import { ResponsibilityHub } from "../task/ResponsibilityHub.js";
 import { useDeliveryTimeline } from "../task/DeliveryInbox.js";
+import { matchesDelivery, progressDelivery } from "../chat/deliveryTimeline.js";
 import { CopyId } from "../lib/CopyId.js";
 import { groupCardStatus } from "./groupCardStatus.js";
 import { GroupPolicyPanel, PostTools, useGroupProjects } from "./GroupPolicy.js";
@@ -28,7 +29,7 @@ import { BotGroupDialog } from "./BotGroupDialog.js";
 import { BringBack } from "./GroupDiscussion.js";
 import { attachmentUrl } from "../lib/attachments.js";
 import { BOT_REQUEST_STATUS } from "./BotRequests.js";
-import { groupMentionNames } from "./groupRouting.js";
+import { EVERYONE } from "./groupRouting.js";
 import { groupMembers, useBotGroup, useBots } from "./roster.js";
 import { useReadGroup } from "./groupInbox.js";
 import { GroupRelatedTasks } from "./GroupRelatedTasks.js";
@@ -45,7 +46,10 @@ function GroupBubble({ link, post, members }: { link: HostLink; post: BotGroupPo
   const { text, refs } = splitFileRefItems(post.text);
   const body = splitMentionRefs(text);
   const invitation = post.scope?.invite;
-  const names = [...groupMentionNames(body.text, members), ...body.names.keys(), ...(invitation?.direct ? invitation.teams.map(team => "团队·" + team.name) : [])];
+  const recipients = members.filter(bot=>post.targetIds.includes(bot.id));
+  const all = recipients.length > 0 && members.filter(acceptsBotMessages).every(bot=>post.targetIds.includes(bot.id));
+  const names = [...botMentionNames(body.text,recipients.map(bot=>bot.name)), ...(all ? botMentionNames(body.text,[EVERYONE],"address") : []),
+    ...body.names.keys(), ...(invitation?.direct ? invitation.teams.map(team => "团队·" + team.name) : [])];
   const message = inlineMessage(body.text, post.images ?? [], refs, part =>
     mentionSpans(part, names).map((span, i) => {
       if (!span.mention) return span.text;
@@ -55,7 +59,7 @@ function GroupBubble({ link, post, members }: { link: HostLink; post: BotGroupPo
       const kind = mentionTargetKind(name, detail);
       if (navigate && target) return <button type="button" key={i} className="mention-link mention-token amo-ref" data-ref-kind={kind} data-ref-tag={REF_KIND_TAGS[kind]}
         title={detail} onClick={() => navigate(target[1]!, target[2]!)}><span className="amo-ref-label">{span.text}</span></button>;
-      const member = members.find(bot => bot.name === name);
+      const member = recipients.find(bot => bot.name === name);
       return member ? <span key={i} className="bot-mention-chip amo-ref" data-ref-kind="bot" data-ref-tag={REF_KIND_TAGS.bot}>
         <BotAvatar botId={member.id} name={name} avatar={member.avatar} size={18} />{span.text}
       </span> : <mark key={i} title={detail}>{span.text}</mark>;
@@ -195,6 +199,8 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
   const topic = latestGroupTopic(posts ?? []);
   const targetProject = work.board?.projects.find(p=>p.id===topic?.scope?.workspaceId);
   const pending = group.policy && posts && targetProject && groupSendDecision(posts,group.policy,targetProject.autoLeads ?? []);
+  const selected=topic?.coordination?.proposedWork;
+  const planned=selected && members.find(m=>m.id===selected.botId);
   async function startWork(draft:GroupWorkDraft){
     setStarting(true);
     try {
@@ -241,7 +247,7 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
           {posts?.length === 0 && !timeline.length && <div className="bot-group-empty">
             <BotGroupAvatar members={members} size={42} />
             <h3>{group.name}</h3>
-            <p>直接发消息即可。用 <kbd>@</kbd> 指定成员，或用 <kbd>@everyone</kbd> 提及全体。</p>
+            <p>直接发消息即可。用 <kbd>@</kbd> 选择成员。要发给全体，请在菜单中选择 <kbd>everyone</kbd>。</p>
           </div>}
           {posts && timeline.length > 0 && <div className="bot-group-timeline" aria-label="团队聊天记录">
             {timeline.map((entry) => {
@@ -256,39 +262,53 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
                 const linked = cards.filter(card => card.sources.some(s => s.postId === summary?.id || s.postId === rootId));
                 const resolution = root?.coordination?.resolution;
                 const prior = (resolution==="progress" || resolution==="revision") && root?.coordination?.progressRootId;
-                const related = prior && cards.find(c=>c.workspaceId===root?.scope?.workspaceId && c.sources.some(s=>s.postId===prior));
-                const reviewed=resolution==="revision" && related && root && deliveries.rows.findLast(r=>r.taskId===related.taskId && r.createdAt<=root.createdAt);
+                // A quoted post or an append can appear in several tasks' sources. Only the current contact owns this reply.
+                const matches = prior ? cards.filter(c=>c.workspaceId===root?.scope?.workspaceId && c.originPostId===prior) : [];
+                const related = matches.length===1 ? matches[0] : undefined;
+                const version=root?.coordination?.resultVersion;
+                const visible=related && root && deliveries.rows.findLast(r=>matchesDelivery(r,related.work,root.createdAt,version));
+                const reviewed=resolution==="revision" && visible;
                 const revision=reviewed && reviewed.latest && reviewed.pendingReview && reviewed;
                 const supplement=revision && root && groupSupplement(posts,root);
-                const localProgress = !prior ? undefined : !related ? "暂时看不到这项工作的进展，可能已归档或不在当前可见范围内。" :
-                  resolution==="revision" ? !reviewed || revision ? undefined : reviewed.state==="returned" ?
-                    `第 ${reviewed.version} 版已退回原负责人修改。` : `第 ${reviewed.version} 版已结束，请查看最新交付。` :
-                  related.openingReply ? <GroupOpeningReply link={link} card={related}/> :
-                  related.work.decision?.question || related.work.evidence?.summary || related.work.plan?.current ||
-                  related.work.latestNote?.text || groupCardStatus(related).status;
+                const localProgress = () => {
+                  if (resolution!=="progress" && resolution!=="revision") return;
+                  if (!root || !related) return "暂时看不到这项工作的进展，可能已归档或不在当前可见范围内。";
+                  if (resolution==="revision") {
+                    if (!reviewed) return "暂时看不到对应的交付版本，请从原任务核对。";
+                    if (revision) return supplement ? undefined : "暂时无法恢复修改意见，请从原交付核对。";
+                    if (reviewed.withdrawn) return `第 ${reviewed.version} 版已撤回。`;
+                    if (reviewed.chatRevision) return `第 ${reviewed.version} 版已提出修改。`;
+                    return reviewed.state==="returned" ? `第 ${reviewed.version} 版已退回原负责人修改。` : `第 ${reviewed.version} 版已结束，请查看最新交付。`;
+                  }
+                  const report=progressDelivery(deliveries.cards,related.work,root.createdAt,version);
+                  if (report || root.coordination?.hasReply) return report;
+                  if (related.openingReply) return <GroupOpeningReply link={link} card={related}/>;
+                  return related.work.decision?.question || related.work.plan?.current || related.work.latestNote?.text || groupCardStatus(related).status;
+                };
                 const assignment = resolution === "assign" || resolution === "approve";
                 return <article key={rootId} id={"gp-"+rootId} className="bot-group-message" data-testid="bot-group-post">
                   {root && <div className="bot-group-user"><GroupBubble link={link} post={root} members={root.scope?.invite?.direct ? bots.filter(bot => root.targetIds.includes(bot.id)) : members} />
                     <time dateTime={root.createdAt}>{hours.format(new Date(root.createdAt))}</time></div>}
                   {!((assignment || resolution==="dispatch") && linked.length) && <GroupCoordination link={link} groupId={group.id} root={root ?? post} members={root?.scope?.invite?bots:members} stages={stages} reload={reload}
-                    localProgress={localProgress}
+                    localProgress={localProgress()} showProgressReply={!!(related && (!version || visible) && root?.coordination?.hasReply)}
                     projectTools={root?.scope && !resolution ? {...postTools,root,original:posts.find(p=>p.id===root.scope?.invite?.postId)} : undefined}
                     onAdopt={root && !root.scope?.invite && !linked.length && workEnabled && !follow ? select : undefined}
                     onContinue={root && !root.scope?.invite && workEnabled && !follow ? (text, ids) => composer.current?.continueDiscussion(text, ids,root.scope?.workspaceId) : undefined}/>}
                   {revision && supplement && workEnabled && deliveries.cards.find(c=>c.id===revision.id)?.returnDraft?.(supplement.text,supplement.attachments)}
                   {assignment && root === topic && !root?.coordination?.stopped && workEnabled && !linked.length && summary?.replies.some(r=>r.status==="completed") &&
-                    (pending ? <button className="btn-primary small" type="button" disabled={starting} onClick={()=>void startWork(pending)}>
-                      {starting ? "正在开工…" : "确认开工 · " + targetProject?.name}</button> :
-                      <span role="status">未开工，请核对带队成员权限、项目和开工规则。</span>)}
+                    (root?.coordination?.device ? <span role="status">这项提案需在原发送设备上预览并确认，尚未开工。</span> : pending ? <>
+                      {planned && <p className="gw-confirm-assignee"><BotAvatar botId={planned.id} name={planned.name} avatar={planned.avatar} size={18}/>
+                        <strong>{planned.name}</strong> · {selected.trial?"只试做本阶段":selected.kind==="lead"?"带队完成":"独立执行"}{selected.title?" · "+selected.title:""}</p>}
+                      <button className="btn-primary small" type="button" disabled={starting} onClick={()=>void startWork(pending)}>
+                      {starting ? "正在开工…" : "确认开工 · " + targetProject?.name}</button>
+                    </> :
+                      <span role="status">未开工，请核对执行成员权限、项目和开工规则。</span>)}
                   {linked.filter(c => [rootId,summary?.id].includes(c.sources.find(s => posts.some(p => p.id === s.postId))?.postId)).map(original)}
                 </article>;
               }
-              const mentions = groupMentionNames(post.text, members);
               const byBot = new Map(post.replies.map((reply) => [reply.botId, reply]));
               const author = post.author;
               const linked = cards.filter(card => card.sources.some(s => s.postId === post.id));
-              const nominated = !author && /带队|牵头|统筹/.test(post.text) && post.targetIds.length === 1 && mentions.length === 1 &&
-                mentions[0] !== "everyone" ? post.targetIds[0] : undefined;
               const targetName = post.targetIds.map((id) => byBot.get(id)?.botName ?? bots.find((bot) => bot.id === id)?.name)
                 .filter(Boolean).join("、");
               const alreadyShown = post.kind === "mention" && posts.some((entry) => entry.id === post.mentionFromPostId);
@@ -302,8 +322,7 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
                   {post.discussion?.image && <img className="gw-image" src={attachmentUrl(link,post.discussion.image)} alt="已分享的讨论快照"/>}
                   <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString()}>{hours.format(new Date(post.createdAt))}</time>
                   {workEnabled && !post.acknowledgement && !post.discussion && !follow && !author && !linked.some(c => c.sources.some(s => s.postId === post.id && !s.replyId)) &&
-                    (!!post.scope || /带队|开工|开.{0,2}主控|就做|交办/.test(post.text)) && !/暂不|不开工|先别|先不|只讨论|不要/.test(post.text) &&
-                    <button type="button" className="link-btn gw-adopt" onClick={() => select({ postId: post.id, text: post.text, nominated })}>从这条消息交办</button>}
+                    <button type="button" className="link-btn gw-adopt" onClick={() => select({ postId: post.id, text: post.text })}>从这条消息交办</button>}
                 </div>
                 {post.scope && !post.acknowledgement && <PostTools {...postTools} root={post}/>}
                 {post.targetIds.map((id) => {
@@ -313,7 +332,7 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
                     <strong>{bot?.name ?? "Bot"}</strong><span>{post.dispatchComplete === false ? "正在分派" : "未分派"}</span></div>;
                   return <div key={id}><GroupReply reply={reply} bot={bot} onOpen={onOpen}
                     onWork={workEnabled && !post.discussion && !follow && reply.status === "completed" && reply.result?.trim() && members.some(b => b.id === id) && !linked.some(c => c.sources.some(s => s.replyId === reply.id))
-                      ? () => select({ postId: post.id, replyId: reply.id, botId: id, botName: reply.botName, text: reply.result!, nominated }) : undefined}
+                      ? () => select({ postId: post.id, replyId: reply.id, botId: id, botName: reply.botName, text: reply.result! }) : undefined}
                     onReply={!follow && bot && acceptsBotMessages(bot) && group.memberIds.includes(id) ? () => composer.current?.replyTo(bot) : undefined}
                     onStop={async () => {
                       await call(link, "POST /api/bot-groups/:id/posts/:postId/replies/:botId/stop", { id: group.id, postId: post.id, botId: id });

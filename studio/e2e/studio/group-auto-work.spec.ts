@@ -14,9 +14,12 @@ test("direct project messages route a local commit to the version manager", asyn
   const revision=()=>execFileSync("git",["log","-1","--format=%h %s"],{cwd:dir,windowsHide:true,encoding:"utf8"}).trim();
   const studio=await launchStudio({taskSidebar:false,mockScript:req=>{
     const {lastUserText:text}=req;
-    const kind=text.includes(fix) ? "execute" : "commit";
-    if (text.includes('"意图判断":true')) return {kind:"text",text:JSON.stringify({action:"assign",changesAllowed:true,kind})};
-    if (text.includes('"交办核对":true')) return {kind:"text",text:JSON.stringify({action:"assign",kind,member:kind==="commit"?2:1,changesAllowed:true,evidence:kind==="commit"?topic:fix})};
+    if (text.includes('"意图判断":true')) {
+      const m=JSON.parse(text);
+      const kind=m.议题===fix ? "execute" : "commit";
+      const member=m.可用团队.find((b:{姓名:string})=>b.姓名===(kind==="commit"?"小管":"小码")).编号;
+      return {kind:"text",text:JSON.stringify({action:"assign",kind,member,changesAllowed:true,evidence:kind==="commit"?topic:fix})};
+    }
     if (text.includes(topic) && !req.afterToolOutput) {
       // A wrong working directory must fail before touching any files.
       const command="if ((Get-Location).Path -ne '"+dir.replaceAll("'","''")+"') { throw 'Wrong fixture' }; git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm group-fixture -- sample.txt";
@@ -90,11 +93,14 @@ test("a read-only chair can hand off a previous Git request on the person's foll
   const question="小夏，你不能直接提交 Git 吗？";
   const follow="那你自己叫人负责啊。";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if(text.includes('"意图判断":true')) return {kind:"text",text:
-      text.includes('"议题":"'+original+'"') ? '{"action":"unavailable"}' :
-      text.includes('"议题":"'+question+'"') ? '{"action":"discuss"}' :
-      '{"action":"delegate","kind":"commit","round":1,"changesAllowed":true}'};
-    if(text.includes('"交办核对":true')) return {kind:"text",text:JSON.stringify({action:"delegate",kind:"commit",member:1,round:1,changesAllowed:true,evidence:follow,originalEvidence:original})};
+    if(text.includes('"意图判断":true')) {
+      const m=JSON.parse(text);
+      if(m.议题===original) return {kind:"text",text:'{"action":"unavailable"}'};
+      if(m.议题===question) return {kind:"text",text:'{"action":"discuss"}'};
+      const member=m.可用团队.find((b:{姓名:string})=>b.姓名==="小管").编号;
+      const linked=m.上下文?.[0]?.本人===original && m.上下文[1]?.本人===question && m.上下文[1].回复.includes("版本管理员");
+      return {kind:"text",text:JSON.stringify(linked ? {action:"delegate",kind:"commit",member,round:1,changesAllowed:true,evidence:follow} : {action:"unavailable"})};
+    }
     return {kind:"text",text:text.includes('"议题"') ? "我只有只读权限。版本管理员可以负责本地提交。" : "正在核对改动。",waitMs:500};
   }});
   const {page,app}=studio;

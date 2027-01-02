@@ -1,6 +1,6 @@
-import { acceptsBotMessages, botMentionNames, type BotGroup, type DirectGroupInvite, type GroupProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { acceptsBotMessages, type BotGroup, type DirectGroupInvite, type GroupProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
 import type { MentionOption, MentionPick } from "../attach/mentions.js";
-import { canDiscuss, EVERYONE, projectAllows } from "./groupRouting.js";
+import { canDiscuss, EVERYONE, groupAddresses, projectAllows } from "./groupRouting.js";
 
 export function invitationOptions(bots: readonly StudioBot[], groups: readonly BotGroup[], profiles: readonly ModelProfile[], project?: GroupProject) {
   const available = (bot: StudioBot) => canDiscuss(bot, profiles) && (!project || projectAllows(bot, project));
@@ -20,7 +20,7 @@ export function teamOptions(bots: readonly StudioBot[], groups: readonly BotGrou
 
 export function groupInvitation(text: string, picks: ReadonlyMap<string, MentionPick>, members: readonly StudioBot[], bots: readonly StudioBot[], groups: readonly BotGroup[],
   profiles: readonly ModelProfile[], project?: GroupProject) {
-  const names = botMentionNames(text, [EVERYONE, ...bots.map(bot => bot.name), ...picks.keys()]);
+  const { named: names } = groupAddresses(text, members, picks);
   const teams: DirectGroupInvite["teams"] = [];
   const ids = new Set<string>();
   let external = false;
@@ -44,8 +44,13 @@ export function groupInvitation(text: string, picks: ReadonlyMap<string, Mention
         issue = "被提及的机器人已变化，请重新选择。";
         continue;
       }
+      // 群外共享须有用户在菜单中选中或拖入的对象。转述里的 @ 名字不会扩大收件范围。
+      if (!members.some(member => member.id === bot.id) && !pick?.guest) {
+        if (pick) issue = "选中的成员已离开本群，请重新选择收件人。";
+        continue;
+      }
       ids.add(bot.id);
-      if (pick?.guest || !members.some(member => member.id === bot.id)) external = true;
+      if (pick?.guest) external = true;
     }
   }
   if (!teams.length && !external && !issue) return;

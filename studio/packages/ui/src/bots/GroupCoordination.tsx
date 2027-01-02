@@ -6,12 +6,12 @@ import { Markdown } from "../lib/markdown.js";
 import { showError } from "../lib/toast.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BOT_REQUEST_STATUS } from "./BotRequests.js";
-import { coordinationLabels, suggestedMode } from "./groupRouting.js";
+import { coordinationLabels } from "./groupRouting.js";
 import type { GroupSelection } from "./GroupWork.js";
 import { PostTools, type PostProps } from "./GroupPolicy.js";
 
-export function GroupCoordination({ link, groupId, root, stages, members, onAdopt, onContinue, reload, projectTools, localProgress }: {
-  localProgress?: ReactNode;
+export function GroupCoordination({ link, groupId, root, stages, members, onAdopt, onContinue, reload, projectTools, localProgress, showProgressReply }: {
+  localProgress?: ReactNode; showProgressReply: boolean;
   projectTools?: PostProps;
   link: HostLink; groupId: string; root: BotGroupPost; stages: BotGroupPost[]; members: readonly StudioBot[];
   onAdopt?: (selection: GroupSelection) => void; onContinue?: (text: string, ids: string[]) => void; reload(): void;
@@ -23,7 +23,7 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
   const summary = stages.find(p => p.coordination?.stage === "summary");
   const result = summary?.replies.find(r => r.status === "completed" && r.result?.trim());
   const answer = result?.result;
-  const mode = suggestedMode(root.coordination!, answer);
+  const mode = root.coordination!.mode;
   const review = stages.find(p => p.coordination?.stage === "review");
   const active = !stopped && !issue && !answer;
   const inspection = root.coordination?.resolution === "inspection";
@@ -54,8 +54,8 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     coordination: mode === "discuss" ? undefined : mode, fromSummary: true, request: root.text,
   }) : undefined;
   const resume = allowActions && onContinue && answer ? () => onContinue(answer,root.targetIds) : undefined;
-  const label = root.coordination?.resolution==="revision" ? "修改意见" : root.coordination?.resolution==="append" ? "追加要求" :
-    localProgress ? "任务进展" : inspection || root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode];
+  const label = root.coordination?.resolution==="recognize" ? "交付反馈" : root.coordination?.resolution==="revision" ? "修改意见" : root.coordination?.resolution==="append" ? "追加要求" :
+    root.coordination?.resolution==="progress" ? "任务进展" : inspection || root.coordination?.resolution === "directories" ? "只读查看" : root.coordination?.resolution ? "项目消息" : coordinationLabels[mode];
   const route = organized && (acting ? "临时代管" : directReply ? "点名回复" : "自动组织");
   const speaker = result ? identity(result.botId, result.botName, 32) : organized && identity(hostId, undefined, 32);
   const panel = (more?:ReactNode) => <section className="gc-panel" aria-label="群聊协作进度" data-speaker={!!speaker} data-active={active}>
@@ -87,6 +87,7 @@ export function GroupCoordination({ link, groupId, root, stages, members, onAdop
     {issue && <p className="form-error" role="alert">{issue}</p>}
     {summary && result && answer && <>
       {showDetails && details.length > 0 && <div className="gc-line">{identity(result.botId, result.botName)}<small>汇总回复</small></div>}
+      {localProgress && showProgressReply && <Markdown source={answer}/>}
       {typeof localProgress==="string" ? <div className="gw-answer"><Markdown source={localProgress}/></div> : localProgress ?? <Markdown source={answer}/>}
       {!projectTools && (adopt || resume) && <footer>
         {adopt && <button type="button" className="btn-primary small" onClick={adopt}>预览交办</button>}

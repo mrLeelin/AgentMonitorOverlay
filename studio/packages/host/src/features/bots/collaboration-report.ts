@@ -11,26 +11,9 @@ export type CollaborationReportHost = FeatureHost<"bots"|"orchestration"|"taskPl
   collaborationChain(taskId:string): ResponsibilityChain | undefined;
 };
 
-// This is a reminder only. In particular, a mention of an operation in free text is never a grant.
+// The authorized conversation can leave a question. A receipt never interprets the user's text.
 export function missingDetails(request:ReleaseRequest) {
-  if (!request.jobs?.some(job=>job.write)) return "";
-  const text=request.request;
-  const publish=/(?:[，,。\s]|然后|再|并|后|继续)(?:发版|公开发布|发布版本)(?!工具|脚本|流程|页面|问题|失败)/u.test(text);
-  const push=/(?:[，,。\s]|然后|再|并|后|继续|提交)推送(?!通知|消息|提醒)/u.test(text);
-  const commit=/(?:[，,。\s]|然后|再|并|后|继续)提交(?:代码|并?推送|[，,。\s]|$)/u.test(text);
-  if (!commit && !push && !publish) return "";
-  const missing:string[]=[];
-  if (!/[\w./-]+\.[a-zA-Z]\w*\b/u.test(text)) missing.push("允许提交的文件范围");
-  if (!commit) missing.push("是否允许提交");
-  if (publish && !push) missing.push("是否允许推送到同名分支");
-  if (publish) {
-    if (!/公开发布/u.test(text)) missing.push("是否允许公开发布");
-    if (!/Studio|Android/iu.test(text)) missing.push("发布产品");
-    if (!/\bv?\d+\.\d+\.\d+\b/u.test(text)) missing.push("版本号");
-    if (!/正式版|测试版/u.test(text)) missing.push("正式版或测试版");
-    if (!/发布说明[：:]\s*\S/u.test(text)) missing.push("公开发布说明");
-  }
-  return missing.length ? "请只补充"+missing.join("、")+"。":"请核对后续操作与实际交付范围是否一致。";
+  return request.jobs ? request.followUp ?? "" : "";
 }
 
 function delivery(result:TaskResult) {
@@ -186,7 +169,7 @@ export function reportCollaboration(host:CollaborationReportHost, run:Collaborat
     return send(["review",result.id],"协作待你验收 · "+delivery(result)+"。请打开主控任务「"+excerpt(root.title).slice(0,80)+"」验收或退回。"+followUp);
   }
   if (linked && result.state==="returned") {
-    send(["returned",result.id],"协作已退回 · "+excerpt(result.review??"")+"。主控重新交付后会再次提醒。");
+    send(["returned",result.id],(result.chatRevision?"已提出修改 · ":"协作已退回 · ")+excerpt(result.review??"")+"。主控重新交付后会再次提醒。");
   } else {
     send(stages,"主控已验收全部协作步骤 · "+accepted.length+" 项。"+(followUp||"等待主控提交最终交付。"));
   }

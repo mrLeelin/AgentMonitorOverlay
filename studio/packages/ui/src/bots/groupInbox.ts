@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import type { BotGroup, BotGroupPost } from "@amo-studio/protocol";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { BotGroup, BotGroupPost, ResponsibilityRoutes } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { sharedLive } from "../host/shared.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { useStoredIds } from "../lib/storedIds.js";
+import { markSeen as markDeliveriesSeen, useSeenDeliveries } from "../task/deliverySeen.js";
 
 type GroupActivity = BotGroup & { latestMessageAt?: string };
 const useActivity = sharedLive<GroupActivity[]>(link => ({
@@ -11,6 +12,28 @@ const useActivity = sharedLive<GroupActivity[]>(link => ({
   reloadDelay: 100,
   reloadOn: e => e.type === "bot-group-posts.changed" || e.type === "bot-groups.changed" || e.type === "data.purged",
 }));
+
+type Delivery = ResponsibilityRoutes["GET /api/responsibility/delivered"]["res"][number];
+const useDelivered = sharedLive<Delivery[]>(link => ({
+  load: () => call(link, "GET /api/responsibility/delivered"),
+  reloadDelay: 200,
+  reloadOn: e => e.type === "bots.changed" || e.type === "bot-groups.changed" || e.type === "data.purged" ||
+    e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "topic.upserted" || e.type === "task.upserted",
+}));
+
+/** Feed the existing chat dots. Historical work stays available in the inbox without relighting the whole directory. */
+function startDeliveryNotices() {
+  const key = "amo.delivery.noticesSince";
+  const saved = readStoredJson(key);
+  if (typeof saved === "string") return saved;
+  const since = new Date().toISOString();
+  writeStoredJson(key, since);
+  return since;
+}
+
+export function unreadDeliveries(rows: readonly Delivery[], seen: ReadonlySet<string>, since: string) {
+  return rows.filter(row => row.createdAt > since && !seen.has(row.resultId)).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+}
 
 const SEEN = "amo.botGroups.seen";
 const CHANGED = "amo:group-seen";
@@ -68,6 +91,15 @@ export function useReadGroup(id: string, posts: readonly BotGroupPost[] | null) 
 
 export function useGroupInbox(link: HostLink) {
   const groups = useActivity(link) ?? [];
+  const [since] = useState(startDeliveryNotices);
+  const delivered = useDelivered(link);
+  const read = useSeenDeliveries();
+  const deliveries = useMemo(() => unreadDeliveries(delivered ?? [], read, since), [delivered, read, since]);
+  const botDeliveries = deliveries.filter(r => r.kind === "bot");
+  // A deliberate "mark read" applies to exactly these versions. Navigation alone never does.
+  function markDeliveries(kind: Delivery["kind"], id: string) {
+    markDeliveriesSeen(...deliveries.filter(r => r.kind === kind && r.id === id).map(r => r.resultId));
+  }
   const manual = useStoredIds("amo.bots.unread");
   const [seen, setSeen] = useState(readSeen);
   useEffect(() => {
@@ -80,13 +112,17 @@ export function useGroupInbox(link: HostLink) {
       window.removeEventListener(CHANGED, refresh);
     };
   }, []);
-  const unread = groups.filter(g => manual.has("group:" + g.id) || (g.latestMessageAt ?? "") > (seen.groups[g.id] ?? seen.since))
-    .sort((a, b) => (b.latestMessageAt ?? "").localeCompare(a.latestMessageAt ?? ""));
+  const unread = groups.flatMap(g => {
+    const deliveryAt = deliveries.find(r => r.kind === "group" && r.id === g.id)?.createdAt;
+    const messageAt = g.latestMessageAt ?? "";
+    if (!deliveryAt && !manual.has("group:" + g.id) && messageAt <= (seen.groups[g.id] ?? seen.since)) return [];
+    return [{...g, deliveryAt, activityAt: deliveryAt && deliveryAt > messageAt ? deliveryAt : messageAt}];
+  }).sort((a, b) => b.activityAt.localeCompare(a.activityAt));
   function clear(group: GroupActivity) {
     if (group.latestMessageAt) markSeen(group.id, group.latestMessageAt);
     if (manual.has("group:" + group.id)) manual.toggle("group:" + group.id);
   }
-  return { groups, unread, manual, clear };
+  return { groups, unread, manual, clear, botDeliveries, markDeliveries };
 }
 
 // Reuse the shell's show-only command. The workbench owns navigation, including closing any open dialog.

@@ -26,7 +26,8 @@ function tools(host:HostService, sessionId:string) {
     const result = await list.find(t=>t.name===name)!.run(args);
     return result.isError ? undefined : JSON.parse(result.content[0]!.text);
   };
-  return {search:(query:string,notesOffset?:number)=>call("memory_search",{query,notesOffset}),read:(id:string)=>call("memory_read",{id})};
+  return {search:(query:string,notesOffset?:number)=>call("memory_search",{query,notesOffset}),
+    recent:(workspaceId?:string)=>call("memory_search",{recent:true,workspaceId}),read:(id:string)=>call("memory_read",{id})};
 }
 
 function setup() {
@@ -87,11 +88,26 @@ it("scopes active and automatic recall to the same project, and rechecks permiss
   const {hits} = await client.search("蓝宝石");
   expect(hits.map((r:{source:string})=>r.source).sort()).toEqual(["工程笔记","群聊摘录"].sort());
   expect((await client.search("Server 孔雀石")).hits).toEqual([]);
+  expect(await client.recent(other.id)).toBeUndefined();
+  expect((await client.recent(project.id)).hits[0].source).toBe("群聊摘录");
   expect((await client.read(hits[0].id)).text).toContain("蓝宝石");
   setWorkspaceAllowedBots(store,project.id,[a.id]);
   for (const hit of hits) expect(await client.read(hit.id)).toBeUndefined();
   expect(await client.search("蓝宝石")).toBeUndefined();
   expect(await ask(b.id,"蓝宝石")).not.toContain(heading);
+});
+
+it("refuses a fresh personal memory even with a live tool when its project access was revoked",async()=>{
+  const {host,store,a,b,project}=setup();
+  const home=await host.bots.home(b.id);
+  const evidence="以后给我标出步骤";
+  await host.sessions.sendMessage(home.id,evidence+" [[slow]]",[],[],{fromPerson:true,desktopInput:true});
+  await vi.waitFor(()=>expect(store.getSession(home.id)?.status).toBe("running"));
+  const tool=amoToolsFor(host,{sessionId:home.id}).find(t=>t.name==="memory_save")!;
+  setWorkspaceAllowedBots(store,project.id,[a.id]);
+  expect((await tool.run({note:evidence,evidence})).isError).toBe(true);
+  expect(host.bots.bot(b.id).memory).not.toContain(evidence);
+  await host.sessions.interrupt(home.id);
 });
 
 it("retrieves omitted engineering notes in a participating task without exposing private memories or search tools",async()=>{
@@ -198,7 +214,7 @@ it("preserves only the member's excerpts when reopening isolated data after disb
   const servers = new FakeServers(profiles);
   const restarted = new HostService(reopened,new CodexRuntime({store:reopened,servers,profiles}),profiles,{commonDir:join(root,"common")});
   try {
-    expect(recallDiscussion(reopened,restarted.bots.bot(a.id),question)).toContain("星光效果");
+    expect(recallDiscussion(reopened,restarted.bots.bot(a.id))).toContain("星光效果");
     await restarted.bots.remove(a.id);
     expect(reopened.getKv("bots.recentDiscussion:"+a.id)).toBeUndefined();
   } finally {
@@ -219,7 +235,10 @@ it("does not turn a temporary invitation into personal history", async () => {
     scope: { workspaceId: project.id, invite: { postId: "source", botIds: [guest.id] } } });
   await finish("guest");
   expect(await ask(guest.id)).not.toMatch(/近期经历|海棠色|落叶动画|延迟转场/);
-  expect(await ask(a.id)).toContain("海棠色");
+  await ask(a.id);
+  const member = tools(host,(await host.bots.home(a.id)).id);
+  expect(JSON.stringify(await member.recent())).toContain("海棠色");
+  expect((await tools(host,(await host.bots.home(guest.id)).id).recent()).hits).toHaveLength(0);
 });
 
 it("retains a correction only once across replay and bounds the recall block independently of the persona", async () => {
@@ -255,7 +274,13 @@ it("recalls an ordinary group in a real mock home turn, without replaying the gr
     const turn = servers.fakes.get("mock")!.calls.filter(c=>c.method==="turn/start").at(-1)!.params as {input:{text?:string}[]};
     return turn.input.map(item=>item.text).join("\n");
   };
-  expect(await sent("刚才群里我说的是什么？")).toContain(subject);
+  // A question alone does not select a room or a private memory. The model can ask for recent evidence.
+  expect(await sent("刚才群里我说的是什么？")).not.toContain(subject);
+  const reads = tools(host,home.id);
+  const hit = (await reads.recent()).hits[0];
+  expect((await reads.read(hit.id)).text).toContain(subject);
+  expect(await sent("蓝色灯笼是哪里用的？")).toContain(subject);
+  expect(await reads.read(hit.id)).toBeUndefined();
   expect(await sent("帮我看看今天的日历")).not.toMatch(/近期经历|蓝色灯笼/);
   expect(host.bots.bot(a.id).memory).toBe("私人偏好");
 },15_000);
@@ -268,7 +293,7 @@ it("bounds 100 long topics locally and selects at most one relevant topic withou
       text:(i===97?"护盾配色":"布局编号")+i+"背景".repeat(9000)+"。末尾要求保留。"};
     for(let j=0;j<6;j++) rememberDiscussion(store,group.id,topic,[a.id],{id:"answer-"+j,name:"成员"+j,text:"建议"+j+"。".repeat(3000),at:topic.createdAt});
   }
-  const latest = recallDiscussion(store,a,"刚才群里聊了什么？")!;
+  const latest = recallDiscussion(store,a)!;
   expect(latest).toContain("布局编号99");
   expect(latest).toContain("末尾要求保留");
   expect(latest.length).toBeLessThanOrEqual(1000);
@@ -305,7 +330,7 @@ it("resolves a named late speaker across rooms and distinguishes short follow-up
   rememberDiscussion(store,group.id,{...topic,id:"private",text:"不要记住这次讨论。"},[a.id],{...opinion,text:"不应出现在回忆中。"});
   expect(recallDiscussion(store,a,question)).toContain("回归需要覆盖切后台");
   expect(recallDiscussion(store,a,"刚才群里美术说了什么？")).toContain("建议使用暗色");
-  expect(recallDiscussion(store,a,"刚才群里说了什么？")).toContain("回归需要覆盖切后台");
+  expect(recallDiscussion(store,a)).toContain("回归需要覆盖切后台");
   expect(store.getKv("bots.recentDiscussion:"+a.id)?.value).not.toContain("不应出现在回忆中");
 });
 

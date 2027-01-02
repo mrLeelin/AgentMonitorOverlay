@@ -1,4 +1,4 @@
-import { acceptsBotMessages, groupProjectNames, isCommon, latestGroupTopic, projectWorkspaces, type BotGroupPost, type GroupPostInput, type StateSnapshot } from "@amo-studio/protocol";
+import { acceptsBotMessages, isCommon, latestGroupTopic, projectWorkspaces, type BotGroupPost, type GroupPostInput, type StateSnapshot } from "@amo-studio/protocol";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import type { StudioBot, GroupPolicy, GroupProject } from "@amo-studio/protocol";
@@ -8,36 +8,19 @@ import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import { replaceResources, resourceMessage } from "../attach/inlineResources.js";
 import { useAttachments } from "../attach/useAttachments.js";
 import { MentionList } from "../attach/useMentions.js";
+import { moveMentions } from "../attach/mentions.js";
 import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
 import { useBotComposerReferences } from "./useBotComposerReferences.js";
 import { useBotGroups } from "./roster.js";
 import { groupInvitation, invitationOptions, teamOptions } from "./groupInvitations.js";
-import { mentionSpans } from "../attach/mentions.js";
 import { IconArrowUp, IconCheck, IconChevronDown, IconPeople } from "../chat/icons.js";
 import { chatEnterAction, ENTER_MODES, NEWLINE_SHORTCUTS, sendChord, useEnterMode, useNewlineShortcut } from "../chat/inputPrefs.js";
 import type { HostLink } from "../host/client.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { BotAvatar } from "./BotAvatar.js";
-import { canDiscuss, coordinationLabels, EVERYONE, groupMentionNames, groupReplyRoute, projectAllows, type GroupChoice, type GroupReplyChoice } from "./groupRouting.js";
+import { canDiscuss, coordinationLabels, EVERYONE, groupMentionNames, groupProjectRoute, groupReplyRoute, projectAllows, retainedAddress, type GroupChoice, type GroupReplyChoice } from "./groupRouting.js";
 import "./groupCoordination.css";
-
-// Never send one project's instructions to another. Only split unambiguous, named lines of the same user message.
-function splitProjects(text:string,projects:GroupProject[]){
-  const lines=text.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
-  if(lines.length<2||lines.length>6)return;
-  const entries:{project:GroupProject;text:string}[]=[];
-  for(const line of lines){
-    const pair=/^([^:：]+)[:：]\s*(.+)$/u.exec(line);
-    if(!pair)return;
-    const selected=projects.filter(p=>p.name.toLowerCase()===pair[1]!.trim().toLowerCase());
-    const body = replaceResources(pair[2]!, () => " ").toLowerCase();
-    if(selected.length!==1||entries.some(e=>e.project.id===selected[0]!.id)||
-       projects.some(p=>p.id!==selected[0]!.id&&body.includes(p.name.toLowerCase())))return;
-    entries.push({project:selected[0]!,text:pair[2]!.trim()});
-  }
-  return entries;
-}
 
 type Attempt = { key: string; id: string };
 
@@ -85,10 +68,12 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
 }) {
   const draftKey = `amo.botGroup.draft.${groupId}`;
   const contextKey = draftKey + ".context";
+  const rosterKey = draftKey + ".roster";
   const continuationKey = draftKey + ".discussion";
   const attemptKey = `amo.botGroup.send.${groupId}`;
   const [text, setText] = useState(() => readStored(draftKey) ?? "");
   const [draftContext, bindDraft] = useState(() => readStored(contextKey));
+  const [draftRoster, bindRoster] = useState(() => readStored(rosterKey));
   // A previous default owner was also stored as an explicit choice. Do not pin new discussions to that cache.
   const [mode, setMode] = useState<GroupReplyChoice>("auto");
   const [method, setMethod] = useState<GroupChoice>("auto");
@@ -104,12 +89,11 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
   const [dragging, setDragging] = useState(false);
   const attach = useAttachments(link, { text, insert: tokens => input.current?.insert(tokens) });
   // A filename in a draft token must never select a project or a recipient.
-  const prose = replaceResources(text, () => " ");
+  const prose = replaceResources(text, () => " \ufffc ");
   const otherTeams = useBotGroups(link).filter(team => team.id !== groupId);
   const guests = bots.filter(bot => !members.some(member => member.id === bot.id) && bot.name.normalize("NFKC").toLowerCase() !== EVERYONE);
-  const projectText = mentionSpans(prose, [...otherTeams.map(team => "团队·" + team.name), ...bots.map(bot => bot.name)])
-    .map(part => part.mention ? " " : part.text).join("");
   const enabled = members.filter((bot) => acceptsBotMessages(bot));
+  const roster = JSON.stringify(enabled.map(bot=>[bot.id,bot.name]).sort());
   useEffect(() => {
     setMode("auto");
     setMethod("auto");
@@ -118,45 +102,33 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
   }, [ownerId, groupId, !!policy]);
   const topic = latestGroupTopic(posts ?? []);
   const ordinaryThread = !policy && !explicitAuto && !topic?.scope && !topic?.coordination && topic?.replies.some(r=>!!r.sessionId);
-  const { named, canOrganize, organize, plan, choice, targets, missing } = groupReplyRoute(prose, members, { project: !!policy, workEnabled, profiles, ownerId, mode, method, ordinaryThread });
-  const selected = enabled.find((bot) => choice === `bot:${bot.id}`);
-  const selectedIsOwner = !!selected && selected.id === ownerId;
-  const choiceLabel = choice === "auto" ? "自动组织" : choice === "all" ? "所有 Bots" : selected?.name ?? "仅在被提及时";
-  const chair = targets.includes(ownerId ?? "") ? ownerId : targets[0];
   const continuing = continuation !== null;
-  const names = policy && !continuing && !/^通用讨论\s*[：:]/u.test(text.trim()) ? groupProjectNames(projectText,projects) : [];
-  const batch = names.length > 1 ? splitProjects(text,projects) : undefined;
   const context = JSON.stringify([policy?.mode, policy?.workspaceId, topic?.id]);
-  const general = /^通用讨论\s*[：:]/u.test(text.trim());
   const previousProject = policy && topic?.coordination && topic.coordination.defaultWorkspaceId === (policy.workspaceId ?? null) &&
     !topic.scope?.batch && !topic.scope?.invite && !topic.coordination.stopped && !topic.coordination.issue
     ? topic.scope?.workspaceId : undefined;
-  const workspaceId = continuing ? continuation || undefined : general || batch ? undefined : names[0]?.id ?? previousProject ?? policy?.workspaceId;
-  const project=projects.find(p=>p.id===workspaceId);
-  const projectIssue = !policy ? (continuing ? "本群已切换为普通群聊，请清空原讨论草稿后重新输入。" : "") : !workEnabled ? "群聊交办已关闭，请在设置中恢复或切换到普通群聊。" : loading ? "正在核对项目…" :
-    names.length>1 && !batch ? "识别到多个项目。分开讨论请每行写「项目名：内容」，开工请一次只交办一个项目。" :
-    !posts ? "正在读取群消息…" : text.trim() && draftContext !== context ? "本条草稿的讨论或开工规则已变化，请核对并编辑消息后再发。" : workspaceId&&!project ? "本次项目不可用，请在消息中写明项目名。" : "";
-  const participants = plan || policy ? enabled.filter(b => targets.includes(b.id)) : [];
-  const scopes = batch ? batch.map(item => item.project) : project ? [project] : [];
-  const localIssue = projectIssue || (!plan && !policy ? "" : missing ? "有被提及的成员已暂停或关闭消息，请检查提及名单。" :
-    batch && named.length ? "跨项目点名请分开发送，以免把消息发给其他项目的成员。" :
-    !targets.length && !organize ? "请指定至少 1 位可用成员。" : targets.length > 6 ? "一次讨论最多指定 6 位可用成员。" :
-    project && participants.some(b => !projectAllows(b, project)) ? "有成员没有本次项目权限，请检查提及名单。" :
-    !named.length && scopes.some(p => !enabled.some(b => projectAllows(b, p) && canDiscuss(b, profiles))) ? "没有可在本次项目讨论的成员，请检查成员权限和渠道。" :
-    participants.some(b => b.preferences?.allowPeerCollaboration === false || b.preferences?.allowGroupAsk === false) ? "有成员关闭了主动协作或群内提问，请检查成员设置。" :
-    participants.some(b => !canDiscuss(b, profiles)) ? "有成员的渠道不支持独立文本讨论，请检查渠道设置。" : "");
   const sendLabel = "发送团队消息";
   const [enterMode] = useEnterMode();
   const [newline] = useNewlineShortcut();
 
+  function rememberRoster(value: string | null) {
+    if (draftRoster === value) return;
+    bindRoster(value);
+    writeStored(rosterKey, value);
+  }
+
   function draft(value: string) {
-    prunePicks(value);
+    const retained = picks.size ? retainedAddress(text, value) : undefined;
+    prunePicks(value, retained);
     setError("");
     if (!value.trim()) {
       setContinuation(null);
       writeStored(continuationKey,null);
     }
     const bound = value ? context : null;
+    // 选择全体后即固定名单。编辑正文不能把新入群的人自动加进来。
+    const keepAll = all && (choice === "all" || retained?.(EVERYONE));
+    if (!keepAll || !draftRoster || !value) rememberRoster(value ? roster : null);
     bindDraft(bound);
     writeStored(contextKey, bound);
     setText(value);
@@ -164,18 +136,22 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
   }
 
   function choose(value: GroupReplyChoice) {
+    if (value === "all") rememberRoster(roster);
     setMode(value);
     setExplicitAuto(value==="auto");
     if (value === "auto") setMethod("auto");
   }
 
   const mentionable = enabled.filter((bot) => bot.name.normalize("NFKC").toLowerCase() !== EVERYONE);
-  const referenced = policy ? [] : groupProjectNames(projectText, projectWorkspaces(workspaces));
-  const fileWorkspace = workspaceId ?? (referenced.length === 1 ? referenced[0]?.id : undefined) ?? workspaces.find(isCommon)?.id ?? null;
-  const invitations = workEnabled ? { guests: invitationOptions(guests, otherTeams, profiles, project), teams: teamOptions(bots, otherTeams) } : undefined;
-  const { mentions, references, dialogs, picks, prunePicks } = useBotComposerReferences({
-    invitations,
-    field: input, picksKey: draftKey + ".mentions", state, workspaceId: fileWorkspace, attach,
+  const { mentions, references, dialogs, picks, prunePicks, scope: draftScope } = useBotComposerReferences({
+    field: input, picksKey: draftKey + ".mentions", state, workspaceId: workspaces.find(isCommon)?.id ?? null, attach,
+    scopeForPicks: picks => {
+      const available = policy ? projects : projectWorkspaces(workspaces);
+      const route = groupProjectRoute(text, available, picks, { policy, continuation, previousProject });
+      const project = available.find(p => p.id === route.workspaceId);
+      const invitations = workEnabled && !route.batch ? { guests: invitationOptions(guests, otherTeams, profiles, project), teams: teamOptions(bots, otherTeams) } : undefined;
+      return { ...route, project, invitations };
+    },
     referenceName: ({ kind, name: title }) => {
       // A session title can start with the first message followed by a truncated reference block.
       const name = title.trim().split(/\r?\n/u, 1)[0]!.trim();
@@ -187,9 +163,32 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
   });
   const slash = useSlashCommands({ link, session: null, text, setText: draft, actions: mentions.actions,
     onComplete: caret => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
-  const invited = groupInvitation(prose, picks, members, bots, otherTeams, profiles, project);
-  const issue = !invited ? localIssue : projectIssue || invited.issue ||
-    (!workEnabled ? "临时讨论已关闭，请在设置中开启群聊交办。" : batch ? "跨团队邀请请一次讨论一个项目。" : "");
+  const { project, batch, invitations, issue: referenceIssue, workspaceId: referencedId } = draftScope!;
+  const { named, canOrganize, organize, plan, choice, targets, missing, unpickedEveryone } = groupReplyRoute(prose, members,
+    { project: !!policy, workEnabled, profiles, ownerId, mode, method, ordinaryThread, picks });
+  const selected = enabled.find(bot => choice === `bot:${bot.id}`);
+  const selectedIsOwner = !!selected && selected.id === ownerId;
+  const choiceLabel = choice === "auto" ? "自动组织" : choice === "all" ? "所有 Bots" : selected?.name ?? "仅在被提及时";
+  const chair = targets.includes(ownerId ?? "") ? ownerId : targets[0];
+  const all = named.includes(EVERYONE) || choice === "all" && !named.length;
+  const workspaceId = policy ? referencedId : undefined;
+  const projectIssue = !policy ? (continuing ? "本群已切换为普通群聊，请清空原讨论草稿后重新输入。" : "") : !workEnabled ? "群聊交办已关闭，请在设置中恢复或切换到普通群聊。" : loading ? "正在核对项目…" :
+    !posts ? "正在读取群消息…" : text.trim() && draftContext !== context ? "本条草稿的讨论或开工规则已变化，请核对并编辑消息后再发。" : workspaceId&&!project ? "本次项目不可用，请用 @ 重新选择项目。" : "";
+  const participants = enabled.filter(b => targets.includes(b.id));
+  const scopes = batch ? batch.map(item => item.project) : project ? [project] : [];
+  const invitation = groupInvitation(prose, picks, members, bots, otherTeams, profiles, project);
+  const invited = batch ? undefined : invitation;
+  const rosterChanged = draftRoster && draftRoster !== roster && (all || named.length || prose.trimStart().startsWith("@"));
+  const rosterIssue = rosterChanged ? all ? "本群收件人已变化，请重新选择全体成员。" : "本群收件人已变化，请核对名单并编辑消息后再发。" : "";
+  const issue = projectIssue || referenceIssue || invited?.issue || rosterIssue ||
+    (batch && (named.length || invitation) ? "跨项目点名请分开发送，以免把消息发给其他项目的成员。" :
+    invited ? (!workEnabled ? "临时讨论已关闭，请在设置中开启群聊交办。" : "") :
+    missing ? "收件人已暂停或关闭消息，请检查名单。" :
+    project && participants.some(b => !projectAllows(b, project)) ? "有成员没有本次项目权限，请检查提及名单。" :
+    !plan && !policy ? "" : !targets.length && !organize ? "请指定至少 1 位可用成员。" : targets.length > 6 ? "一次讨论最多指定 6 位可用成员。" :
+    !named.length && scopes.some(p => !enabled.some(b => projectAllows(b, p) && canDiscuss(b, profiles))) ? "没有可在本次项目讨论的成员，请检查成员权限和渠道。" :
+    participants.some(b => b.preferences?.allowPeerCollaboration === false || b.preferences?.allowGroupAsk === false) ? "有成员关闭了主动协作或群内提问，请检查成员设置。" :
+    participants.some(b => !canDiscuss(b, profiles)) ? "有成员的渠道不支持独立文本讨论，请检查渠道设置。" : "");
   const blocked = sending || !!issue || !text.trim() || attach.uploading || attach.failed;
 
   function insertMention(name: string) {
@@ -198,15 +197,21 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
     const at = field.selectionStart;
     const space = at > 0 && !/\s/u.test(field.value[at - 1]!) ? " " : "";
     field.focus();
-    field.insert(`${space}@${name}${name ? " " : ""}`);
+    const inserted = `${space}@${name}${name ? " " : ""}`;
+    const offsets = moveMentions(mentions.offsets, at, field.selectionEnd, inserted.length);
+    field.insert(inserted);
     mentions.track(field);
+    return { at: at + space.length, text: field.value, offsets };
   }
 
   useImperativeHandle(ref, () => ({ replyTo(bot) {
     if (acceptsBotMessages(bot)) {
       if (!policy) choose(`bot:${bot.id}`);
       if (bot.name.normalize("NFKC").toLowerCase() === EVERYONE) input.current?.focus();
-      else { insertMention(bot.name); mentions.dropBot?.pick(bot.id, bot.name); }
+      else {
+        const inserted = insertMention(bot.name);
+        if (inserted) mentions.dropBot?.pick(bot.id, bot.name, inserted);
+      }
     }
   }, continueDiscussion(summary, ids, workspaceId) {
     if (sending || text.trim()) { setError("请先处理当前草稿，再继续讨论。"); input.current?.focus(); return; }
@@ -237,7 +242,7 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
     if (messages.some(message => message.text.length > 20_000)) { setError("消息和引用合计超过 20000 字，请精简后再发。"); return; }
     const targetIds = invited?.invite.botIds ?? targets;
     const coordination = invited ? { mode: "discuss" as const, hostId: targetIds[0]! }
-      : !organize && plan && chair ? { mode: plan, hostId: chair, automatic: method === "auto" } : undefined;
+      : plan && chair ? { mode: plan, hostId: chair } : undefined;
     const scope = invited ? { workspaceId, invite: invited.invite } : policy ? { workspaceId } : undefined;
     const natural = !invited && policy && !continuing && workspaceId && !batch ? {mode:policy.mode, topicId:topic?.id ?? null, defaultWorkspaceId:policy.workspaceId ?? null,
       ...(policy.mode==="direct" ? {autoDispatch:true as const} : {})} : undefined;
@@ -279,28 +284,32 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
       onDragOver={event => { if (!sending && attach.onDragOver(event)) setDragging(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
       onDrop={event => { setDragging(false); if (!sending && !event.defaultPrevented) attach.onDrop(event); }}>
-      {(policy || continuing || invited) && text.trim() && issue && <div className="gp-send-info" role="alert">{issue}</div>}
+      {text.trim() && issue && <div className="gp-send-info" role="alert">{issue}</div>}
       {invited && !issue && <div className="gc-intent" role="status" aria-label="本次邀请">
         <strong>临时邀请 · {invited.people.length} 人</strong>
         {invited.people.map(bot => <span key={bot.id}><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={17} />{bot.name}</span>)}
         <span>仅分享本条消息和附件，讨论后结束</span>
       </div>}
-      {!invited && !policy && organize && text.trim() && <div className="gc-intent" role="status">按需邀请成员 · 发送仅讨论</div>}
-      {!invited && !policy && !organize && plan && <div className="gc-intent" role="status">
-        <strong>{method === "auto" ? "自动 · " : ""}{coordinationLabels[plan]}</strong>
-        {issue ? <span className="form-error">{issue}</span> : <>
-          <span>{targets.length} 人参与 · 最多 {targets.length + (targets.length > 1 ? 2 : 1)} 次回复 · 确认前仅讨论</span>
-          {participants.map(b => <span key={b.id}><BotAvatar botId={b.id} avatar={b.avatar} name={b.name} size={17}/>{b.name}{b.id === chair && "汇总"}</span>)}
-        </>}
+      {!issue && !invited && !plan && text.trim() && (all || !!named.length) && <div className="gc-intent" role="status" aria-label="本次收件人">
+        <strong>{all ? "发送给全体" : "本次点名"} · {participants.length} 人</strong>
+        {participants.slice(0,6).map(bot=><span key={bot.id}><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={17}/>{bot.name}</span>)}
+        {participants.length > 6 && <span>另有 {participants.length - 6} 人</span>}
       </div>}
-      <AttachmentInput ref={input} value={text} attach={attach} mentions={mentions.names} mentionKinds={mentions.kinds} disabled={sending}
+      {!issue && unpickedEveryone && !all && <div className="gc-intent" role="status">手写 @everyone 只作文字，通知全体请在「提及」中选择 everyone</div>}
+      {!issue && !unpickedEveryone && !invited && !policy && organize && text.trim() && <div className="gc-intent" role="status">按需邀请成员 · 发送仅讨论</div>}
+      {!issue && !invited && !policy && plan && <div className="gc-intent" role="status">
+        <strong>{coordinationLabels[plan]}</strong>
+        <span>{targets.length} 人参与 · 最多 {targets.length + (targets.length > 1 ? 2 : 1)} 次回复 · 确认前仅讨论</span>
+        {participants.map(b => <span key={b.id}><BotAvatar botId={b.id} avatar={b.avatar} name={b.name} size={17}/>{b.name}{b.id === chair && "汇总"}</span>)}
+      </div>}
+      <AttachmentInput ref={input} value={text} attach={attach} mentions={mentions.names} mentionKinds={mentions.kinds} mentionOffsets={mentions.offsets} disabled={sending}
         botMentions={bots.filter(bot => picks.get(bot.name)?.kind === "bot" && mentions.kinds[bot.name] === "bot").map(({ id, name, avatar }) => ({ id, name, avatar }))}
-        dropBot={{ bots: [...mentionable, ...invitations?.guests ?? []], pick: (id, name) => {
+        dropBot={{ bots: [...mentionable, ...invitations?.guests ?? []], pick: (id, name, insertion) => {
           if (!policy && mentionable.some(bot => bot.id === id)) choose(`bot:${id}`);
-          mentions.dropBot?.pick(id, name);
+          mentions.dropBot?.pick(id, name, insertion);
           mentions.track({ selectionStart: null });
         } }}
-        aria-label="团队消息" placeholder="给团队发消息，@ 成员或引用项目、任务，支持粘贴图片" rows={2} onChange={draft} onSelect={selection => { mentions.track(selection); slash.track(selection); }}
+        aria-label="团队消息" placeholder="给团队发消息，@ 成员或引用项目、任务，支持粘贴图片" rows={2} onChange={mentions.change} onSelect={selection => { mentions.track(selection); slash.track(selection); }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || slash.onKeyDown(event) || mentions.onKeyDown(event)) return;
           if (references.find && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p") {
@@ -318,7 +327,7 @@ export function BotGroupComposer({ ref, link, groupId, members, bots, ownerId, o
         <ComposerAddMenu attach={attach} fileInputId="bot-group-attach-input" disabled={sending} references={references} attachmentsOnly />
         {!invited && !policy && <button type="button" className="bot-group-reply-trigger" aria-label={`回复对象：${choiceLabel}`} aria-haspopup="menu" aria-expanded={!!menu} disabled={sending}
           onClick={(event) => { mentions.track({ selectionStart: null }); setMenu(menu ? undefined : event.currentTarget); }}>
-          {choice !== "auto" && <span>回复</span>}{selected && <BotAvatar botId={selected.id} name={selected.name} avatar={selected.avatar} size={17} />}<span className="bot-group-recipient">{choiceLabel}</span>{selectedIsOwner && <span className="bot-owner-badge">群主</span>}<IconChevronDown />
+          {choice !== "auto" && <span>{named.length ? "未点名时" : "回复"}</span>}{selected && <BotAvatar botId={selected.id} name={selected.name} avatar={selected.avatar} size={17} />}<span className="bot-group-recipient">{choiceLabel}</span>{selectedIsOwner && <span className="bot-owner-badge">群主</span>}<IconChevronDown />
         </button>}
         {!invited && !policy && workEnabled && <select className="gc-method" aria-label="本次协作方式" disabled={sending} value={method} onChange={e => setMethod(e.target.value as GroupChoice)}>
           <option value="auto">自动</option><option value="plain">普通消息</option>

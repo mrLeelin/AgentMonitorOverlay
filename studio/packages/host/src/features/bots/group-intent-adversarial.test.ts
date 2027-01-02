@@ -47,13 +47,13 @@ function team() {
 const approval = {action:"approve",changesAllowed:true,round:1};
 const discuss = {action:"discuss"};
 
-it("retains earlier chat without adding it to the numbered work authorization window",async()=>{
+it("retains earlier questions and answers in one consistently numbered conversation",async()=>{
   const {turn,model,draft}=team();
   await turn("a","先聊手牌，别动代码",discuss,"可以先聊出牌手感。");
   for(const id of ["b","c","d","e"]) await turn(id,"还有呢？",discuss,"接着聊。");
   const context=JSON.parse(model.mock.calls.at(-1)![0].text);
-  expect(context.更早对话).toEqual([{本人:"先聊手牌，别动代码",回复:"可以先聊出牌手感。"}]);
-  expect(context.上下文).toHaveLength(3);
+  expect(context.上下文[0]).toEqual({本人:"先聊手牌，别动代码",回复:"可以先聊出牌手感。"});
+  expect(context.上下文).toHaveLength(4);
   expect(draft()).toBeUndefined();
 });
 

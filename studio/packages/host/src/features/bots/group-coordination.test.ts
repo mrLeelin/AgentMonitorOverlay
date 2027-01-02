@@ -75,8 +75,8 @@ function projectGroup() {
   const message = (id:string, text:string, topicId:string|null = null) => ({
     id, text, organize:"discuss", targetIds:[], natural:{mode:"direct",topicId}, scope:{workspaceId:project.id},
   });
-  const send = async (id:string, text:string, topicId:string|null = null) => {
-    await host.bots.post(group.id,message(id,text,topicId));
+  const send = async (id:string, text:string, topicId:string|null = null, targetIds:string[] = []) => {
+    await host.bots.post(group.id,{...message(id,text,topicId),targetIds});
     const result = () => posts().find(p=>p.rootPostId===id && p.coordination?.stage==="summary")?.replies[0]?.result;
     await vi.waitFor(()=>expect(result()).toBeTruthy());
     return result()!;
@@ -98,17 +98,17 @@ it("answers casual project chat directly with its context, without inviting spec
 });
 
 it("answers a named read-only directory check from real paths and keeps the original scope through two natural follow-ups",async()=>{
-  const {host,runtime,store,group,posts,project,file,message,send} = projectGroup();
+  const {host,runtime,store,group,posts,project,file,message,send,a} = projectGroup();
   const before = readdirSync(project.path,{recursive:true});
   const model = vi.spyOn(runtime,"replyOnly").mockImplementation(async ({text})=>{
     const input = JSON.parse(text);
     if (input.意图判断) return '{"action":"directories","depth":2}';
     return JSON.stringify([{index:input.实际目录.indexOf("Assets/SceneShelf")+1,purpose:"可能存放场景"}]);
   });
-  const original = "小夏，帮我检查一下当前项目的目录结构，简单介绍一下主要目录分别是做什么的。只读查看，不修改任何文件，300字以内。";
+  const original = "@小夏 帮我检查一下当前项目的目录结构，简单介绍一下主要目录分别是做什么的。只读查看，不修改任何文件，300字以内。";
   const follow = "直接看就行。";
   const last = "确认，按原来的要求，只查看目录结构。";
-  const first = await send("one",original);
+  const first = await send("one",original,null,[a.id]);
   expect(first).toContain("Assets/SceneShelf");
   expect(first).toContain("可能存放场景");
   expect(first.length).toBeLessThanOrEqual(300);
@@ -338,7 +338,7 @@ it("uses the real former speakers and an older directory record without rescanni
   model.mockImplementation(async({text})=>{
     const req=JSON.parse(text);
     if (req.意图判断) return panel("previous",true);
-    if (req.已有意见.length) return '{"summary":"小绘选择了不存在的目录。"}';
+    if (req.已有意见.length) return '{"summary":"小绘选择了不存在的目录。","speakers":[{"name":"小绘","text":"选择另一个目录"}]}';
     return req.成员+"选择 SceneShelf";
   });
   const result=await send("again","小夏，请刚才三位成员结合之前的目录继续讨论，只讨论。","named");
@@ -353,6 +353,10 @@ it("uses the real former speakers and an older directory record without rescanni
     expect(req.上下文.at(-1).本人).toContain("入门方法");
     expect(req.上下文.at(-1).回复).toBeTruthy();
   }
+  const instructions=model.mock.calls.at(-1)![0].instructions;
+  expect(instructions).toContain("只用本轮成员明确表达的内容");
+  expect(instructions).toContain("不要代写成员发言");
+  expect(calls.at(-1).已有意见).toEqual(["测试","小绘","小策"].map(name=>({name,text:name+"选择 SceneShelf"})));
   expect(result).not.toContain("不存在");
   expect(result).toContain("原文");
   expect(posts()[1]?.replies.map(r=>r.result)).toEqual(["测试选择 SceneShelf","小绘选择 SceneShelf","小策选择 SceneShelf"]);
@@ -399,8 +403,9 @@ it("rejects unrequested speakers, duplicate roles, stale roster numbers and synt
   for (const ids of [[2],[2,3,4],[2,2,3],[2,3,1],[2,3,9]]) expect(select(ids)).toBeUndefined();
   expect(panelMembers({chair:4,speakers:[2,3]},team,[b.id,c.id],a.id,[])).toBeUndefined();
   expect(panelMembers({chair:1,speakers:"previous"},team,[],a.id,[])).toBeUndefined();
-  for (const raw of ["小绘：虚构意见", '{"summary":"小绘建议改造"}', '{"summary":"各自阅读","speakers":["冒名"]}'])
-    expect(panelSummary(raw,team)).toContain("请查看讨论过程中的原文");
+  for (const raw of ["小绘：虚构意见", '{"summary":"各自阅读","speakers":["冒名"]}'])
+    expect(panelSummary(raw)).toContain("请查看讨论过程中的原文");
+  expect(panelSummary('{"summary":"需要核对策划文档的日期。"}')).toContain("需要核对策划文档的日期");
 });
 
 it("does not reuse a directory list across projects, guest invitations, batch messages or a stopped observation",async()=>{
@@ -456,22 +461,42 @@ it("addresses only one disagreement to one invited speaker and caps the discussi
   expect(posts()[0]?.replies[0]?.botId).toBe(a.id);
 });
 
-it("skips acknowledgements, routes names directly and falls back temporarily if the owner opts out", async () => {
+it("leaves thanks and bare names to the chair, honors an explicit recipient and temporarily replaces an unavailable owner", async () => {
   const { host, runtime, group, input, a, b, posts } = setup();
-  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValue("直接回答");
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce("不客气！").mockResolvedValue("直接回答");
   await host.bots.post(group.id, {...automatic, text:"好的，谢谢！"});
-  expect(model).not.toHaveBeenCalled();
-  expect(posts()[0]?.targetIds).toEqual([]);
+  await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("不客气！"));
+  expect(posts()[1]?.targetIds).toEqual([a.id]);
   await host.bots.post(group.id, {...automatic,id:"one",text:"@测试 怎么测？",targetIds:[b.id]});
+  await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("直接回答"));
+  expect(posts()[1]?.coordination).toMatchObject({directReply:true,hostId:b.id});
   await host.bots.post(group.id, {...automatic,id:"two",text:"测试，这里怎么测？"});
-  await vi.waitFor(() => expect(posts().filter(p=>p.coordination?.stage==="summary" && p.replies[0]?.result)).toHaveLength(2));
+  await vi.waitFor(() => expect(posts().filter(p=>p.coordination?.stage==="summary" && p.replies[0]?.result)).toHaveLength(3));
+  expect(posts()[1]?.coordination?.directReply).toBeUndefined();
+  expect(posts()[1]?.targetIds).toEqual([a.id]);
+  expect(JSON.parse(model.mock.calls[2]![0].text).上下文.at(-1)).toEqual({本人:"@测试 怎么测？",回复:"直接回答"});
   host.bots.save({...input,enabled:false},a.id);
   await host.bots.post(group.id, {...automatic,id:"three"});
   await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("直接回答"));
   expect(posts()[1]?.coordination).toMatchObject({acting:true,hostId:b.id});
   expect(host.bots.group(group.id).ownerId).toBe(a.id);
-  await expect(host.bots.post(group.id, {...automatic,id:"disabled",text:"@设计 看看"})).rejects.toThrow("被提及");
-  expect(model.mock.calls.map(([args])=>JSON.parse(args.text).成员)).toEqual([b.name,b.name,b.name]);
+  await expect(host.bots.post(group.id, {...automatic,id:"disabled",text:"@设计 看看",targetIds:[a.id]})).rejects.toThrow("请核对成员");
+  await host.bots.post(group.id, {...automatic,id:"quoted",text:"@设计 看看"});
+  await vi.waitFor(()=>expect(posts().find(p=>p.rootPostId==="quoted")?.replies[0]?.result).toBe("直接回答"));
+  expect(posts().find(p=>p.id==="quoted")?.coordination).toMatchObject({acting:true,hostId:b.id});
+  expect(model.mock.calls.map(([args])=>JSON.parse(args.text).成员)).toEqual([a.name,b.name,a.name,b.name,b.name]);
+});
+
+it("only a model acknowledgement leaves project chat without a reply",async()=>{
+  const { runtime, host, group, posts, send, message } = projectGroup();
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("还有一处需要核对。")
+    .mockResolvedValueOnce('{"action":"acknowledge"}');
+  const text="好的，谢谢！";
+  expect(await send("reply",text)).toBe("还有一处需要核对。");
+  await host.bots.post(group.id,message("ack",text,"reply"));
+  await vi.waitFor(()=>expect(posts()[0]).toMatchObject({id:"ack",acknowledgement:true,targetIds:[],replies:[]}));
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(model.mock.calls[2]![0].text).上下文).toEqual([{本人:text,回复:"还有一处需要核对。"}]);
 });
 
 it("rejects invalid invitations, a revoked candidate and late routing after stop without waking anyone else", async () => {

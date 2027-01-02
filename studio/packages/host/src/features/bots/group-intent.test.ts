@@ -1,6 +1,13 @@
 import { expect, expectTypeOf, it } from "vitest";
-import { answerOnly, directoryReport, dispatchChoice, projectIntent } from "./group-intent.js";
-import { dispatchSource, personalRequest } from "../botdata/group-dispatch.js";
+import { directoryReport, projectIntent } from "./group-intent.js";
+import { citesRequest, dispatchSource, personalRequest } from "../botdata/group-dispatch.js";
+
+it("accepts a model-selected deliverable without enumerating products or requiring a verbatim step",()=>{
+  const source={action:"trial",round:4,title:"翻页的声音",request:"给一段五秒的翻页音频，等本人听过再接入。",member:2};
+  expect(projectIntent(JSON.stringify(source))).toMatchObject({...source,kind:"execute",changesAllowed:true});
+  for (const fields of [{round:0},{title:""},{request:""},{member:-1},{changesAllowed:false},{kind:"lead"},{command:"run"}])
+    expect(projectIntent(JSON.stringify({...source,...fields}))).toBeUndefined();
+});
 
 it("requires a usable id for every image before handing a group request to a worker",()=>{
   const collect=(...ids:(string|null)[])=>dispatchSource([{
@@ -8,7 +15,7 @@ it("requires a usable id for every image before handing a group request to a wor
     images:ids.map(id=>({id,path:"image.png"})),scope:{workspaceId:"game"},
     coordination:{rootId:"request",stage:"input",mode:"discuss",hostId:"chair",organized:true,rule:"direct",resolution:"dispatch"},
   }],{groupId:"room",postId:"request",workspaceId:"game",decision:{action:"assign",kind:"execute",changesAllowed:true},
-    check(){},select:async()=>1}).attachments;
+    check(){},memberId:"chair"}).attachments;
   expectTypeOf(collect()).toEqualTypeOf<string[]>();
   expect(collect()).toEqual([]);
   expect(collect("second","first","second")).toEqual(["second","first"]);
@@ -32,30 +39,26 @@ it("accepts only the closed project action schema, with explicit write eligibili
   ]) expect(projectIntent(JSON.stringify(payload))).toBeUndefined();
 });
 
-it("preserves literal arguments but only accepts authorization traceable to the speaker and selected turn",()=>{
+it("checks the provenance of optional citations without interpreting a quoted example as authorization",()=>{
   const current="把「加载」改成“正在载入”，其他地方保留。";
-  const original="把这次的改动留在本地 Git 里。";
-  const match=(text:string,evidence:string,originalEvidence?:string)=>{
-    const fields=originalEvidence ? {kind:"execute",changesAllowed:true,action:"delegate",round:1} as const : {kind:"execute",changesAllowed:true,action:"assign"} as const;
-    return dispatchChoice(JSON.stringify({...fields,evidence,originalEvidence,member:1}),fields,false,text,[original,"其他人的说法"]);
-  };
   expect(personalRequest(current)).toBe(current);
-  expect(match(current,current)?.member).toBe(1);
-  expect(match(current,"改成")).toBeDefined();
-  expect(match(current,"加载")).toBeUndefined();
-  expect(match(current,"“正在载入”，")).toBeUndefined();
-  expect(match("他说「执行」。执行。","执行")).toBeDefined();
-  expect(match("请核对\n> 执行","执行")).toBeUndefined();
-  expect(match("交给团队","交给团队","其他人的说法")).toBeUndefined();
-  expect(match("交给团队","交给团队",original)).toBeDefined();
+  expect(citesRequest(current,current)).toBe(true);
+  expect(citesRequest(current,"改成")).toBe(true);
+  expect(citesRequest(current,"加载")).toBe(false);
+  expect(citesRequest(current,"“正在载入”，")).toBe(false);
+  expect(citesRequest("👍","👍")).toBe(true);
+  expect(citesRequest("他发了“👍”。","“👍”。")).toBe(false);
+  expect(citesRequest("他发了“👍”。我同意。","我同意")).toBe(true);
+  expect(citesRequest("他说「执行」。执行。","执行")).toBe(true);
+  expect(citesRequest("请核对\n> 执行","执行")).toBe(false);
 });
 
-it("only permits scoped file lookups when answering after a declined selection",()=>{
-  const input={action:"inspect",query:{kind:"source",terms:["Inventory"]}};
-  expect(answerOnly(JSON.stringify(input))).toEqual(input);
-  for(const value of [{...input,panel:{chair:1,speakers:[2]}},{...input,query:{...input.query,trace:true}},
-    {...input,query:{kind:"git"}},{...input,query:{kind:"source",terms:["../private"]}},{action:"assign",kind:"execute",changesAllowed:true}])
-    expect(answerOnly(JSON.stringify(value))).toBeUndefined();
+it("keeps the model's choice of operation, project queries, quoted evidence and numeric targets separate",()=>{
+  const cases=[{action:"chat"},{action:"progress",job:1,reply:"手头是上一版。"},{action:"append",job:2,round:4,changesAllowed:true,request:"按刚才谈的方向改版"},
+    {action:"recognize",job:2,version:3},{action:"clarify",question:"哪个项目？"},{action:"approve",kind:"execute",member:2,changesAllowed:true,round:4}];
+  for(const action of cases) expect(projectIntent(JSON.stringify(action))).toEqual(action);
+  for(const wrong of [{action:"recognize",job:1},{action:"recognize",job:1,version:1,adopt:true},{action:"progress",job:0},{action:"append",job:1,changesAllowed:true,taskId:"private"},{action:"chat",command:"go"}])
+    expect(projectIntent(JSON.stringify(wrong))).toBeUndefined();
 });
 
 it("binds directory explanations to actual names and falls back to the list for invalid selections",()=>{

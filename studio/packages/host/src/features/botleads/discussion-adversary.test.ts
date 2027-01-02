@@ -43,7 +43,7 @@ async function newWork(action: "local" | "execute") {
   await host.bots.post(groupId, { id: "plan", targetIds: [], text: "讨论后开工" });
   const target: GroupWorkDraft["target"] = action === "execute" ? { action, title: "独立任务", botId: member.id } :
     { action, title: "本地主控", profileId: "local", useWorktree: false };
-  const draft = { operationId: "start", workspaceId: project.id, sources: [{ postId: "plan" }], text: action === "execute" ? "只读复核方案一" : "采用方案一", target };
+  const draft = { operationId: "start", workspaceId: project.id, sources: [{ postId: "plan" }], text: action === "execute" ? "只读复核方案一" : "采用方案一", readOnly:action==="execute", target };
   return { ...draft, revision: group().preview(draft).revision };
 }
 

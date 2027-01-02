@@ -10,7 +10,7 @@ test("group coordination collects advice, checks it and waits for the person to 
     const text = req.lastUserText;
     if (!text.includes("已有意见")) return { kind: "text", text: "已接收工作。" };
     const count = text.match(/"name":/g)?.length ?? 0;
-    return { kind: "text", text: count >= 3 ? "建议方式：接力\n\n建议保留常用操作，收起低频按钮。先验证窄窗口与键盘导航，再交付。" :
+    return { kind: "text", text: count >= 3 ? "建议保留常用操作，收起低频按钮。先验证窄窗口与键盘导航，再交付。" :
       count === 2 ? "补充键盘导航和窄窗口验收。" : text.includes("设计师") ? "将低频操作收进更多菜单。" : "保留复制和分支操作。" };
   } });
   const { page, app } = studio;
@@ -24,11 +24,17 @@ test("group coordination collects advice, checks it and waits for the person to 
     await input.fill("优化聊天界面，讨论好方案再动手。");
     await room.getByRole("button", { name: "回复对象：自动组织" }).click();
     await page.getByRole("menuitemradio", { name: "所有 Bots" }).click();
-    await expect(room.getByText(/最多 4 次回复/)).toBeVisible();
     const method = room.getByLabel("本次协作方式");
+    await expect(method).toHaveValue("auto");
+    await expect(room.getByText(/最多 4 次回复/)).toBeHidden();
+    await method.selectOption("collaborate");
+    await expect(room.getByText(/最多 4 次回复/)).toBeVisible();
     await method.selectOption("plain");
     await expect(room.getByText(/最多 4 次回复/)).toBeHidden();
     await method.selectOption("auto");
+    await expect(room.getByText(/最多 4 次回复/)).toBeHidden();
+    await method.selectOption("relay");
+    await expect(room.getByText(/最多 4 次回复/)).toBeVisible();
     await input.press("Enter");
     const panel = room.getByRole("region", { name:"群聊协作进度" });
     await expect(panel).toContainText("方案已汇总", { timeout: 30000 });
@@ -41,6 +47,7 @@ test("group coordination collects advice, checks it and waits for the person to 
     await panel.locator("summary").click();
     const posts = await studio.api<BotGroupPost[]>("GET", "/api/bot-groups/" + group.id + "/posts");
     expect(posts.map(p => p.coordination?.stage)).toEqual(["summary","review","input"]);
+    expect(posts.every(p => p.coordination?.mode === "relay" && !p.coordination.automatic)).toBe(true);
     expect(posts.flatMap(p => p.replies)).toHaveLength(4);
     expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(0);
     await panel.getByRole("button", { name:"继续讨论" }).click();
@@ -67,6 +74,78 @@ test("group coordination collects advice, checks it and waits for the person to 
     await expect(panel.getByRole("button", { name:"预览交办" })).toHaveCount(0);
     await expect(input).toContainText("建议保留常用操作");
     expect((await snapshot(studio)).tasks.filter(t => t.lead)).toHaveLength(1);
+  } finally { await studio.close(); }
+});
+
+test("普通群由群主按模型结果选人和协作方式，正文与摘要中的说法都不改写选择", async () => {
+  const opening = "验收，大家一起讨论一下布局，再帮我安排先后顺序。";
+  const offer = "要我先请交互设计核对布局，再整理键盘验证顺序吗？";
+  const quote = "例子里的 @外部顾问 是什么意思？";
+  const explain = "这是示例中的提及。要我只解释用法，不邀请别人吗？";
+  const confirmation = "对的 确实你安排吧";
+  const studio = await launchStudio({ taskSidebar:false, mockScript: ({lastUserText:text}) => {
+    const m=JSON.parse(text);
+    if (m.候选成员) {
+      if (m.议题===opening) return {kind:"text",text:offer};
+      if (m.议题===quote) return {kind:"text",text:explain};
+      if (m.议题==="谢谢") return {kind:"text",text:"不客气，意见已留在群里。"};
+      const prior=m.上下文?.at(-1);
+      if (m.议题===confirmation && prior?.本人===opening && prior.回复===offer) return {kind:"text",text:'{"invite":[1],"mode":"relay"}'};
+      if (m.议题===confirmation && prior?.本人===quote && prior.回复===explain) return {kind:"text",text:"只说明用法就好，这里没有邀请其他人。"};
+      return {kind:"text",text:"缺少上轮本人原话或主持人问题。"};
+    }
+    return { kind:"text", text:m.已有意见?.length ? "建议方式：协作\n\n先核对布局，再验证键盘。" : "请保留键盘导航。" };
+  } });
+  const { page, app } = studio;
+  try {
+    const w = await project(studio, "工作台");
+    const owner = await createBot(studio,w,"主持人"), invited = await createBot(studio,w,"交互设计"), other = await createBot(studio,w,"验收");
+    await createBot(studio,w,"外部顾问");
+    const group = await studio.api<BotGroup>("POST", "/api/bot-groups", {name:"方案交流", memberIds:[owner.id, invited.id, other.id]});
+    await page.getByTestId("bot-groups-nav").getByRole("button",{name:group.name,exact:true}).click();
+    const room = page.getByRole("region",{name:"Bot 团队"});
+    const input = room.getByRole("textbox",{name:"团队消息"});
+    const posts = () => studio.api<BotGroupPost[]>("GET","/api/bot-groups/"+group.id+"/posts");
+    await input.fill(opening);
+    await expect(room.getByLabel("本次协作方式")).toHaveValue("auto");
+    await expect(room.getByRole("button",{name:"回复对象：自动组织"})).toBeVisible();
+    await input.press("Enter");
+    await expect(room.getByTestId("bot-group-post").last()).toContainText(offer);
+    expect((await posts()).find(p=>p.text===opening)?.targetIds).toEqual([owner.id]);
+    await input.fill(confirmation);
+    await input.press("Enter");
+    const panel = room.getByRole("region",{name:"群聊协作进度"}).last();
+    await expect(panel).toContainText("先核对布局，再验证键盘。",{timeout:30000});
+    await expect(panel.locator("header strong")).toHaveText("接力");
+    const root = (await posts()).find(p=>p.text===confirmation);
+    expect(root?.targetIds).toEqual([owner.id,invited.id]);
+    expect(root?.coordination).toMatchObject({mode:"relay",organized:true,automatic:true,hostId:owner.id});
+    await input.fill("谢谢");
+    await input.press("Enter");
+    await expect(room.getByTestId("bot-group-post").last()).toContainText("不客气，意见已留在群里。");
+    expect((await posts()).find(p=>p.text==="谢谢")?.targetIds).toEqual([owner.id]);
+    await input.fill(quote);
+    await expect(room.getByRole("status",{name:"本次邀请"})).toHaveCount(0);
+    await input.press("Enter");
+    await expect(room.getByTestId("bot-group-post").last()).toContainText(explain);
+    const quoted = (await posts()).find(p=>p.text===quote);
+    expect(quoted?.targetIds).toEqual([owner.id]);
+    expect(quoted?.scope?.invite).toBeUndefined();
+    await input.fill(confirmation);
+    await input.press("Enter");
+    await expect(room.getByTestId("bot-group-post").last()).toContainText("只说明用法就好，这里没有邀请其他人。");
+    expect((await posts()).filter(p=>p.text===confirmation).map(p=>p.targetIds)).toEqual([[owner.id],[owner.id,invited.id]]);
+    await room.getByRole("button",{name:"提及",exact:true}).click();
+    await room.getByRole("listbox",{name:"提及"}).getByRole("option",{name:other.name,exact:true}).click();
+    await studio.api("PATCH","/api/bot-groups/"+group.id,{memberIds:[owner.id,invited.id]});
+    await expect(room.getByRole("alert")).toContainText("离开本群");
+    await expect(room.getByRole("button",{name:"发送团队消息"})).toBeDisabled();
+    await expect(room.getByRole("status",{name:"本次邀请"})).toHaveCount(0);
+    await input.press("Enter");
+    await expect(input).toContainText("@验收");
+    expect((await posts()).some(p=>p.scope?.invite)).toBe(false);
+    expect((await snapshot(studio)).tasks.filter(t=>t.lead)).toHaveLength(0);
+    await screenshot(app,"studio","group-organizer-mode",page);
   } finally { await studio.close(); }
 });
 
@@ -165,10 +244,17 @@ test("project chat reads only real directory names and retains the request throu
 
 test("a confirmed project proposal hands over to a writable lead and shows only one work card", async () => {
   const proposal = "先制作大厅主视觉和战斗入场分镜。双方阵容依次出现，玩家可以跳过入场动画。";
-  const studio = await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({
-    kind:"text",text:lastUserText.includes("交办核对")?'{"action":"assign","kind":"lead","member":1,"changesAllowed":true,"evidence":"帮我实现战斗结算动画"}':lastUserText.includes("意图判断") ? (lastUserText.includes('"议题":"按这版方案做')?'{"action":"approve","changesAllowed":true,"round":2}' : lastUserText.includes('"议题":"按这个方案做"')?'{"action":"approve","changesAllowed":true}':'{"action":"assign","changesAllowed":true,"kind":"lead"}') : lastUserText.includes("候选成员")?'{"invite":[1,2]}':
-      lastUserText.includes('"name":')?JSON.stringify({summary:proposal}):lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。",
-  })});
+  const studio = await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
+    if (lastUserText.includes('"意图判断":true')) {
+      const m=JSON.parse(lastUserText);
+      if (m.议题.startsWith("按这版方案做")) return {kind:"text",text:'{"action":"approve","changesAllowed":true,"round":2}'};
+      if (m.议题==="按这个方案做") return {kind:"text",text:'{"action":"approve","changesAllowed":true}'};
+      const member=m.可用团队.find((b:{姓名:string})=>b.姓名==="小码").编号;
+      return {kind:"text",text:JSON.stringify({action:"assign",changesAllowed:true,kind:"lead",member})};
+    }
+    return {kind:"text",text:lastUserText.includes("候选成员")?'{"invite":[1,2]}':
+      lastUserText.includes('"name":')?JSON.stringify({summary:proposal}):lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。"};
+  }});
   const {page,app}=studio;
   try {
     const w=await project(studio,"SuperCards");
@@ -191,7 +277,7 @@ test("a confirmed project proposal hands over to a writable lead and shows only 
     await expect(room.getByText("成员权限",{exact:true})).toHaveCount(0);
     await input.fill("按这个方案做");
     await send.click();
-    await expect(timeline).toContainText("没有可直接采用");
+    await expect(timeline).toContainText("没有找到这次引用的同项目讨论");
     const original="请实现大厅改版和战斗入场动画，保留原有卡面和结算页。";
     await input.fill(original);
     await expect(send).toBeEnabled();
@@ -294,6 +380,7 @@ test("edited and restored continuation stays on the original project, and a newe
     await input.fill("实现一个像 EmberBattle 一样的入场动画");
     await start.click();
     await expect(timeline).toContainText("参考对象");
+    expect((await posts()).find(p=>p.text==="实现一个像 EmberBattle 一样的入场动画")?.scope?.workspaceId).toBe(game.id);
     await expect(room.getByRole("button",{name:/确认开工/})).toHaveCount(0);
   } finally {await studio.close();}
 });

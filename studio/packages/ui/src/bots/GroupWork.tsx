@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { GROUP_WORK_TEXT_MAX, homeWorkLocation, supportsLeadRuntime } from "@amo-studio/protocol";
+import { GROUP_WORK_TEXT_MAX, supportsLeadRuntime, supportsReadOnlyBotRuntime } from "@amo-studio/protocol";
 import { BriefcaseBusiness, Check, ChevronRight, Cpu, FolderGit2, GitBranch, Lock, Plus, Sparkles, UserCheck, Users, X } from "lucide-react";
 import type { BotGroupPost, GroupWorkBoard, GroupWorkCard, GroupWorkDraft, GroupWorkPreview, GroupWorkReceipt, GroupWorkSource,
   ModelProfile, StudioBot, Task } from "@amo-studio/protocol";
@@ -22,7 +22,7 @@ import { groupCardStatus } from "./groupCardStatus.js";
 import "./groupWork.css";
 import { GroupLeadControl, GroupProgress } from "./GroupProgress.js";
 
-export type GroupSelection = GroupWorkSource & { text: string; botId?: string; botName?: string; nominated?: string;
+export type GroupSelection = GroupWorkSource & { text: string; botId?: string; botName?: string;
   fromSummary?: boolean; coordination?: GroupWorkDraft["coordination"]; request?: string };
 const failText = (e: unknown) => e instanceof Error ? e.message : String(e);
 const short = (text: string, n: number) => text.replace(/\s+/gu, " ").trim().slice(0, n);
@@ -236,7 +236,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const gated=ctx.policy?.mode==="review";
   const [once,allow]=useState(false);
   const [chosen, choose] = useState<string>();
-  const [botId, nominate] = useState(source.nominated ?? ownerId);
+  const [botId, nominate] = useState(ownerId);
   const [kind, assign] = useState<"lead" | "execute" | "local">("lead");
   const [profileId, pick] = useState<string>();
   const channels = profiles.filter(p => !p.hidden && !p.unavailable && supportsLeadRuntime(p.runtime)).map(p=>{
@@ -251,8 +251,8 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const [text, write] = useState(source.replyId ? (ctx.policy && source.request) || "" : source.text);
   const tooLong = lengthIssue(text);
   const [coordination, setCoordination] = useState(source.coordination);
-  const [selection, checkout] = useState<boolean>();
-  const tree = selection ?? (kind === "local" || homeWorkLocation(text, true).useWorktree);
+  const [tree, checkout] = useState(true);
+  const [readOnly, restrict] = useState(false);
   const [review, confirm] = useState<{ draft: GroupWorkDraft; plan: GroupWorkPreview }>();
   const [busy, block] = useState(false), locked = useRef(false);
   const [error, fail] = useState("");
@@ -265,10 +265,18 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
   const creating = mode === "new";
   const taskTitle = title.trim() || short(text, 40);
   const people = kind === "lead" ? project?.eligible : project?.workers;
-  const denied=(id:string)=>project?.access?.[id]==="read-only"||project?.access?.[id]==="unavailable";
-  const readOnly=ctx.policy&&(ctx.permissions?.find(p=>p.id===project?.id)?.permission==="read-only"||
-    creating&&kind!=="local"&&botId&&denied(botId));
-  const canStart = project && !tooLong && !readOnly && (!gated||once) && (!bound||bound===project.id) && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
+  const memberIssue = (id: string) => {
+    if (project?.access?.[id] === "unavailable") return "成员渠道不可用，请重新选择。";
+    if (!readOnly) return project?.access?.[id] === "read-only" ? "成员只允许读取，请勾选「本次只读」。" : "";
+    const profile = bots.find(b=>b.id===id)?.profileId;
+    const runtime = profiles.find(p=>p.id===profile && !p.hidden && !p.unavailable)?.runtime;
+    return runtime && supportsReadOnlyBotRuntime(runtime) ? "" : "成员渠道不支持只读，请重新选择。";
+  };
+  const projectReadOnly = ctx.policy && ctx.permissions?.find(p=>p.id===project?.id)?.permission === "read-only";
+  const permissionIssue = !creating ? projectReadOnly ? "项目为只读，不能追加。" : "" :
+    projectReadOnly && !readOnly ? "项目只允许读取，请勾选「本次只读」。" :
+    kind !== "local" && botId ? memberIssue(botId) : "";
+  const canStart = project && !tooLong && !permissionIssue && (!gated||once) && (!bound||bound===project.id) && text.trim() && (creating ? kind === "local" ? local : botId && people?.includes(botId) : original);
   const matches = roots.filter(t => t.title.toLowerCase().includes(query.toLowerCase()) || t.taskId.includes(query));
   const button = !review ? "预览交办" : ({ lead:"确认建卡并带队", append:"确认追加", execute:"确认独立执行", local:"确认新建主控" })[review.draft.target.action];
   function changeProject(id: string) { chooseProject(id); choose(undefined); filter(""); fail(""); confirm(undefined); }
@@ -283,7 +291,8 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           kind === "local" ? { action:"local", title:taskTitle, profileId:profileId!, useWorktree:tree } :
           kind === "execute" ? { action:"execute", title:taskTitle, botId:botId! } :
           { action:"lead", title:taskTitle, botId:botId!, useWorktree:tree };
-        const draft = { operationId, once:gated&&once, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})),
+        const draft: GroupWorkDraft = { operationId, once:gated&&once, text, workspaceId: project.id, target, sources: sources.map(({postId,replyId}) => ({postId,replyId})),
+          ...(creating ? { readOnly } : {}),
           ...(!source.replyId && source.text.length > GROUP_WORK_TEXT_MAX ? { originalLength:source.text.length } : {}),
           coordination: creating && kind !== "execute" ? coordination : undefined };
         const plan = await preview(ctx, draft);
@@ -314,7 +323,10 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
           <span className="gw-project-chip"><FolderGit2 size={12} aria-hidden="true"/>{review.plan.project}</span>
           <span className="gw-meta-chip">{!creating ? "追加到原任务" : kind === "execute" ? "成员独立做" : kind === "local" ? "本地主控" : "成员带队"}</span>
           {review.draft.coordination && <span className="gw-meta-chip">{review.draft.coordination === "relay" ? "顺序接力" : "协作分工"} · 最多自动退回一次</span>}
-          {creating && <span className="gw-meta-chip"><GitBranch size={12} aria-hidden="true"/>{(kind === "execute" ? review.plan.useWorktree : tree) ? "独立工作树" : "原项目目录"}</span>}
+          {review.draft.target.action !== "append" && <>
+            <span className="gw-meta-chip"><Lock size={12} aria-hidden="true"/>{review.draft.readOnly ? "本次只读" : "沿用已有权限"}</span>
+            <span className="gw-meta-chip"><GitBranch size={12} aria-hidden="true"/>{(review.draft.target.action === "execute" ? review.plan.useWorktree : review.draft.target.useWorktree) ? "独立工作树" : "原项目目录"}</span>
+          </>}
         </div>
         <strong className="gw-review-title">{review.plan.title}</strong>
         <div className="gw-review-assignee">
@@ -388,15 +400,27 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
               <span className="gw-rail-heading">{kind === "local" ? "选择本地主控渠道" : kind === "lead" ? "指定带队成员" : "指定执行成员"}</span>
               {kind === "local" ? <div className="gw-scroll">{channels.map(p => <Pick key={p.id} active={profileId === p.id} onPick={() => pick(p.id)}>
                 <LocalProfile profile={p}/></Pick>)}{!channels.length && <small>没有可用的主控渠道。</small>}</div> :
-              <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => <Pick key={b.id} disabled={denied(b.id)} active={b.id === botId} onPick={() => nominate(b.id)}>
-                <Person id={b.id} bots={bots} profiles={profiles}/>{denied(b.id)&&<small>只读或不可用</small>}</Pick>)}</div>}
+              <div className="gw-scroll">{bots.filter(b => people?.includes(b.id)).map(b => {
+                const issue = memberIssue(b.id);
+                return <Pick key={b.id} disabled={!!issue} active={b.id === botId} onPick={() => nominate(b.id)}>
+                  <Person id={b.id} bots={bots} profiles={profiles}/>{issue && <small>{issue}</small>}</Pick>;
+              })}</div>}
               {kind !== "local" && !people?.length && <small>没有可用成员，请检查项目授权和模型渠道。</small>}
             </div>
-            {kind !== "execute" && <label className="gw-tree-card">
-              <input type="checkbox" checked={tree} onChange={e => checkout(e.target.checked)}/>
-              <GitBranch size={15} aria-hidden="true"/>
-              <span className="gw-tree-copy"><strong>使用独立工作树</strong><small>隔离改动，不污染当前工作目录</small></span>
-            </label>}
+            <div className="gw-limits">
+              <label className="gw-tree-card">
+                <input type="checkbox" aria-label="本次只读" checked={readOnly} disabled={busy} onChange={e => restrict(e.target.checked)}/>
+                <Lock size={15} aria-hidden="true"/>
+                <span className="gw-tree-copy"><strong>本次只读</strong><small>{kind === "execute" ?
+                  readOnly ? "在原项目目录查看，不修改文件" : "沿用已有权限，在独立工作树执行" :
+                  readOnly ? "主控和子任务都只能读取项目" : "未勾选时沿用已有权限"}</small></span>
+              </label>
+              {kind !== "execute" && <label className="gw-tree-card">
+                <input type="checkbox" checked={tree} disabled={busy} onChange={e => checkout(e.target.checked)}/>
+                <GitBranch size={15} aria-hidden="true"/>
+                <span className="gw-tree-copy"><strong>使用独立工作树</strong><small>{tree ? "使用独立的项目副本" : "使用原项目目录"}</small></span>
+              </label>}
+            </div>
           </> : <div className="gw-rail-section gw-rail-grow">
             <span className="gw-rail-heading">选择要追加的主控任务</span>
             <input className="field" aria-label="搜索原主控" placeholder="搜索任务名称或编号" type="search" value={query}
@@ -409,7 +433,7 @@ export function GroupWorkDialog(ctx: Context & { source: GroupSelection; ownerId
       </aside>
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    <footer className="gw-studio-foot">{readOnly?<small role="alert">项目或成员只读，或渠道不可用。请核对执行权限。</small>:
+    <footer className="gw-studio-foot">{permissionIssue?<small role="alert">{permissionIssue}</small>:
       bound&&project?.id!==bound?<small role="alert">只能交办到原消息所属项目。请核对项目及成员权限。</small>:
       gated&&!review?<Once checked={once} change={allow}/>:<small>仅发送本次要求和选中内容，不含群内其他闲聊</small>}
       <button type="button" className="btn-ghost" disabled={busy} onClick={() => { if (review) confirm(undefined); else ctx.onClose(); }}>{review ? "返回修改" : "取消"}</button>

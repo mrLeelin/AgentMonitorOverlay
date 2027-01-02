@@ -30,6 +30,8 @@ export interface GroupWorkSource { postId: Id; replyId?: Id }
 export const GROUP_WORK_TEXT_MAX = 6000;
 
 export interface GroupWorkDraft {
+  /** The person's explicit choice in the manual handoff. Existing tasks retain their own settings. */
+  readOnly?: boolean;
   /** The editor loaded the whole long source before the person shortened their own request. */
   originalLength?: number;
   /** One send from the composer. Bind the displayed rule, user message and any accepted summary. */
@@ -74,6 +76,8 @@ export type GroupWorkStep = Pick<BotWorkCard, "taskId" | "title" | "ownerId" | "
 };
 
 export interface GroupWorkCard extends GroupWorkTarget {
+  /** Current group contact, distinct from other material quoted by this card. */
+  originPostId?: Id;
   /** Local display only. Never part of a post or model history. */
   openingReply?: string;
   openingCwd?: string;

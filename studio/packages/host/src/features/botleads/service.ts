@@ -1,5 +1,4 @@
 import { CONTACT_KEY, contactFromLead, personalChatContact, rememberContact } from "../../store/responsibility.js";
-import { homeWorkLocation } from "@amo-studio/protocol";
 import { readTaskExecutionRecord, saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { registerBotDelivery } from "../checkout/bot-delivery-state.js";
 import { PendingWork } from "../../core/lifecycle.js";
@@ -192,6 +191,8 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     if (policy) {
       task = { ...task, finalDelivery: { mode: policy.mode,
         ...(latest?.state === "delivered" ? { delivered: true } : {}),
+        ...(latest?.state === "delivered" && latest.botDelivery?.status==="pending" && {adoptionPending:true}),
+        ...(latest?.state === "delivered" && latest.recognizedAt && {recognizedAt:latest.recognizedAt}),
         ...(latest?.state === "submitted" && !latest.managerTaskId && task.column === "review" ? checkingDelivery(latest) ? { checking: true as const } : { pendingId: latest.id } : {}),
         ...(latest && task.column === "review" && reopenedCompletion(latest) ? { reopenedId: latest.id } : {}),
         ...(latest?.state === "manual" || (task.lead && task.column === "done" && !latest) ? { manual: true } : {}) } };
@@ -275,7 +276,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     }
     if (proof) {
       const current = leadRequestMessage(this.store, source.id);
-      if (current.id !== proof.itemId || !current.text.includes(proof.evidence)) throw new HostError("conflict", "已有新消息，原升级申请已失效。");
+      if (current.id !== proof.itemId || proof.revision && proof.revision !== current.revision || !current.text.includes(proof.evidence)) throw new HostError("conflict", "已有新消息，原升级申请已失效。");
     }
   }
 
@@ -497,10 +498,9 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
         const term = this.install(task.id, botId, snapshot, provenance, handoff, operationId);
         const entry = chat ? { kind: "bot" as const, id: botId, sessionId: chat.sessionId ?? undefined } : contactFromLead(this.store, provenance, botId, task);
         if (entry) rememberContact(this.store, task.id, entry);
-        // Group handoffs can quote older read-only instructions. Their binder applies only the person's current choice.
-        const readOnly = (chat || input.source.kind === "bot-proposal" || input.sourceUse === "new-goal") &&
-          homeWorkLocation(input.firstMessage ?? input.description ?? input.title, true).readOnly;
-        if (readOnly && (chat || input.source.kind === "bot-proposal"))
+        // Proposals are approved as filed. Older chat clients did not send a separate scope.
+        const readOnly = source.readOnly ?? input.readOnly ?? !!chat;
+        if (readOnly)
           saveTaskExecutionSetting(this.store, task, { choice: "read-only", includeChildren: true });
         if (chat?.sessionId) this.f.bots.work.recordManualLead(botId, chat.sessionId, task);
         // 总主控的共享执行树 (2026-12-02): the tree policy is recorded with the appointment; the lead's start builds it. Plane owns its own.
@@ -1236,7 +1236,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
       questions ? `【未决问题】\n${questions}` : "", children.length ? `【直属任务与最新交付】\n${children.join("\n")}` : "",
       unsent.length ? `【用户保留的待发消息】\n${unsent.join("\n\n")}` : "",
       result ? `【最近交付】\n${result.id} · ${result.state}` : "",
-      preview ? `【退回意见】\n${preview}` : "",
+      preview ? `【${result?.chatRevision ? "聊天修改要求" : "退回意见"}】\n${preview}` : "",
       result && review && review !== preview ? `完整意见请用 task_read_result(${JSON.stringify({ taskId: task.id, resultId: result.id, section: "review" })}) 分页读取。` : ""].filter(Boolean).join("\n\n");
   }
 
@@ -1442,7 +1442,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     return this.holders.request(taskId, { operationId: input.operationId, botId: input.botId ?? null, reason: input.reason, summary: input.summary }, actor);
   }
 
-  private source(source: BotLeadSource): { key: string | null; material: string; session?: Session } {
+  private source(source: BotLeadSource): { key: string | null; material: string; session?: Session; readOnly?: boolean } {
     if (source.kind === "manual") return { key: null, material: "" };
     if (source.kind === "bot-request") {
       const request = this.f.bots.appointmentRequest(source.requestId);
@@ -1460,8 +1460,10 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     }
     if (source.kind === "bot-proposal") {
       const proposal = this.f.bots.topicProposals.find(this.f.bots.list().map((bot) => bot.id), source.proposalId);
-      return { key: `bot-proposal:${proposal.id}`, material: [`【开专题提案 ${proposal.id}】这是你在 Bot 聊天里提的方案，用户点了「同意，开专题」。`,
-        `项目：${proposal.workspaceName}`, `目标：\n${proposal.goal}`, `执行目录：${proposal.useWorktree ? "新的共享工作树" : "项目原目录"}`, `拆分思路：\n${proposal.split}`].join("\n") };
+      const readOnly = proposal.readOnly !== false;
+      return { key: `bot-proposal:${proposal.id}`, readOnly, material: [`【开专题提案 ${proposal.id}】这是你在 Bot 聊天里提的方案，用户点了「同意，开专题」。`,
+        `项目：${proposal.workspaceName}`, `目标：\n${proposal.goal}`, `执行目录：${proposal.useWorktree ? "新的共享工作树" : "项目原目录"}`,
+        `执行卡权限：${readOnly ? "全部只读" : "沿用项目和机器人已有权限"}`, `拆分思路：\n${proposal.split}`].join("\n") };
     }
     throw new HostError("bad_request", "本机用户任命只接受手动操作、Bot 请求、真实用户消息或用户同意的开专题提案。");
   }

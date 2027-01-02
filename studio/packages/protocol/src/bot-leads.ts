@@ -68,6 +68,8 @@ export type BotLeadAppointmentInput = { operationId: Id; source: BotLeadUserSour
       originChat?: { botId: Id; sessionId: Id | null };
       /** Explicitly permits a second, independent goal from a source that already has a first acceptance. */
       sourceUse?: "initial" | "new-goal"; start?: boolean; topic: BotLeadTopicTarget;
+      /** Restrict this lead's execution cards. False leaves existing project and Bot permissions in effect. */
+      readOnly?: boolean;
       /** 总主控的共享执行树 (2026-12-02): false keeps the lead and its cards in the project folder. Default: one tree. */
       useWorktree?: boolean } & BotLeadChoice
   | { intent: "continue"; taskId: Id; expectedTerm: BotLeadTermRef; text: string; purpose: "work" | "reopen" }

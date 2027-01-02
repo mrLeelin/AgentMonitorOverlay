@@ -1,38 +1,57 @@
-import { acceptsBotMessages, botMentionNames, supportsIsolatedReply, type GroupCoordinationMode, type GroupProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { acceptsBotMessages, botMentionNames, supportsIsolatedReply, type GroupCoordinationMode, type GroupPolicy, type GroupProject, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { mentionSpans, type MentionPick } from "../attach/mentions.js";
 
 export const coordinationLabels = { discuss: "讨论", collaborate: "协作", relay: "接力" };
 export type GroupChoice = "auto" | "plain" | GroupCoordinationMode;
 
-// 汇总成员只建议交办弹窗的默认值，用户手选的方式和仅讨论的要求优先。
-export function suggestedMode(plan: { mode: GroupCoordinationMode; automatic?: boolean }, answer?: string) {
-  if (!plan.automatic || plan.mode === "discuss") return plan.mode;
-  const recommendation = /^建议方式[：:]\s*(讨论|协作|接力)[。 \t]*(?:\r?\n|$)/u.exec(answer?.trim() ?? "")?.[1];
-  return recommendation === "讨论" ? "discuss" : recommendation === "接力" ? "relay" : recommendation === "协作" ? "collaborate" : plan.mode;
-}
-
-// 这里只判断讨论方式。自动组织时由后台根据实际可用成员决定邀请谁。
-export function inferCoordination(text: string): GroupCoordinationMode | undefined {
-  if (/不要(?:协作|接力|讨论)|不用(?:协作|接力|讨论)|取消(?:协作|接力)|什么是|是什么意思|如何使用|怎么用/.test(text)) return;
-  if (/只讨论|仅讨论|先别(?:开工|动手)|暂不(?:开工|执行)|不要(?:开工|执行)/.test(text))
-    return /大家|一起|互相|交叉|汇总/.test(text) ? "discuss" : undefined;
-  if (/接力(?:完成|处理|执行|检查|工作)|按顺序(?:完成|执行|处理)|[@＠][^@＠]+(?:然后|接着|再由|通过后|完成后)\s*[@＠]/u.test(text)) return "relay";
-  if (/协作(?:完成|实现|处理|开发|检查)|分工(?:完成|实现|合作|处理|开发)|讨论.{0,30}再(?:动手|开工|执行|实现|做)|一起(?:完成|实现|开发)/u.test(text)) return "collaborate";
-  if (/(?:大家|一起|共同|互相|交叉).{0,12}(?:讨论|评审|提意见|提建议)|讨论.{0,28}汇总/u.test(text)) return "discuss";
-}
-
 export type GroupReplyChoice = "auto" | "all" | "mentions" | `bot:${string}`;
 export const EVERYONE = "everyone";
+type Picks = ReadonlyMap<string, MentionPick>;
+
+/** 展示和引用标签防重名使用整段提及，发送只使用下方收件地址。 */
 export function groupMentionNames(text: string, members: readonly StudioBot[]): string[] {
-  return botMentionNames(text, [EVERYONE, ...members.map((bot) => bot.name)]);
+  return botMentionNames(text, [EVERYONE, ...members.map(bot => bot.name)]);
 }
 
-export function groupReplyTargets(text: string, members: readonly StudioBot[], choice: GroupReplyChoice): string[] {
-  const mentioned = groupMentionNames(text, members);
+// 粘贴替换了原标签时，即使新正文里有同名的 @ 示例，也不能复用之前的收件授权。
+export function retainedAddress(before: string, after: string) {
+  let left = 0, right = 0;
+  const length = Math.min(before.length, after.length);
+  while (left < length && before[left] === after[left]) left++;
+  while (right < length - left && before[before.length - right - 1] === after[after.length - right - 1]) right++;
+  const retained = before.slice(0, left) + "\n" + before.slice(before.length - right);
+  return (name: string) => {
+    const token = "@" + name;
+    // 标签按名称保存在草稿里；删掉同名多处中的一处时，不能把另一个引用当作原来的点选。
+    return retained.includes(token) && before.split(token).length === retained.split(token).length;
+  };
+}
+
+// 保留正文原样。手写地址限消息开头的本群成员，正文中的收件人和全体广播以明确选择的对象为准。
+export function groupAddresses(text: string, members: readonly StudioBot[], picks?: Picks) {
+  const names = [EVERYONE, ...members.map(bot => bot.name), ...picks?.keys() ?? []];
+  const header = botMentionNames(text, names, "address");
+  const named = (picks?.size ? botMentionNames(text, names) : header).filter(name => {
+    const pick = picks?.get(name);
+    if (name === EVERYONE) return pick?.kind === "bot" && pick.id === EVERYONE;
+    return pick ? pick.kind === "bot" || pick.kind === "team" : header.includes(name);
+  });
+  return { named, unpickedEveryone: header.includes(EVERYONE) && !named.includes(EVERYONE) };
+}
+
+function recipients(mentioned: readonly string[], members: readonly StudioBot[], choice: GroupReplyChoice, picks?: Picks): string[] {
   const enabled = members.filter((bot) => acceptsBotMessages(bot));
   if (mentioned.includes(EVERYONE)) return enabled.map((bot) => bot.id);
-  if (mentioned.length) return enabled.filter((bot) => mentioned.includes(bot.name)).map((bot) => bot.id);
+  if (mentioned.length) return enabled.filter(bot => {
+    const pick = picks?.get(bot.name);
+    return mentioned.includes(bot.name) && (!pick || pick.kind === "bot" && pick.id === bot.id && !pick.guest);
+  }).map(bot => bot.id);
   if (choice === "all") return enabled.map((bot) => bot.id);
   return enabled.filter((bot) => choice === `bot:${bot.id}`).map((bot) => bot.id);
+}
+
+export function groupReplyTargets(text: string, members: readonly StudioBot[], choice: GroupReplyChoice, picks?: Picks): string[] {
+  return recipients(groupAddresses(text, members, picks).named, members, choice, picks);
 }
 
 export function canDiscuss(bot: StudioBot, profiles: readonly ModelProfile[]) {
@@ -45,25 +64,72 @@ export function projectAllows(bot: StudioBot, project: GroupProject) {
     (!bot.preferences?.workProjectIds || bot.preferences.workProjectIds.includes(project.id));
 }
 
+type ProjectLine = { project: GroupProject; text: string };
+type ProjectRoute = { workspaceId?: string; batch?: ProjectLine[]; issue?: string };
+
+function pickedProjects(text: string, picks: ReadonlyMap<string, MentionPick>) {
+  if (!picks.size) return [];
+  return [...new Set(mentionSpans(text, [...picks.keys()]).flatMap(part => {
+    const pick = part.mention ? picks.get(part.text.slice(1)) : undefined;
+    return pick?.kind === "project" ? [pick.id] : [];
+  }))];
+}
+
+// 仅解析群里已有的「项目名：内容」地址格式。正文里提及、对比其他项目，不会切换项目或拆成多条。
+export function groupProjectRoute(text: string, projects: readonly GroupProject[], picks: ReadonlyMap<string, MentionPick>,
+  options: { policy?: GroupPolicy; continuation?: string | null; previousProject?: string }): ProjectRoute {
+  const { policy, continuation, previousProject } = options;
+  const refs = pickedProjects(text, picks);
+  if (refs.some(id => !projects.some(project => project.id === id))) return { issue: "引用的项目已不可用，请重新选择。" };
+  const conflict = { issue: "这条消息引用了其他项目的文件夹，请核对项目引用或分开发送。" };
+  if (continuation != null) return refs.some(id => id !== continuation) ? conflict : { workspaceId: continuation || undefined };
+  if (policy) {
+    const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
+    const rows: ProjectLine[] = [];
+    let first: GroupProject | undefined;
+    for (const [i, line] of lines.entries()) {
+      const separator = line.replace("：", ":").indexOf(":");
+      if (separator <= 0) continue;
+      const header = line.slice(0, separator).trim().toLowerCase();
+      if (!i && header === "通用讨论") return refs.length ? conflict : {};
+      const hits = projects.filter(p => p.name.trim().toLowerCase() === header);
+      if (!hits.length) continue;
+      const project = hits.length === 1 ? hits[0] : hits.find(p => refs.length === 1 && refs[0] === p.id);
+      if (!project) return { issue: "项目重名，请用 @ 选择具体项目。" };
+      if (!i) first = project;
+      rows.push({ project, text: line.slice(separator + 1).trim() });
+    }
+    const count = new Set(rows.map(row => row.project.id)).size;
+    if (rows.length === lines.length && count > 1) {
+      if (rows.length > 6 || rows.some(row => !row.text) || count !== rows.length)
+        return { issue: "分别讨论时请每个项目写一行内容，一次最多 6 个项目。" };
+      if (rows.some(row => pickedProjects(row.text, picks).some(id => id !== row.project.id))) return conflict;
+      return { batch: rows };
+    }
+    if (first && count === 1) return refs.some(id => id !== first.id) ? conflict : { workspaceId: first.id };
+  }
+  if (refs.length > 1) return conflict;
+  return { workspaceId: refs[0] ?? previousProject ?? policy?.workspaceId };
+}
+
 export function groupReplyRoute(text: string, members: readonly StudioBot[], options: {
   project: boolean; workEnabled: boolean; profiles: readonly ModelProfile[]; ownerId?: string;
-  mode: GroupReplyChoice; method: GroupChoice; ordinaryThread?: boolean;
+  mode?: GroupReplyChoice; method?: GroupChoice; ordinaryThread?: boolean; picks?: Picks;
 }) {
-  const { project, workEnabled, profiles, ownerId, mode, method } = options;
+  const { project, workEnabled, profiles, ownerId, mode = "auto", method = "auto" } = options;
   const enabled = members.filter(acceptsBotMessages);
-  const named = groupMentionNames(text, members);
+  const { named, unpickedEveryone } = groupAddresses(text, members, options.picks);
   const canOrganize = workEnabled && enabled.some(bot => canDiscuss(bot, profiles));
-  const intent = project ? "auto" : workEnabled ? method : "plain";
-  const plan = project ? undefined : intent === "auto" ? inferCoordination(text) : intent === "plain" ? undefined : intent;
+  const plan = !project && workEnabled && method !== "auto" && method !== "plain" ? method : undefined;
   // Keep a follow-up in the ordinary group session that can see its peers. Project groups
   // must never inherit these tool-enabled sessions, even if they previously used ordinary chat.
-  const automatic = project || (canOrganize && mode === "auto" && method === "auto" && !named.length && (!options.ordinaryThread || !!plan));
-  const organize = automatic ? plan ?? "discuss" : undefined;
+  const automatic = project || (canOrganize && mode === "auto" && method === "auto" && !named.length && !options.ordinaryThread);
+  const organize = automatic ? "discuss" as const : undefined;
   const fallback = enabled.find(bot => bot.id === ownerId) ?? enabled[0];
-  const choice: GroupReplyChoice = automatic ? "auto" : mode !== "auto" ? mode :
-    plan && !named.length && enabled.length <= 6 ? "all" : fallback ? `bot:${fallback.id}` : "mentions";
-  const targets = groupReplyTargets(text, members, choice);
+  const choice: GroupReplyChoice = automatic ? "auto" : mode !== "auto" ? mode : fallback ? `bot:${fallback.id}` : "mentions";
+  const targets = recipients(named, members, choice, options.picks);
   // Empty targets in automatic mode delegate selection to Host. Never broaden a failed explicit mention.
-  const missing = automatic && named.length > 0 && (named.includes(EVERYONE) ? !targets.length : named.length > targets.length);
-  return { named, canOrganize, organize, plan, choice, targets, missing };
+  const missing = named.length ? (named.includes(EVERYONE) ? !targets.length : named.length > targets.length)
+    : !automatic && mode !== "mentions" && !targets.length;
+  return { named, canOrganize, organize, plan, choice, targets, missing, unpickedEveryone };
 }

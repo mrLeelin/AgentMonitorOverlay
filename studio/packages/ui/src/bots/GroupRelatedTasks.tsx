@@ -5,7 +5,7 @@ import { BotAvatar } from "./BotAvatar.js";
 import { groupCardStatus } from "./groupCardStatus.js";
 import type { useDeliveryTimeline } from "../task/DeliveryInbox.js";
 
-const filters = { all: "全部", review: "待验收", running: "执行中", accepted: "已验收" } as const;
+const filters = { all: "全部", running: "执行中", delivered: "已交付", review: "待验收", accepted: "已验收" } as const;
 type Filter = keyof typeof filters;
 
 /** 侧栏只在展开后显示原任务卡的进度和操作，和聊天里的任务卡共用同一套权限和回执。 */
@@ -21,11 +21,13 @@ export function GroupRelatedTasks({ cards, bots, cardView, reports, pending, acc
     const report = reports?.get(card.taskId);
     const owner = bots.find(b=>b.id===card.ownerId);
     const name = card.ownerId ? card.owner ?? owner?.name ?? "原成员" : "本地主控";
-    return {card, activity, status, report, owner, name};
+    return {card, activity, status: report?.delivered ? report.status : status, report, owner, name};
   }).sort((a,b) => Number(!!b.report?.pending) - Number(!!a.report?.pending));
   const needle = query.trim().toLocaleLowerCase();
+  const delivered = rows.filter(row => row.report?.delivered).length;
+  const formal = pending > 0 || accepted > 0;
   const visible = all ? rows.filter(({card, activity, report, name}) => {
-    const matches = filter === "all" || (filter === "review" ? report?.pending : filter === "accepted" ? report?.accepted : activity === "running");
+    const matches = filter === "all" || (filter === "review" ? report?.pending : filter === "accepted" ? report?.accepted : filter === "delivered" ? report?.delivered : activity === "running");
     return matches && [card.work.title, card.work.project, name, card.taskId].some(s => s.toLocaleLowerCase().includes(needle));
   }) : rows.slice(0,3);
   return <section className="gw-related bot-overview-section" aria-label="关联任务">
@@ -35,17 +37,19 @@ export function GroupRelatedTasks({ cards, bots, cardView, reports, pending, acc
     </div>
     <dl className="bot-group-stats" aria-label="群内工作概况">
       <div><dt>总计</dt><dd>{cards.length}</dd></div>
-      <div><dt>待验收</dt><dd data-attention={pending > 0}>{pending}</dd></div>
-      <div><dt>已验收</dt><dd>{accepted}</dd></div>
+      {!formal && <div><dt>执行中</dt><dd>{rows.filter(row => row.activity === "running").length}</dd></div>}
+      {(!formal || delivered > 0) && <div><dt>已交付</dt><dd>{delivered}</dd></div>}
+      {formal && <div><dt>待验收</dt><dd data-attention={pending > 0}>{pending}</dd></div>}
+      {formal && <div><dt>已验收</dt><dd>{accepted}</dd></div>}
     </dl>
     {all && <>
       <input type="search" className="field" aria-label="搜索关联任务" placeholder="搜索任务、项目或负责人" value={query} onChange={e=>setQuery(e.target.value)}/>
-      <div className="group-task-filters">{(Object.keys(filters) as Filter[]).map(key =>
+      <div className="group-task-filters">{(Object.keys(filters) as Filter[]).filter(key => key === filter || (key === "review" || key === "accepted" ? formal : key !== "delivered" || !formal || delivered)).map(key =>
         <button type="button" className="link-btn" key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{filters[key]}</button>)}</div>
     </>}
     <div className="gw-related-list">
       {visible.map(({card, activity, status, report, owner, name}) => {
-        const Icon = activity === "review" ? Clock3 : activity === "accepted" ? CircleCheck : CircleDot;
+        const Icon = activity === "review" ? Clock3 : activity === "accepted" || report?.delivered ? CircleCheck : CircleDot;
         return <details key={card.taskId} className="group-task-row">
           <summary>
             <span className="group-task-summary">
