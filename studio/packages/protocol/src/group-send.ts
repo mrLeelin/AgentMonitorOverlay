@@ -18,7 +18,7 @@ export function completedGroupRound(posts: readonly BotGroupPost[], root: BotGro
   return { question: root.text, answer: result.result, source: {postId: summary.id, replyId: result.id} };
 }
 
-export function groupTopicHistory(posts: readonly BotGroupPost[], workspaceId: string|undefined, device?: true) {
+export function groupTopicHistory(posts: readonly BotGroupPost[], workspaceId: string|undefined, device?: true, limit=12) {
   const rounds = [];
   for (const root of posts) {
     if (root.rootPostId || root.author || root.acknowledgement) continue;
@@ -28,7 +28,7 @@ export function groupTopicHistory(posts: readonly BotGroupPost[], workspaceId: s
     rounds.push({...round, rootId:root.id, resolution:root.coordination?.resolution, proposalId:root.coordination?.proposalId??root.coordination?.supplementStartId,
       jobId:root.coordination?.progressRootId,contextIds:root.coordination?.contextIds,
       withdrawnJob:root.coordination?.resolution==="withdrawn" ? root.coordination.progressRootId : undefined});
-    if (rounds.length === 12) break;
+    if (rounds.length >= limit) break;
   }
   return rounds.reverse();
 }
@@ -55,7 +55,7 @@ export function groupExchange(rounds:ReturnType<typeof groupTopicHistory>,startI
       (r.withdrawnJob ? r.withdrawnJob===jobId : !r.proposalId || same(r.proposalId)))) return {issue:"withdrawn"} as const;
   const elsewhere=new Set<string>();
   for (const r of span) {
-    const receipt=r.resolution==="dispatch" || r.resolution==="append" || r.resolution==="revision";
+    const receipt=r.resolution==="dispatch" || r.resolution==="append" || r.resolution==="revision" || r.resolution==="operation";
     const own=jobId && (r.jobId===jobId || r.rootId===jobId);
     if (receipt && !own && (same(r.rootId) || same(r.proposalId) || r.contextIds?.includes(startId))) return {issue:"sent"} as const;
     if (!own && (receipt || r.resolution==="progress" || r.resolution==="recognize" || r.resolution==="withdrawn")) {

@@ -22,6 +22,7 @@
       { "label": "猩球群聊脚本与本机回执观察", "path": "studio/scripts/gorilla-group.mjs", "anchor": "export async function observe" },
       { "label": "猩球主人私聊脚本", "path": "studio/scripts/gorilla-owner-send.mjs", "anchor": "export async function sendOwnerMessage" },
       { "label": "猩球聊天模型的操作选择与参数校验", "path": "studio/packages/host/src/features/gorilla/chat-decision.ts", "anchor": "export function parseDecision" },
+      { "label": "猩球聊天续办原任务时核对会话、负责人及权限", "path": "studio/packages/host/src/features/gorilla/chat-continuation.ts", "anchor": "export function runBinding(" },
       { "label": "猩球私聊和群聊的语境、原话和操作教学", "path": "studio/packages/host/assets/skills/amo-bot-chat/references/gorilla.md", "anchor": "猩球" },
       { "label": "本地 Markdown 读写与主人私聊 Bot 咨询", "path": "studio/packages/host/src/features/gorilla/service.ts", "anchor": "private async preparePlanning" },
       { "label": "工单智能分配的推荐人与可选对象", "path": "studio/packages/host/src/features/teamtasks/intake-recommend.ts", "anchor": "export async function recommendLead(" },

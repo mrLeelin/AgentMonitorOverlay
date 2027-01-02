@@ -56,7 +56,8 @@ test("bot chat can isolate read-only work or keep the source directory on each l
     await tree.uncheck();
     await expect(dialog).toContainText("包含当前未提交的改动");
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
-    await expect(input).toHaveText(inventory);
+    await expect(input).toHaveText("");
+    await expect(page.locator(".msg-user").filter({hasText:inventory})).toHaveCount(1);
     await send(team);
     await expect(tree).not.toBeChecked();
     await tree.check();
@@ -66,7 +67,7 @@ test("bot chat can isolate read-only work or keep the source directory on each l
   } finally { await studio.close(); }
 });
 
-test("bot home remembers independent work and leadership separately and reuses the original card", async () => {
+test("bot home remembers independent work and leadership separately and prevents duplicate cards", async () => {
   test.setTimeout(150_000);
   const denied = "在PrivateDesk项目修复支付按钮";
   const check = "在GuideBook项目排查目录缺页";
@@ -131,7 +132,8 @@ test("bot home remembers independent work and leadership separately and reuses t
     const cancel = async (draft: string, count: number) => {
       await prompt.getByRole("button", { name: "取消", exact: true }).click();
       await expect(prompt).toHaveCount(0);
-      await expect(input).toHaveText(draft);
+      await expect(input).toHaveText("");
+      await expect(page.locator(".msg-user").filter({hasText:draft}).last()).toBeVisible();
       expect(await cards()).toHaveLength(count);
     };
     const confirm = async (lead: boolean) => {
@@ -164,11 +166,12 @@ test("bot home remembers independent work and leadership separately and reuses t
 
     const avatar = await open(alice);
     await send(denied);
-    await expect(prompt).toContainText("超出工作范围");
+    await expect(page.locator(".msg-agent").last()).toContainText("无法确定目标项目");
     expect(visibleProjects).not.toContain("PrivateDesk");
     await expect(prompt.getByRole("button", { name: /创建并开始/ })).toHaveCount(0);
     await shot("outside-scope");
-    await cancel(denied, 0);
+    await expect(prompt).toHaveCount(0);
+    expect(await cards()).toHaveLength(0);
     const repair = "请修复登录按钮";
     await send(repair);
     await identity(alice, avatar, "高", shop, repair);
@@ -177,21 +180,14 @@ test("bot home remembers independent work and leadership separately and reuses t
     await cancel(repair, 0);
     expect(await grants(alice)).toEqual([]);
     await shot("execute-cancelled");
-    await input.press("Enter");
+    await send(repair);
     await confirm(false);
     const original = await created(1, shop, false, "修复登录按钮");
     await send(repair);
-    await expect(prompt).toContainText("核对原任务");
-    const candidate = prompt.getByRole("button", { name: new RegExp(original.title) });
-    await expect(candidate).toHaveAttribute("aria-pressed", "false");
-    await candidate.click();
-    await expect(candidate).toHaveAttribute("aria-pressed", "true");
-    await expect(prompt.getByRole("button", { name: /创建并开始/ })).toHaveCount(0);
+    await expect(page.locator(".msg-agent").last()).toContainText("同名工作");
+    await expect(prompt).toHaveCount(0);
     await shot("reuse-original");
-    await prompt.getByRole("button", { name: "打开原任务" }).click();
-    await expect(page.getByTestId("task-title")).toContainText(original.title);
     expect((await cards()).map(t => t.id)).toEqual([original.id]);
-    await open(alice);
     await auto("请修复结算图标", false);
     await created(2, shop, false, "修复结算图标");
 
@@ -211,7 +207,7 @@ test("bot home remembers independent work and leadership separately and reuses t
     await shot("lead-first");
     await cancel(team, 3);
     expect((await grants(alice)).map(g => g.kind)).toEqual(["execute", "execute"]);
-    await input.press("Enter");
+    await send(team);
     await confirm(true);
     await created(4, shop, true, "开发一套完整的商城系统");
     await auto("请开发一套完整的仓储系统", true);

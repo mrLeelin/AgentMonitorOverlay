@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { test, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -90,7 +91,7 @@ test("普通群由群主按模型结果选人和协作方式，正文与摘要�
       if (m.议题===quote) return {kind:"text",text:explain};
       if (m.议题==="谢谢") return {kind:"text",text:"不客气，意见已留在群里。"};
       const prior=m.上下文?.at(-1);
-      if (m.议题===confirmation && prior?.本人===opening && prior.回复===offer) return {kind:"text",text:'{"invite":[1],"mode":"relay"}'};
+      if (m.议题===confirmation && prior?.本人===opening && prior.回复===offer) return roomTool(m,{invite:[1],mode:"relay"});
       if (m.议题===confirmation && prior?.本人===quote && prior.回复===explain) return {kind:"text",text:"只说明用法就好，这里没有邀请其他人。"};
       return {kind:"text",text:"缺少上轮本人原话或主持人问题。"};
     }
@@ -151,8 +152,11 @@ test("普通群由群主按模型结果选人和协作方式，正文与摘要�
 
 test("project group automatically invites relevant specialists and respects a single mention", async () => {
   const studio = await launchStudio({ taskSidebar:false, mockScript: ({ lastUserText: text }) => {
-    if (text.includes("意图判断")) return {kind:"text",text:text.includes("好的，谢谢")?'{"action":"acknowledge"}':'{"action":"discuss"}'};
-    if (text.includes("候选成员")) return { kind:"text", text:'{"invite":[1,2,3]}' };
+    if (text.includes('"群内工具":')) {
+      const room=JSON.parse(text);
+      if (room.议题.includes("好的，谢谢")) return roomTool(room,{action:"acknowledge"});
+      if (!room.可用团队.some((b:{点名:boolean})=>b.点名)) return roomTool(room,{action:"collaborate",panel:{chair:1,speakers:[2,3,4]}});
+    }
     if (text.includes("已有意见") && text.includes('"name":')) return { kind:"text", text:JSON.stringify({summary:"战斗入场先展示双方阵容，再切换到可操作的战斗界面。主界面用卡牌插画突出主操作，保留跳过入场的选项。"}) };
     return { kind:"text", text:text.includes("小绘") ? "用卡牌插画突出主操作。" : text.includes("小码") ? "跳过时应恢复战斗镜头和输入。" : "入场时依次展示双方阵容。" };
   } });
@@ -200,8 +204,8 @@ test("project group automatically invites relevant specialists and respects a si
 
 test("project chat reads only real directory names and retains the request through short replies",async()=>{
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>({
-    kind:"text", text:text.includes("刚才说的目录") ? text.includes("意图判断") ? '{"action":"discuss"}' : "建议先看 Assets。" :
-      text.includes("意图判断") && text.includes("300字以内") ? '{"action":"directories","depth":2}' :
+    kind:"text", text:text.includes("刚才说的目录") ? "建议先看 Assets。" :
+      text.includes('"群内工具":') && text.includes("300字以内") ? roomTool(JSON.parse(text),{action:"directories",depth:2}).text :
       text.includes("实际目录") && text.includes("Assets/Scenes") ? '[{"index":1,"purpose":"游戏资源"},{"index":2,"purpose":"项目配置"},{"index":3,"purpose":"场景资源"}]' : "未收到项目上下文",
   })});
   const {page,app}=studio;
@@ -244,16 +248,19 @@ test("project chat reads only real directory names and retains the request throu
 
 test("a confirmed project proposal hands over to a writable lead and shows only one work card", async () => {
   const proposal = "先制作大厅主视觉和战斗入场分镜。双方阵容依次出现，玩家可以跳过入场动画。";
+  const original="请实现大厅改版和战斗入场动画，保留原有卡面和结算页。";
+  let repeatedPlanning=0;
   const studio = await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
-    if (lastUserText.includes('"意图判断":true')) {
+    if (lastUserText.includes('"群内工具":')) {
       const m=JSON.parse(lastUserText);
-      if (m.议题.startsWith("按这版方案做")) return {kind:"text",text:'{"action":"approve","changesAllowed":true,"round":2}'};
-      if (m.议题==="按这个方案做") return {kind:"text",text:'{"action":"approve","changesAllowed":true}'};
+      if (m.议题===original) return roomTool(m,{action:"collaborate",panel:{chair:1,speakers:[2,3]}});
+      if (m.议题.startsWith("按这版方案做")) return roomTool(m,{"action":"approve","changesAllowed":true,"round":2,kind:"lead",member:2});
+      if (m.议题==="按这个方案做") return roomTool(m,{"action":"approve","changesAllowed":true});
       const member=m.可用团队.find((b:{姓名:string})=>b.姓名==="小码").编号;
-      return {kind:"text",text:JSON.stringify({action:"assign",changesAllowed:true,kind:"lead",member})};
+      return roomTool(m,{action:"assign",changesAllowed:true,kind:"lead",member});
     }
-    return {kind:"text",text:lastUserText.includes("候选成员")?'{"invite":[1,2]}':
-      lastUserText.includes('"name":')?JSON.stringify({summary:proposal}):lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。"};
+    if (lastUserText.includes("候选成员")) repeatedPlanning++;
+    return {kind:"text",text:lastUserText.includes('"name":')?JSON.stringify({summary:proposal}):lastUserText.includes("小绘")?"统一卡牌边框与大厅材质。":"跳过时恢复镜头和输入。"};
   }});
   const {page,app}=studio;
   try {
@@ -278,11 +285,11 @@ test("a confirmed project proposal hands over to a writable lead and shows only 
     await input.fill("按这个方案做");
     await send.click();
     await expect(timeline).toContainText("没有找到这次引用的同项目讨论");
-    const original="请实现大厅改版和战斗入场动画，保留原有卡面和结算页。";
     await input.fill(original);
     await expect(send).toBeEnabled();
     await input.press("Enter");
     await expect(timeline).toContainText(proposal,{timeout:30000});
+    expect(repeatedPlanning).toBe(0);
     expect((await board()).cards).toHaveLength(0);
     await input.fill("按这个方案做之前先讨论，不要开工。");
     await expect(send).toBeEnabled();
@@ -335,7 +342,7 @@ test("a confirmed project proposal hands over to a writable lead and shows only 
 });
 
 test("edited and restored continuation stays on the original project, and a newer summary invalidates a draft approval",async()=>{
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({kind:"text",text:lastUserText.includes("意图判断")?(lastUserText.includes("实现一个像")?'{"action":"clarify","question":"这是参考对象吗？"}':'{"action":"discuss"}'):"方案是给战斗增加可跳过的入场分镜。可以参考 SuperCards 的卡牌动效。"})});
+  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({kind:"text",text:lastUserText.includes('"群内工具":') && JSON.parse(lastUserText).议题.includes("实现一个像")?"这是参考对象吗？":"方案是给战斗增加可跳过的入场分镜。可以参考 SuperCards 的卡牌动效。"})});
   const {page}=studio;
   try {
     const game=await project(studio,"SuperCards");

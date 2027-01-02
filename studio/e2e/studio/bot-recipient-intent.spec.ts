@@ -62,21 +62,12 @@ test("替换正文、前缀重合和引用不会恢复旧收件人或投递方�
   } finally { await studio.close(); }
 });
 
-for (const room of ["普通会话", "主聊天", "临时聊天"] as const) test(room + "带图和文件询问已选成员，模型选择消息时不弹交办窗", async () => {
+for (const room of ["普通会话", "主聊天", "临时聊天"] as const) test(room + "带图和文件直接发给已选成员，不先问模型或弹交办窗", async () => {
   const delegated = room === "普通会话", first = room === "临时聊天";
-  const question = "先只解释画面，不开单，可以吗？";
-  const answer = first ? "先只看图" : "对的";
-  const decisions: { text: string; 图片数: number; 文件数: number; 收件人: { name: string }[];
-    本轮澄清?: { 本人: string; 追问: string }[]; 本人补充?: string }[] = [];
+  const preflight:string[]=[];
   const studio = await launchStudio({ taskSidebar: false, mockScript: req => {
     const text = req.lastUserText;
-    if (text.includes('"带材料联系已选成员":true')) {
-      decisions.push(JSON.parse(text));
-      if (room === "主聊天" && decisions.length === 1) return { kind: "text", text: "没有结构化结果" };
-      const last = decisions.at(-1)!;
-      const answered = last.本轮澄清?.[0]?.追问 === question && last.本轮澄清[0].本人.includes("这张图什么意思") && last.本人补充?.trim() === answer;
-      return { kind: "text", text: JSON.stringify(answered ? { action: "message" } : { action: "clarify", question }) };
-    }
+    if(text.includes('"带材料联系已选成员":true')) preflight.push(text);
     if (text.includes("【AMO Bot 提及】")) {
       const mentionId = text.match(/mentionId 为 ([\w-]+)/)?.[1];
       if (!req.afterToolOutput && mentionId) return defaultScript({ ...req, lastUserText: "[[mcp: bot_ask " + JSON.stringify({ mentionId, text: "这张图什么意思？" }) + "]]" });
@@ -116,7 +107,8 @@ for (const room of ["普通会话", "主聊天", "临时聊天"] as const) test(
     await expect(field.getByTestId("inline-resource")).toHaveCount(2);
     await expect(field.locator(".bot-mention-chip")).toHaveCount(1);
     await expect(dialog).toHaveCount(0);
-    expect(decisions).toHaveLength(0);
+    page.on("request",req=>{if(req.url().endsWith("/bot-mentions/resolve"))preflight.push(req.url());});
+    expect(preflight).toHaveLength(0);
     const sent: string[] = [];
     if (first) await page.route("**/api/bots/" + recipient.id + "/requests", async route => {
       sent.push(route.request().postDataJSON().id);
@@ -124,27 +116,8 @@ for (const room of ["普通会话", "主聊天", "临时聊天"] as const) test(
       await route.fetch();
       await route.abort();
     });
-    if (room === "主聊天") {
-      const failed = page.waitForResponse("**/api/bot-mentions/resolve");
-      await field.press("Enter");
-      expect((await failed).ok()).toBe(false);
-      await expect(field).toBeEditable();
-      await expect(field.getByTestId("inline-resource")).toHaveCount(2);
-      expect(await api<BotRequest[]>("GET", "/api/bot-requests")).toHaveLength(0);
-      await expect(dialog).toHaveCount(0);
-    }
-    await field.press("Enter");
-    const notice = page.getByTestId("recipient-question");
-    await expect(notice).toContainText(question);
-    await expect(field).toBeFocused();
-    await expect(field).toContainText("这张图什么意思");
-    await expect(field.getByTestId("inline-resource")).toHaveCount(2);
-    await expect(dialog).toHaveCount(0);
-    expect(await api<BotRequest[]>("GET", "/api/bot-requests")).toHaveLength(0);
-    await page.keyboard.insertText(answer);
-    await expect(notice).toContainText(question);
-    await expect(field).toContainText(answer);
-    if (first) await screenshot(app, "studio", "tmp-bot-attachment-consult", page);
+    const notice=page.getByTestId("recipient-question");
+    if (first) await screenshot(app,"studio","tmp-bot-attachment-consult",page);
     await field.press("Enter");
     if (first) {
       await expect.poll(() => sent.length).toBe(1);
@@ -160,30 +133,20 @@ for (const room of ["普通会话", "主聊天", "临时聊天"] as const) test(
     await expect.poll(async () => (await requests()).filter(r => r.sessionId).length, { timeout: 20_000 }).toBe(1);
     const [letter] = await requests();
     expect(letter!.destination).toBe("new");
-    expect(letter!.text).not.toContain(question);
-    if (!delegated) expect(letter!.text).toContain(answer);
+    expect(letter!.text).toContain("这张图什么意思");
     await expect(notice).toHaveCount(0);
     expect(!!letter!.reportToSource).toBe(delegated);
     expect(splitFileRefItems(letter!.text).refs.map(ref => ref.path)).toContain(file);
     await expect.poll(async () => (await items(studio, letter!.sessionId!)).some(i => i.type === "user" && i.images?.length === 1)).toBe(true);
-    expect(decisions).toHaveLength(room === "主聊天" ? 3 : 2);
-    for (const decision of decisions) {
-      expect(decision).toMatchObject({ 图片数: 1, 文件数: 1, 收件人: [{ name: recipient.name }] });
-      expect(decision.text).toContain("@校稿员");
-      expect(decision.text).toContain("这张图什么意思");
-    }
+    expect(preflight).toHaveLength(0);
+    expect((await items(studio,letter!.sessionId!)).filter(item=>item.type==="user")).toHaveLength(1);
     await expect(dialog).toHaveCount(0);
     expect((await api<BotWorkBoard>("GET", "/api/bots/" + recipient.id + "/work")).cards).toHaveLength(0);
   } finally { await studio.close(); }
 });
 
-test("临时草稿只保留本次追问，撤回、切换收件目标或更换附件都不复用", async () => {
-  const calls: { 本轮澄清?: unknown }[] = [];
-  const studio = await launchStudio({ mockScript: req => {
-    if (!req.lastUserText.includes('"带材料联系已选成员":true')) return defaultScript(req);
-    calls.push(JSON.parse(req.lastUserText));
-    return { kind: "text", text: JSON.stringify({ action: "clarify", question: "先说明第 " + calls.length + " 处吗？" }) };
-  } });
+test("临时聊天切换目标和更换附件只发最终选中的一份", async () => {
+  const studio = await launchStudio();
   const { page, api } = studio;
   try {
     const work = await project(studio, "RecipientDraftFixture");
@@ -201,36 +164,26 @@ test("临时草稿只保留本次追问，撤回、切换收件目标或更换�
       await page.getByTestId("bot-chat-attach-input").setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(TINY_PNG_BASE64, "base64") });
       await expect(field.locator(".resource-image")).toHaveAttribute("data-state", "ready");
     };
-    const ask = async (count: number) => {
-      await field.press("Enter");
-      await expect(notice).toContainText("先说明第 " + count + " 处吗？");
-      await expect(field).toBeEditable();
-      expect(calls).toHaveLength(count);
-    };
     await select(page, field, reviewer);
     await paste(field, "这张图怎么看？");
     await image("草稿.png");
-    await ask(1);
-    await open();
-    await expect(notice).toContainText("先说明第 1 处吗？");
-    await ask(1);
-    await notice.getByRole("button", { name: "撤回追问" }).click();
     await expect(notice).toHaveCount(0);
-    await expect(field).toContainText("这张图怎么看");
-    await ask(2);
+    expect(studio.mock!.requests).toHaveLength(0);
     await field.locator(".bot-mention-chip").click();
     await page.getByLabel("目标聊天").selectOption("new");
     await page.keyboard.press("Escape");
     await expect(notice).toHaveCount(0);
-    await ask(3);
     await field.getByRole("button", { name: /移除 .*草稿.png/ }).click();
     await expect(notice).toHaveCount(0);
     await image("换一张.png");
-    await ask(4);
-    await field.fill("不再发给刚才的人。");
-    await expect(notice).toHaveCount(0);
-    expect(calls.every(c => c.本轮澄清 === undefined)).toBe(true);
     expect(await api<BotRequest[]>("GET", "/api/bot-requests")).toHaveLength(0);
+    await field.press("Enter");
+    await expect.poll(async()=>(await api<BotRequest[]>("GET","/api/bot-requests")).length).toBe(1);
+    const [letter]=await api<BotRequest[]>("GET","/api/bot-requests");
+    expect(letter).toMatchObject({destination:"new",botId:reviewer.id});
+    expect(letter!.text).toContain("换一张.png");
+    expect(letter!.text).not.toContain("草稿.png");
+    await expect(notice).toHaveCount(0);
   } finally { await studio.close(); }
 });
 

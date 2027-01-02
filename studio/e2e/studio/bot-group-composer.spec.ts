@@ -6,7 +6,7 @@ import { launchStudio, screenshot } from "../support/studio.js";
 
 test("团队输入框保留草稿、按项目查文件，普通聊天和独立讨论都能发送附图", async () => {
   const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => ({
-    kind: "text", text: lastUserText.includes("意图判断") ? '{"action":"discuss"}' : "已收到参考资料。",
+    kind: "text", text: "已收到参考资料。",
   }) });
   try {
     const { app, page } = studio;

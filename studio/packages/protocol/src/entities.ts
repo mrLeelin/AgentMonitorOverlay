@@ -661,7 +661,9 @@ export type SessionItem =
   | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction; leadPatch?: LeadPatch; leadOperation?: LeadOperation; collaborationDecisionId?: Id; latestAddition?: string;
     /** Earlier exchanges attached to a personal job. An empty list denotes an independent new job. */
     botContextIds?:Id[];
-    botConversation?: { botId: Id; workspaceId?: Id; binding: string } & ({ kind: "progress" | "append"; taskId: Id; resultVersion?: number; reply?: string; returned?:true; recognized?:true } | { kind: "clarify"; question: string; attachments?:Id[] } | { kind:"answer"; reply:string; attachments?:Id[] } |
+    /** The original message already appears in the native transcript. Render only the tool receipt. */
+    botSourceItemId?: Id;
+    botConversation?: { botId: Id; workspaceId?: Id; binding: string } & ({ kind: "progress" | "append"; taskId: Id; resultVersion?: number; reply?: string; returned?:true; recognized?:true } | { kind: "clarify"; question: string; attachments?:Id[] } | { kind:"answer"; reply:string; attachments?:Id[]; inspection?:true; operation?:{id:Id;image?:true;taskId?:Id} } |
       { kind:"revision";taskId:Id;resultId:Id;attachments?:Id[];requirement?:string }) })
   /**
    * The conversation's context was summarised to free room (stage 12, S12-E): Claude's compact_boundary, Codex's

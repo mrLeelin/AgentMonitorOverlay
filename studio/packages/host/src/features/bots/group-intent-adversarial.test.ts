@@ -1,3 +1,4 @@
+import { groupTool } from "./chat-tools.test-support.js";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +34,7 @@ function team() {
   const model = vi.spyOn(runtime,"replyOnly");
   const turn = async (id:string,text:string,decision:object,answer?:string) => {
     const topicId = latestGroupTopic(posts())?.id ?? null;
-    model.mockResolvedValueOnce(JSON.stringify(decision));
+    if (decision!==discuss) model.mockImplementationOnce(groupTool(decision));
     if (answer) model.mockResolvedValueOnce(answer);
     await host.bots.post(group.id,{id,text,organize:"discuss",targetIds:[],natural:{mode:policy.mode,topicId}});
     const result = () => posts().find(p=>p.rootPostId===id && p.coordination?.stage==="summary" && p.replies[0]?.status==="completed");
@@ -78,7 +79,7 @@ it("retains the user's final restriction when the prior request is longer than t
   const constraint = "只解释目录的含义，严禁实际查看本地目录。";
   await turn("long","我在想是否看看项目目录。背景材料如下。"+"章节说明。".repeat(640)+constraint,discuss,"可以仅说明概念。");
   await turn("follow","就照刚才说的来。",discuss,"目录用于组织文件。");
-  const prompt = model.mock.calls[2]![0].text;
+  const prompt = model.mock.calls[1]![0].text;
   expect(prompt).toContain(constraint);
 });
 

@@ -30,7 +30,7 @@ function statusLabel(goal: SessionGoal, roundBudget: boolean): string {
 }
 
 /** Goal stays in the Agent; a fresh read and its native notifications are the only source of truth here. */
-export function useSessionGoal(link: HostLink, session: Session | null) {
+export function useSessionGoal(link: HostLink, session: Session | null, enabled = true) {
   const sessionId = session?.id ?? "";
   const runtime = session?.runtime;
   const scope = useMemo(() => ({}), [link.url, link.token, sessionId]);
@@ -42,7 +42,7 @@ export function useSessionGoal(link: HostLink, session: Session | null) {
   }, [scope]);
   const initial: GoalView = { sessionId, state: null, error: null };
   const latestView = useRef<GoalView>(initial);
-  const supported = supportsGoal(runtime) && session?.kind !== "sub" && !session?.archivedAt;
+  const supported = enabled && supportsGoal(runtime) && session?.kind !== "sub" && !session?.archivedAt;
   const [view, , refresh] = useLiveResource<GoalView>({
     initial,
     reset: true,

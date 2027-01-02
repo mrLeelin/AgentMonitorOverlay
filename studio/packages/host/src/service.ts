@@ -354,6 +354,11 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     for (const module of this.hooks) module.register();
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.bots.startGroupWork = job => new GroupWork(this,job.groupId).startAutomatic(job);
+    this.bots.operations.checkout=(task,session)=>{
+      const cwd=this.taskPlans.worktrees.collaborationCwd(task,session);
+      this.worktrees.assertAvailable(cwd);
+      return cwd;
+    };
     this.devices.groupWork = (id,check) => new GroupWork(this,id,undefined,check);
     this.bots.deviceInput = (binding,id,session) => this.devices.botInput(binding,id,session);
     this.bots.deviceRoleChanged = id => this.devices.roleChanged(id);
@@ -450,6 +455,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.sessions.inbox.workerProgress = (item, decision) => this.orchestration.workerProgress(item, decision);
     this.sessions.inbox.validateProducerMessage = (item) => {
       this.devices.validateQueued(item);
+      if (item.id.startsWith("gorilla-continue:")) this.gorilla.validateContinuation(item);
       validateFollowUp(this, item);
       this.releasePlans.validateProducerMessage(item);
       this.bots.completion.validate(item);

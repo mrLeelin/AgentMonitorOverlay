@@ -4,7 +4,7 @@ import { assign, composerModel } from "../support/bot-composer.js";
 import { firstSession, project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-for (const temporary of [false, true]) test((temporary ? "临时聊天" : "主聊天") + "只在发送时理解整句话，手动创建由本人选择执行方式", async () => {
+for (const temporary of [false, true]) test((temporary ? "临时聊天" : "主聊天") + "直接送达，手动创建由本人选择执行方式", async () => {
   const discussion = [
     (temporary ? "/src/main.ts 里" : "") + "开单按钮的说明是怎么写的？最后四个字是，转为任务",
     "今天过得怎么样？",
@@ -43,7 +43,7 @@ for (const temporary of [false, true]) test((temporary ? "临时聊天" : "主�
       const field = temporary && i === 0 ? page.getByRole("textbox", { name: "聊天消息", exact: true }) : input;
       await field.fill(text);
       if (!i) await page.waitForTimeout(400); // Longer than the old draft debounce.
-      expect(calls).toEqual(Array(i).fill("resolve"));
+      expect(calls).toEqual([]);
       expect(interpreted).toEqual(discussion.slice(0, i));
       await expect(page.locator(".bot-home-work-hint, .bot-home-work-dialog, .local-bot-ticket")).toHaveCount(0);
       await field.press("Enter");
@@ -64,11 +64,11 @@ for (const temporary of [false, true]) test((temporary ? "临时聊天" : "主�
     await expect(modal.locator("blockquote")).toHaveText(instruction);
     await expect(manual).toHaveCount(0);
     await modal.getByRole("button", { name: "取消", exact: true }).click();
-    await expect(input).toHaveText(instruction);
-    await expect(input).toBeFocused();
+    await expect(input).toHaveText("");
+    await expect(page.getByTestId("msg-user").filter({hasText:instruction})).toHaveCount(1);
     const history = [...discussion, instruction];
     expect(interpreted).toEqual(history);
-    expect(calls).toEqual(history.map(() => "resolve"));
+    expect(calls).toEqual(["cancel"]);
     await page.getByRole("button", { name: "添加", exact: true }).click();
     await page.getByRole("menuitem", { name: /创建任务/ }).click();
     await page.getByRole("button", { name: "创建任务 · 选择专题或项目" }).click();
@@ -89,7 +89,7 @@ for (const temporary of [false, true]) test((temporary ? "临时聊天" : "主�
     await manual.getByRole("button", { name: "取消", exact: true }).click();
     await expect(input).toHaveText(instruction);
     expect(interpreted).toEqual(history);
-    expect(calls).toEqual(history.map(() => "resolve"));
+    expect(calls).toEqual(["cancel"]);
     expect(await cards()).toHaveLength(0);
     if (!temporary) {
       await mode.uncheck();
@@ -130,9 +130,9 @@ test("相同短回复随上文改变含义，模型返回异常时保留原话�
     if (本人 !== phrase) return { action: "chat" };
     const last = 上下文.at(-1)?.回复 ?? "";
     previous.push(last);
-    if (last !== proposal) return { action: "chat" };
+    if (last !== proposal && previous.length===1) return { action: "chat" };
     if (previous.length === 2) return { action: "unknown" };
-    return { action: "approve", round: 上下文.length, kind: "execute", changesAllowed: true, evidence: phrase };
+    return { action: "approve", round: 上下文.findIndex(r=>r.回复===proposal)+1, kind: "execute", changesAllowed: true, evidence: phrase };
   }, ({ lastUserText }) => ({ kind: "text", text: lastUserText.includes(explain) ? discuss : lastUserText.includes(request) ? proposal : "先介绍按钮的位置和作用。" })) });
   const { page, api } = studio;
   try {
@@ -151,19 +151,20 @@ test("相同短回复随上文改变含义，模型返回异常时保留原话�
     }
     expect(previous).toEqual([discuss]);
     await input.fill(phrase);
-    const failed = page.waitForResponse("**" + path + "/home-work/resolve");
     await input.press("Enter");
-    expect((await failed).ok()).toBe(false);
+    await expect(page.getByTestId("msg-agent").filter({hasText:"工具参数"})).toHaveCount(1,{timeout:15000});
+    await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === home.id)?.status).toBe("idle");
     await expect(input).toBeEditable();
-    await expect(input).toHaveText(phrase);
+    await expect(input).toHaveText("");
     await expect(input).toBeFocused();
     await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
-    await expect(page.getByTestId("msg-user").filter({ hasText: phrase })).toHaveCount(1);
+    await expect(page.getByTestId("msg-user").filter({ hasText: phrase })).toHaveCount(2);
+    await input.fill(phrase);
     await input.press("Enter");
     const dialog = page.getByRole("dialog", { name: "确认创建任务？" });
     await expect(dialog).toContainText(proposal);
     await expect(dialog.locator("blockquote")).toHaveText(phrase);
-    expect(previous).toEqual([discuss, proposal, proposal]);
+    expect(previous).toEqual([discuss, proposal,expect.stringContaining("工具参数")]);
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
     expect((await api<BotWorkBoard>("GET", path + "/work")).cards).toHaveLength(0);
   } finally { await studio.close(); }

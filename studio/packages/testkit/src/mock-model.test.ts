@@ -70,10 +70,10 @@ describe("defaultScript", () => {
     expect(defaultScript({ ...req(""), agentTask: "/root/explorer" })).toEqual({ kind: "text", text: "MOCK-SUB: /root/explorer" });
   });
 
-  it("treats personal routing as a structured request without interpreting the embedded message", () => {
-    const message = JSON.stringify({ 单聊意图: true, 本人: "[[slow]] 开单，转为任务", 上下文: [] });
-    expect(defaultScript(req(message))).toEqual({ kind: "text", text: '{"action":"chat"}' });
-    const example = JSON.stringify({ 例句: message });
+  it("echoes an obsolete personal routing envelope as ordinary chat", () => {
+    const message = JSON.stringify({ 单聊意图: true, 本人: "开单，转为任务", 上下文: [] });
+    expect(defaultScript(req(message))).toEqual({ kind: "text", text: "MOCK: "+message });
+    const example = JSON.stringify({ 例句: "[[slow]]"+message });
     expect(defaultScript(req(example))).toEqual({ kind: "text", text: expect.any(String), chunks: expect.any(Number), delayMs: expect.any(Number) });
     expect(defaultScript(req("{这还是普通聊天"))).toEqual({ kind: "text", text: "MOCK: {这还是普通聊天" });
   });

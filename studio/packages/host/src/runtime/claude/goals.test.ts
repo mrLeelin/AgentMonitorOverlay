@@ -80,6 +80,23 @@ describe("Claude Goal native journal and action ordering", () => {
     expect(sent).toEqual([]);
   });
 
+  it("consumes only the zero-turn result of the acknowledged internal read", async () => {
+    const { goals, id, sent, live, ack } = harness();
+    const reading = goals.get(id);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    live.running = true;
+    ack(0, "", "No goal set.");
+    await reading;
+    const uuid = sent[0]!.uuid;
+    const result = (extra = {}) => goals.observe(id, live, { type: "result", num_turns: 0, local_command: "goal", user_message_uuid: uuid, ...extra } as unknown as SDKMessage);
+    expect(result({ user_message_uuid: "typed-goal" })).toBe(false);
+    expect(result({ user_message_uuids: [uuid, "real-message"] })).toBe(false);
+    expect(result({ num_turns: 1 })).toBe(false);
+    expect(result({ local_command: "other" })).toBe(false);
+    expect(result({ user_message_uuids: [uuid] })).toBe(true);
+    expect(result()).toBe(false);
+  });
+
   it("coalesces concurrent cold reads instead of returning a command conflict", async () => {
     const { goals, id, sent, ack } = harness();
     const first = goals.get(id), second = goals.get(id);

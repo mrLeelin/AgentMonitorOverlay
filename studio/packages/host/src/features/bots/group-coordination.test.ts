@@ -1,3 +1,4 @@
+import { groupTool,groupCall } from "./chat-tools.test-support.js";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { setWorkspaceAllowedBots } from "../../store/workspace-bots.js";
 import { GroupCoordinations } from "./group-coordination.js";
-import { projectIntent } from "./group-intent.js";
+import { projectToolArgs } from "./group-intent.js";
 import { directoryRecord, panelMembers, panelSummary } from "./group-panel.js";
 
 const profiles: ModelProfile[] = [
@@ -86,10 +87,11 @@ function projectGroup() {
 
 it("answers casual project chat directly with its context, without inviting specialists or creating work",async()=>{
   const {runtime,store,send,posts,project,a}=projectGroup();
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("你觉得哪一回合最慢？")
-    .mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("那就先聊开局的等待时间。");
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce("你觉得哪一回合最慢？")
+    .mockResolvedValueOnce("那就先聊开局的等待时间。");
   await send("one","这战斗节奏有点慢");
   expect(await send("two","第一回合吧","one")).toBe("那就先聊开局的等待时间。");
+  expect(model).toHaveBeenCalledTimes(2);
   const input=JSON.parse(model.mock.calls.at(-1)![0].text);
   expect(input.上下文).toEqual([{本人:"这战斗节奏有点慢",回复:"你觉得哪一回合最慢？"}]);
   expect(input.候选成员).toBeUndefined();
@@ -102,7 +104,7 @@ it("answers a named read-only directory check from real paths and keeps the orig
   const before = readdirSync(project.path,{recursive:true});
   const model = vi.spyOn(runtime,"replyOnly").mockImplementation(async ({text})=>{
     const input = JSON.parse(text);
-    if (input.意图判断) return '{"action":"directories","depth":2}';
+    if (input.群内工具) return groupCall({text},{action:"directories",depth:2});
     return JSON.stringify([{index:input.实际目录.indexOf("Assets/SceneShelf")+1,purpose:"可能存放场景"}]);
   });
   const original = "@小夏 帮我检查一下当前项目的目录结构，简单介绍一下主要目录分别是做什么的。只读查看，不修改任何文件，300字以内。";
@@ -118,7 +120,7 @@ it("answers a named read-only directory check from real paths and keeps the orig
   await host.bots.post(group.id,message("three",last,"two"));
   expect(model).toHaveBeenCalledTimes(6);
   const requests = model.mock.calls.map(([args])=>JSON.parse(args.text));
-  expect(requests[0]).toMatchObject({成员:"小夏",项目:"SuperCards",意图判断:true,议题:original});
+  expect(requests[0]).toMatchObject({成员:"小夏",项目:"SuperCards",群内工具:{tool:"bot_group_action"},议题:original});
   expect(requests[1].实际目录).toEqual(["Assets","Assets/SceneShelf"]);
   expect(requests[4].上下文).toEqual([{本人:original,回复:first},{本人:follow,回复:second}]);
   for (const secret of [project.path,"unshared.txt","不应进入模型的内容","私人记忆"]) expect(JSON.stringify(requests)).not.toContain(secret);
@@ -135,12 +137,12 @@ it("keeps the person's full constraints but avoids replaying long prior replies 
   host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id]});
   const earlier = "请只给建议，" + "背景".repeat(100) + "。末尾要求：禁止修改文件";
   const long = "以往意见".repeat(740) + "末尾标识";
-  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce(long);
+  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce(long);
   await send("old", "小夏，" + earlier);
-  model.mockResolvedValueOnce('{"action":"collaborate","panel":{"chair":1,"speakers":[2,3],"standalone":true}}')
+  model.mockImplementationOnce(groupTool({"action":"collaborate","panel":{"chair":1,"speakers":[2,3],"standalone":true}}))
     .mockResolvedValueOnce("第一条意见").mockResolvedValueOnce("第二条意见").mockResolvedValueOnce('{"summary":"检查影响"}');
   await send("new","请测试和策划分别讨论，沿用原限制。","old");
-  const prompts = model.mock.calls.slice(2).map(([args]) => args.text);
+  const prompts = model.mock.calls.slice(1).map(([args]) => args.text);
   expect(prompts).toHaveLength(4);
   if (process.env.AMO_MESSAGE_BENCHMARK) console.log({ panelChars: prompts.join("").length });
   for (const prompt of prompts) expect(prompt).toContain(earlier);
@@ -153,10 +155,10 @@ it.each(["请策划比较刚才第二种方案。","请策划评估测试的建�
   const {runtime,send,host,input,group,a,b}=projectGroup();
   const c=host.bots.save({...input,name:"策划"});
   host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id]});
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"collaborate","panel":{"chair":1,"speakers":[2]}}')
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"collaborate","panel":{"chair":1,"speakers":[2]}}))
     .mockResolvedValueOnce("第二种方案用分组计时").mockResolvedValueOnce('{"summary":"两种都可以"}');
   await send("prior","请测试提方案");
-  model.mockResolvedValueOnce('{"action":"collaborate","panel":{"chair":1,"speakers":[3],"standalone":true}}')
+  model.mockImplementationOnce(groupTool({"action":"collaborate","panel":{"chair":1,"speakers":[3],"standalone":true}}))
     .mockResolvedValueOnce("应对照计时").mockResolvedValueOnce('{"summary":"核对计时"}');
   await send("change",text,"prior");
   const speaker=JSON.parse(model.mock.calls.at(-2)![0].text);
@@ -168,7 +170,7 @@ it.each(["请策划比较刚才第二种方案。","请策划评估测试的建�
 it("does not publish a late directory result when the chair loses project access",async()=>{
   const {host,runtime,store,group,posts,project,b,message} = projectGroup();
   const waiting = delayedReply();
-  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories"}').mockImplementation(()=>waiting.promise);
+  const model = vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"directories"})).mockImplementation(()=>waiting.promise);
   await host.bots.post(group.id,message("one","请介绍项目目录"));
   await vi.waitFor(()=>expect(model).toHaveBeenCalledTimes(2));
   setWorkspaceAllowedBots(store,project.id,[b.id]);
@@ -178,14 +180,36 @@ it("does not publish a late directory result when the chair loses project access
   expect(JSON.stringify(posts())).not.toMatch(/迟到的说明|SceneShelf/);
 });
 
+it("declines an out-of-policy assignment in a plan-first room without a second routing pass",async()=>{
+  const {host,runtime,group,project,message,posts,store}=projectGroup();
+  host.bots.patchGroup(group.id,{policy:{mode:"plan",workspaceId:project.id}});
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({action:"assign",kind:"lead",changesAllowed:true,member:2}));
+  const root=message("proposal","先规划，再决定是否开工。");
+  await host.bots.post(group.id,{...root,natural:{mode:"plan",topicId:null}});
+  await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("先给出方案"));
+  expect(model).toHaveBeenCalledOnce();
+  expect(posts()[0]?.coordination?.resolution).toBe("blocked");
+  expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
+});
+
+it("sends one ordinary answer per explicitly selected project group member",async()=>{
+  const {host,runtime,group,message,posts,a,b}=projectGroup();
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementation(async input=>JSON.parse(input.text).成员+"独立答复");
+  await host.bots.post(group.id,{...message("pair","你们分别怎么看？"),targetIds:[a.id,b.id]});
+  await vi.waitFor(()=>expect(posts().flatMap(p=>p.replies).filter(r=>r.status==="completed")).toHaveLength(2));
+  expect(model).toHaveBeenCalledTimes(2);
+  expect(posts().flatMap(p=>p.replies.map(r=>r.botId)).sort()).toEqual([a.id,b.id].sort());
+  expect(model.mock.calls.map(([r])=>JSON.parse(r.text).议题)).toEqual(["你们分别怎么看？","你们分别怎么看？"]);
+});
+
 it("settles a directory request addressed to several members without leaving phantom work in the group",async()=>{
   const {host,runtime,group,posts,message,a,b} = projectGroup();
-  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
+  const model = vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"directories","depth":2})).mockResolvedValueOnce("[]");
   await host.bots.post(group.id,{...message("multi","@小夏 @测试 只读查看目录"),targetIds:[a.id,b.id]});
   await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("SceneShelf"));
   expect(posts().flatMap(p=>p.replies).map(r=>r.status)).toEqual(["completed"]);
   expect(model).toHaveBeenCalledTimes(2);
-  model.mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("测试意见").mockResolvedValueOnce('{"summary":"检查结果"}');
+  model.mockImplementationOnce(groupTool({action:"discuss"})).mockResolvedValueOnce("测试意见").mockResolvedValueOnce('{"summary":"检查结果"}');
   await host.bots.post(group.id,{...message("discuss","@小夏 @测试 讨论测试方法","multi"),targetIds:[a.id,b.id]});
   await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("检查结果"));
   expect(posts()[1]?.replies).toMatchObject([{botId:b.id,status:"completed",result:"测试意见"}]);
@@ -196,18 +220,19 @@ it("settles a directory request addressed to several members without leaving pha
 it("keeps malformed intent, forged paths and unconfirmed writes out of both the directory reader and work queue",async()=>{
   const {runtime,store,posts,send} = projectGroup();
   const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce("同意开工")
-    .mockResolvedValueOnce('{"action":"directories","path":"../"}').mockResolvedValueOnce('{"action":"assign"}');
+    .mockImplementationOnce(groupTool({"action":"directories","path":"../"})).mockImplementationOnce(groupTool({"action":"assign"}));
   await send("one","看看");
   await send("two","再看看","one");
   await send("three","评估一下","two");
   expect(model).toHaveBeenCalledTimes(3);
-  expect(posts().every(p=>p.coordination?.resolution==="blocked")).toBe(true);
+  expect(posts().find(p=>p.rootPostId==="one")?.replies[0]?.result).toBe("同意开工");
+  expect(posts().filter(p=>p.id!=="one" && p.rootPostId!=="one").every(p=>p.coordination?.resolution==="blocked")).toBe(true);
   expect(store.listTasks().filter(t=>t.lead)).toHaveLength(0);
 });
 
 it("rejects natural routing for stale drafts, guest summaries or batches and never carries the project transcript to ordinary chat",async()=>{
   const {host,runtime,group,project,b,message,send,posts} = projectGroup();
-  const model = vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("无效说明").mockResolvedValue("普通答复");
+  const model = vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"directories","depth":2})).mockResolvedValueOnce("无效说明").mockResolvedValue("普通答复");
   expect(await send("one","只读目录")).toContain("SceneShelf");
   await expect(host.bots.post(group.id,message("stale","确认"))).rejects.toThrow("新话题");
   const batch = {id:"00000000-0000-4000-8000-000000000001",index:0,count:2};
@@ -225,10 +250,10 @@ it("rejects natural routing for stale drafts, guest summaries or batches and nev
 it("keeps the inspection schema closed and never promotes evidence to an approved plan",async()=>{
   for (const query of [{kind:"source",terms:["../secret"]},{kind:"source",terms:["C:/src"]},{kind:"diff",revision:"HEAD~3"},
     {kind:"git",command:"git push"},{kind:"git",limit:999},{kind:"files",terms:[]}])
-    expect(projectIntent(JSON.stringify({action:"inspect",query}))).toBeUndefined();
+    expect(projectToolArgs({action:"inspect",query})).toBeUndefined();
   const {project,runtime,posts,send,store}=projectGroup();
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"inspect","query":{"kind":"files","terms":["unshared"]}}')
-    .mockResolvedValueOnce('{"action":"approve","changesAllowed":true,"round":1}');
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"inspect","query":{"kind":"files","terms":["unshared"]}}))
+    .mockImplementationOnce(groupTool({"action":"approve","changesAllowed":true,"round":1}));
   expect(await send("list","查找 unshared 文件")).toContain("Assets/unshared.txt");
   expect(await send("follow","继续","list")).toContain("没有可直接采用");
   expect(JSON.stringify(model.mock.calls)).not.toContain("不应进入模型的内容");
@@ -238,11 +263,11 @@ it("keeps the inspection schema closed and never promotes evidence to an approve
 
 it("rejects working-file names supplied only by the model or a previous reply",async()=>{
   const {send,runtime,store,project}=projectGroup();
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("建议查看 Other.ts。")
-    .mockResolvedValueOnce('{"action":"inspect","query":{"kind":"git","workingFiles":["Other.ts"]}}');
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce("建议查看 Other.ts。")
+    .mockImplementationOnce(groupTool({"action":"inspect","query":{"kind":"git","workingFiles":["Other.ts"]}}));
   await send("reply","小夏，你有什么建议？");
   expect(await send("file","请查 Entry.ts 是否有改动","reply")).toContain("未能在本人消息中核对指定文件");
-  expect(model).toHaveBeenCalledTimes(3);
+  expect(model).toHaveBeenCalledTimes(2);
   expect(store.listTasks().filter(t=>t.workspaceId===project.id)).toHaveLength(0);
 });
 
@@ -251,9 +276,9 @@ it("supports a live source follow-up and sharing a previous conclusion without r
   const path=join(project.path,"Scene.ts");
   writeFileSync(path,"const level = 17;");
   const query='{"action":"inspect","query":{"kind":"source","terms":["Scene.ts"]}}';
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce(query).mockResolvedValueOnce("第 1 行是 17")
-    .mockResolvedValueOnce(query).mockResolvedValueOnce("第 1 行是 28")
-    .mockResolvedValueOnce('{"action":"inspect","query":{"kind":"previous"},"panel":{"chair":1,"speakers":[2]}}')
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool(query)).mockResolvedValueOnce("第 1 行是 17")
+    .mockImplementationOnce(groupTool(query)).mockResolvedValueOnce("第 1 行是 28")
+    .mockImplementationOnce(groupTool({"action":"inspect","query":{"kind":"previous"},"panel":{"chair":1,"speakers":[2]}}))
     .mockResolvedValueOnce("沿用 28").mockResolvedValueOnce('{"summary":"原结果为 28"}');
   expect(await send("inspect","读 Scene.ts")).toContain("第 1 行是 17");
   writeFileSync(path,"const level = 28;");
@@ -274,7 +299,7 @@ it.each(["RewardClock","NotInEvidence","../../private"])("only traces an identif
   const {project,runtime,send,posts}=projectGroup();
   writeFileSync(join(project.path,"Entry.ts"),"const ready = RewardClock.canClaim();");
   writeFileSync(join(project.path,"RewardClock.ts"),"export class RewardClock { static canClaim() { return false; } }");
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"inspect","query":{"kind":"source","terms":["Entry.ts"],"trace":true}}')
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"inspect","query":{"kind":"source","terms":["Entry.ts"],"trace":true}}))
     .mockResolvedValueOnce(symbol).mockResolvedValueOnce("检查领取条件");
   const answer=await send("trace","检查 Entry.ts 中无法领取的原因");
   const calls=model.mock.calls.map(([req])=>JSON.parse(req.text));
@@ -289,7 +314,7 @@ it.each(["RewardClock","NotInEvidence","../../private"])("only traces an identif
 it("does not disclose a project query to a room with a restricted non-speaking member",async()=>{
   const {project,send,posts,runtime,store,a}=projectGroup();
   setWorkspaceAllowedBots(store,project.id,[a.id]);
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValue('{"action":"inspect","query":{"kind":"source","terms":["unshared.txt"]}}');
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementation(groupTool({"action":"inspect","query":{"kind":"source","terms":["unshared.txt"]}}));
   expect(await send("one","小夏，查一下项目源码")).toContain("受限项目资料");
   expect(model).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(posts())).not.toContain("不应进入模型");
@@ -298,7 +323,7 @@ it("does not disclose a project query to a room with a restricted non-speaking m
 it.each(["stop","permission"])("drops source analysis when cancelled or access changes (%s)",async reason=>{
   const {project,host,posts,runtime,store,a,group,message}=projectGroup();
   const waiting=delayedReply();
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"inspect","query":{"kind":"source","terms":["unshared.txt"]}}')
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"inspect","query":{"kind":"source","terms":["unshared.txt"]}}))
     .mockImplementation(()=>waiting.promise);
   await host.bots.post(group.id,message("inspection","小夏，查一下源码"));
   await vi.waitFor(()=>expect(model).toHaveBeenCalledTimes(2));
@@ -321,14 +346,14 @@ it("uses the real former speakers and an older directory record without rescanni
   const c=host.bots.save({...input,name:"小绘"}), d=host.bots.save({...input,name:"小策"}), extra=host.bots.save({...input,name:"小管"});
   host.bots.patchGroup(group.id,{memberIds:[a.id,b.id,c.id,d.id,extra.id]});
   const panel=(speakers:number[]|"previous",directories=false)=>JSON.stringify({action:"collaborate",panel:{chair:1,speakers,directories,standalone:speakers==="previous"}});
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"directories","depth":2})).mockResolvedValueOnce("[]");
   await send("read","只读查看项目目录");
   mkdirSync(join(project.path,"CreatedLater"));
   for(const id of ["one","two","three"]) {
-    model.mockResolvedValueOnce('{"action":"discuss"}').mockResolvedValueOnce("已讨论"+id);
+    model.mockResolvedValueOnce("已讨论"+id);
     await send(id,"小夏，讨论一下"+id, id==="one"?"read":id==="two"?"one":"two");
   }
-  model.mockResolvedValueOnce(panel([2,3,4])).mockResolvedValueOnce("测试意见").mockResolvedValueOnce("美术意见")
+  model.mockImplementationOnce(groupTool(panel([2,3,4]))).mockResolvedValueOnce("测试意见").mockResolvedValueOnce("美术意见")
     .mockResolvedValueOnce("策划意见").mockResolvedValueOnce('{"summary":"先体验再核对。","note":"选取同一场对局。"}');
   await host.bots.post(group.id,{...message("named","@测试 @小绘 @小策 分别说说入门方法，由小夏汇总","three"),targetIds:[b.id,c.id,d.id]});
   await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toContain("主持人补充"));
@@ -337,7 +362,7 @@ it("uses the real former speakers and an older directory record without rescanni
   const offset=model.mock.calls.length;
   model.mockImplementation(async({text})=>{
     const req=JSON.parse(text);
-    if (req.意图判断) return panel("previous",true);
+    if (req.群内工具) return groupCall({text},panel("previous",true));
     if (req.已有意见.length) return '{"summary":"小绘选择了不存在的目录。","speakers":[{"name":"小绘","text":"选择另一个目录"}]}';
     return req.成员+"选择 SceneShelf";
   });
@@ -373,7 +398,7 @@ it("separates an addressed chair from four speakers and refuses unverified direc
   host.bots.patchGroup(group.id,{memberIds:team.map(r=>r.id)});
   const model=vi.spyOn(runtime,"replyOnly").mockImplementation(async({text})=>{
     const req=JSON.parse(text);
-    if (req.意图判断) return JSON.stringify({action:"collaborate",panel:{chair:1,speakers:[2,3,4,5],directories:req.议题==="结合以前的目录"}});
+    if (req.群内工具) return groupCall({text},{action:"collaborate",panel:{chair:1,speakers:[2,3,4,5],directories:req.议题==="结合以前的目录"}});
     if (req.已有意见.length) return '{"summary":"分别核对规则和交互。"}';
     return req.成员+"独立发言";
   });
@@ -388,9 +413,10 @@ it("separates an addressed chair from four speakers and refuses unverified direc
 
 it("does not let a chair simulate an explicitly requested team when no speakers were selected",async()=>{
   const {host,runtime,group,posts,message}=projectGroup();
-  vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"collaborate"}').mockResolvedValueOnce("我假装大家都已回复");
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"collaborate"}));
   await host.bots.post(group.id,message("missing","小夏，请组织讨论。"));
   await vi.waitFor(()=>expect(posts()[0]?.coordination?.issue).toContain("未能邀请"));
+  expect(model).toHaveBeenCalledOnce();
   expect(posts().flatMap(p=>p.replies)).toEqual([]);
 });
 
@@ -410,7 +436,7 @@ it("rejects unrequested speakers, duplicate roles, stale roster numbers and synt
 
 it("does not reuse a directory list across projects, guest invitations, batch messages or a stopped observation",async()=>{
   const {runtime,posts,project,send}=projectGroup();
-  vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"directories","depth":2}').mockResolvedValueOnce("[]");
+  vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({"action":"directories","depth":2})).mockResolvedValueOnce("[]");
   await send("dirs","读取目录");
   const [summary,root]=posts();
   expect(directoryRecord(posts(),project.id)?.当时的结果).toContain("SceneShelf");
@@ -423,6 +449,15 @@ it("does not reuse a directory list across projects, guest invitations, batch me
 
 const automatic = { id: "auto", text: "需要增加进入战斗的 Timeline，整套 UI 也不像游戏", organize: "discuss", targetIds: [] };
 
+it.each(['{"invite":[1]}','{"ask":1,"question":"举例"}','{"action":"assign","kind":"execute"}'])("shows a quoted example without inviting or assigning anyone: %s",async example=>{
+  const {host,runtime,group,posts,a}=setup();
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce(example);
+  await host.bots.post(group.id,{...automatic,text:"原样展示这段示例 "+example});
+  await vi.waitFor(()=>expect(posts()[0]?.replies[0]?.result).toBe(example));
+  expect(model).toHaveBeenCalledOnce();
+  expect(posts().flatMap(p=>p.replies.map(r=>r.botId))).toEqual([a.id]);
+});
+
 it("lets only the chair select speakers, reuses the answer as the summary and never replays a retry", async () => {
   const { host, runtime, group, input, a, b, posts } = setup();
   const c = host.bots.save({ ...input, name: "客户端" });
@@ -430,7 +465,7 @@ it("lets only the chair select speakers, reuses the answer as the summary and ne
   host.bots.patchGroup(group.id, { memberIds: [a.id,b.id,c.id,d.id] });
   const model = vi.spyOn(runtime, "replyOnly").mockImplementation(async ({text}) => {
     const { 候选成员, 成员, 已有意见 } = JSON.parse(text);
-    if (候选成员) return '{"invite":[1,2]}';
+    if (候选成员) return groupCall({text},{invite:[1,2]});
     return 已有意见.length ? "最终方案" : 成员 + "独立建议";
   });
   await Promise.all([host.bots.post(group.id, automatic),host.bots.post(group.id, automatic)]);
@@ -451,9 +486,9 @@ it("addresses only one disagreement to one invited speaker and caps the discussi
   const { host, runtime, group, input, a, b, posts } = setup();
   const c = host.bots.save({ ...input, name: "客户端" });
   host.bots.patchGroup(group.id, { memberIds:[a.id,b.id,c.id] });
-  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce('{"invite":[1,2]}')
+  const model = vi.spyOn(runtime, "replyOnly").mockImplementationOnce(groupTool({invite:[1,2]}))
     .mockResolvedValueOnce("不允许跳过").mockResolvedValueOnce("应允许跳过")
-    .mockResolvedValueOnce('{"ask":2,"question":"跳过如何重置状态？"}').mockResolvedValueOnce("恢复镜头").mockResolvedValueOnce("最终方案");
+    .mockImplementationOnce(groupTool({ask:2,question:"跳过如何重置状态？"})).mockResolvedValueOnce("恢复镜头").mockResolvedValueOnce("最终方案");
   await host.bots.post(group.id, automatic);
   await vi.waitFor(() => expect(posts()[0]?.replies[0]?.result).toBe("最终方案"));
   expect(model).toHaveBeenCalledTimes(6);
@@ -489,20 +524,20 @@ it("leaves thanks and bare names to the chair, honors an explicit recipient and 
 
 it("only a model acknowledgement leaves project chat without a reply",async()=>{
   const { runtime, host, group, posts, send, message } = projectGroup();
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce("还有一处需要核对。")
-    .mockResolvedValueOnce('{"action":"acknowledge"}');
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce("还有一处需要核对。")
+    .mockImplementationOnce(groupTool({"action":"acknowledge"}));
   const text="好的，谢谢！";
   expect(await send("reply",text)).toBe("还有一处需要核对。");
   await host.bots.post(group.id,message("ack",text,"reply"));
   await vi.waitFor(()=>expect(posts()[0]).toMatchObject({id:"ack",acknowledgement:true,targetIds:[],replies:[]}));
-  expect(model).toHaveBeenCalledTimes(3);
-  expect(JSON.parse(model.mock.calls[2]![0].text).上下文).toEqual([{本人:text,回复:"还有一处需要核对。"}]);
+  expect(model).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(model.mock.calls[1]![0].text).上下文).toEqual([{本人:text,回复:"还有一处需要核对。"}]);
 });
 
 it("rejects invalid invitations, a revoked candidate and late routing after stop without waking anyone else", async () => {
   const { host, runtime, group, input, b, posts } = setup();
   const waiting = delayedReply();
-  const model = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce('{"invite":[99]}').mockImplementation(()=>waiting.promise);
+  const model = vi.spyOn(runtime, "replyOnly").mockImplementationOnce(groupTool({invite:[99]})).mockImplementation(async input=>groupCall(input,await waiting.promise));
   await host.bots.post(group.id, automatic);
   await vi.waitFor(()=>expect(posts()[0]?.coordination?.stopped).toBe(true));
   await host.bots.post(group.id, {...automatic,id:"stop"});

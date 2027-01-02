@@ -1,6 +1,7 @@
+import { groupTool,simulateTool } from "./chat-tools.test-support.js";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { NEW_BOT_CONVERSATION, withFileRefs } from "@amo-studio/protocol";
+import { withFileRefs } from "@amo-studio/protocol";
 import { validateMaterials } from "./assignment.js";
 import { BotChecks } from "./checks.js";
 import { workSearch } from "./work-search.js";
@@ -64,7 +65,7 @@ function fixture(tracked = false) {
 async function decide(host:HostService,botId:string,draft:Record<string,unknown>,action:object={action:"assign",kind:"execute",changesAllowed:true}) {
   vi.spyOn(host.bots.completion,"assess").mockResolvedValue("wait");
   vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify(action));
-  const plan=await host.bots.work.resolveHome(botId,draft);
+  const plan=await simulateTool(host.bots.work,botId,draft);
   Object.assign(draft,{conversationId:plan.conversationId});
   return plan;
 }
@@ -133,7 +134,7 @@ it("takes an approved redesign from a personal conversation into a lead task wit
   const draft={sessionId:chat.id,text:"对的 确实你安排吧",operationId:"personal-go"};
   expect(work.homePreview(bot.id,draft)).toEqual({kind:"chat"});
   expect(resolve).not.toHaveBeenCalled();
-  const plan=await work.resolveHome(bot.id,draft);
+  const plan=await simulateTool(work,bot.id,draft);
   const messages=resolve.mock.calls.map(([req])=>JSON.parse(req.text));
   expect(messages[0].上下文).toHaveLength(2);
   expect(messages[0].上下文[0].回复).toBe(proposal);
@@ -155,7 +156,7 @@ it("takes an approved redesign from a personal conversation into a lead task wit
   expect(opening).toContain("预计两天");
   expect(store.getTask(receipt.taskId)).toMatchObject({originBrief:{summary:"预计两天。"},requiredChecks:expect.arrayContaining([expect.objectContaining({criterion:expect.stringContaining("原始失败场景")})])});
   expect(store.getItem("bot-assignment:"+receipt.taskId)).toMatchObject({message:draft.text,sessionId:chat.id});
-  expect(await work.resolveHome(bot.id,draft)).toMatchObject({receipt:{repeated:true,taskId:receipt.taskId}});
+  expect(await simulateTool(work,bot.id,draft)).toMatchObject({receipt:{repeated:true,taskId:receipt.taskId}});
   expect(resolve).toHaveBeenCalledTimes(1);
 },30000);
 
@@ -173,7 +174,7 @@ it("links a chat progress question and a short correction to the same personal t
     .mockResolvedValueOnce(JSON.stringify({...more,evidence:"还是用深灰"}));
   const send=async(text:string,operationId:string,action:string)=>{
     const draft={text,operationId,sessionId:chat.id};
-    const plan=await work.resolveHome(bot.id,draft);
+    const plan=await simulateTool(work,bot.id,draft);
     expect(plan.kind).toBe(action==="append"?"existing":action);
     return work.dispatchHome(bot.id,{...draft,conversationId:plan.conversationId,action,revision:plan.revision,taskId:plan.appendTaskId,confirm:true},()=>{throw Error();});
   };
@@ -201,7 +202,7 @@ it("continues an independent private proposal through another job, without attac
   const ask=async(text:string,operationId:string,decision:object,attachments?:string[])=>{
     model.mockResolvedValueOnce(JSON.stringify(decision));
     const draft={text,operationId,sessionId:chat.id,attachments};
-    const plan=await work.resolveHome(bot.id,draft);
+    const plan=await simulateTool(work,bot.id,draft);
     return {plan,dispatch:()=>work.dispatchHome(bot.id,{...draft,conversationId:plan.conversationId,action:plan.kind,revision:plan.revision,confirm:true},()=>{throw Error();})};
   };
   await (await ask("卡面怎么改？","gallery",{action:"chat",reply:"换成蓝色，保持卡背？"})).dispatch();
@@ -232,16 +233,16 @@ it("keeps the original named project for approval but does not retarget an indep
   const intro={sessionId:chat.id,text:"在 OtherGame 项目里，给我卡册的调整方案。",operationId:"other-game-discuss"};
   const model=vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(async req=>JSON.stringify({action:"chat",reply:"卡册用三栏布局。",
     project:JSON.parse(req.text).可用项目.find((w:{名称:string})=>w.名称==="OtherGame").编号}));
-  const suggested=await work.resolveHome(bot.id,intro);
+  const suggested=await simulateTool(work,bot.id,intro);
   await work.dispatchHome(bot.id,{...intro,action:"reply",conversationId:suggested.conversationId,revision:suggested.revision},()=>{throw Error();});
   expect(store.findItems(chat.id,"notice").at(-1)).toMatchObject({botConversation:{kind:"answer",workspaceId:other.id}});
   const approve={action:"approve",kind:"lead",round:1,changesAllowed:true};
   const assign={action:"assign",kind:"execute",changesAllowed:true};
   model.mockClear().mockImplementationOnce(async req=>JSON.stringify({...approve,evidence:"你安排",project:JSON.parse(req.text).可用项目.find((w:{名称:string})=>w.名称==="OtherGame").编号}))
     .mockResolvedValueOnce(JSON.stringify({...assign,evidence:"修复角色列表"}));
-  const plan=await work.resolveHome(bot.id,{sessionId:chat.id,text:"就这么改，你安排",operationId:"other-game-plan"});
+  const plan=await simulateTool(work,bot.id,{sessionId:chat.id,text:"就这么改，你安排",operationId:"other-game-plan"});
   expect(plan).toMatchObject({kind:"lead",project:{id:other.id},context:expect.stringContaining("三栏布局")});
-  expect(await work.resolveHome(bot.id,{sessionId:chat.id,text:"另做一件事，修复角色列表",operationId:"fresh-job"}))
+  expect(await simulateTool(work,bot.id,{sessionId:chat.id,text:"另做一件事，修复角色列表",operationId:"fresh-job"}))
     .toMatchObject({kind:"execute",project:{id:project.id},confirmation:true});
   expect(model).toHaveBeenCalledTimes(2);
   setWorkspaceAllowedBots(store,other.id,["different"]);
@@ -255,14 +256,14 @@ it("rejects an edited or superseded personal decision and discards a canceled mo
   const text="能帮我把按钮改成蓝色吗？",d={action:"assign",kind:"execute",changesAllowed:true};
   const model=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({...d,evidence:"改成蓝色"}));
   const input={sessionId:chat.id,text,operationId:"change-button"};
-  const plan=await work.resolveHome(bot.id,input);
+  const plan=await simulateTool(work,bot.id,input);
   const send={...input,conversationId:plan.conversationId,revision:plan.revision,action:"execute",confirm:true};
   await expect(work.dispatchHome(bot.id,{...send,text:"改成红色"},()=>{throw Error();})).rejects.toThrow("变化");
   store.appendItem({id:"new-instruction",type:"user",sessionId:chat.id,createdAt:new Date().toISOString(),fromPerson:true,desktopInput:true,text:"先别动。"});
   await expect(work.dispatchHome(bot.id,send,()=>{throw Error();})).rejects.toThrow("变化");
   let release!:(answer:string)=>void;
   model.mockImplementationOnce(()=>new Promise<string>(resolve=>{release=resolve;}));
-  const canceled=work.resolveHome(bot.id,{...input,requestId:"wait",operationId:"wait"});
+  const canceled=simulateTool(work,bot.id,{...input,requestId:"wait",operationId:"wait"});
   await vi.waitFor(()=>expect(release).toBeDefined());
   work.cancelResolution(bot.id,"wait");
   release(JSON.stringify(d));
@@ -280,13 +281,13 @@ it("rejects stale decisions from another window of the same chat, both before an
   let release!:(s:string)=>void;
   const model=vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}))
     .mockResolvedValueOnce('{"action":"chat"}').mockResolvedValueOnce(decision).mockResolvedValueOnce('{"action":"chat"}');
-  const stale=work.resolveHome(bot.id,old);
+  const stale=simulateTool(work,bot.id,old);
   await vi.waitFor(()=>expect(release).toBeDefined());
-  expect(await work.resolveHome(bot.id,correction)).toEqual({kind:"chat"});
+  expect(await simulateTool(work,bot.id,correction)).toEqual({kind:"chat"});
   release(decision);
   await expect(stale).rejects.toThrow("取消");
-  const previous=await work.resolveHome(bot.id,old);
-  await work.resolveHome(bot.id,correction);
+  const previous=await simulateTool(work,bot.id,old);
+  await simulateTool(work,bot.id,correction);
   await expect(work.dispatchHome(bot.id,{...old,conversationId:previous.conversationId,action:"execute",revision:previous.revision,confirm:true},()=>{throw Error();})).rejects.toThrow("变化");
   expect(model).toHaveBeenCalledTimes(4);
   expect(work.board(bot.id).cards).toHaveLength(0);
@@ -295,21 +296,19 @@ it("rejects stale decisions from another window of the same chat, both before an
 it("delivers a clarification as the first temporary message even without a default project",async()=>{
   const {host,bot,work,store,project}=fixture(true);
   host.bots.save({changes:{workspaceId:null}},bot.id);
-  const input={sessionId:NEW_BOT_CONVERSATION,text:"把那个做出来",operationId:"first-question"};
-  const plan=await decide(host,bot.id,input,{action:"clarify",question:"你说的是哪个项目里的内容？"});
-  expect(plan.kind).toBe("reply");
-  const action={...input,revision:plan.revision,action:"reply"};
-  const sent=await work.dispatchHome(bot.id,action,()=>{throw Error();});
-  const id=sent.contactSessionId!;
-  expect(store.findItems(id,"notice").at(-1)).toMatchObject({message:input.text,botConversation:{kind:"clarify"}});
-  expect((await work.dispatchHome(bot.id,action,()=>{throw Error();}))).toMatchObject({repeated:true,contactSessionId:id});
-  const model=vi.mocked(host.runtime.replyOnly!);
+  const chat=await host.bots.newChat(bot.id,{id:"first-question",text:"把那个做出来"});
+  const id=chat.id;
+  await vi.waitFor(()=>expect(store.findItems(id,"turn")).toMatchObject([{state:"completed"}]));
+  const agent=store.findItems(id,"agent").find(i=>i.type==="agent");
+  expect(agent).toBeDefined();
+  store.replaceItem({...agent!,markdown:"你说的是哪个项目里的内容？"});
+  const model=vi.spyOn(host.runtime,"replyOnly");
   model.mockImplementationOnce(async req=>{
     const context=JSON.parse(req.text);
-    expect(context.上下文).toMatchObject([{本人:input.text,回复:"你说的是哪个项目里的内容？"}]);
+    expect(context.上下文).toMatchObject([{本人:"把那个做出来",回复:"你说的是哪个项目里的内容？"}]);
     return JSON.stringify({action:"delegate",round:1,kind:"execute",changesAllowed:true,project:context.可用项目[0].编号});
   });
-  expect(await work.resolveHome(bot.id,{sessionId:id,text:"Jellybean 的卡册",operationId:"next-step"})).toMatchObject({kind:"execute",project:{id:project.id},once:true});
+  expect(await simulateTool(work,bot.id,{sessionId:id,text:"Jellybean 的卡册",operationId:"next-step"})).toMatchObject({kind:"execute",project:{id:project.id},once:true});
   expect(work.board(bot.id).cards).toHaveLength(0);
 });
 
@@ -346,20 +345,61 @@ it("does not carry an unrelated session's project or an unfinished answer into a
   expect(work.board(bot.id).cards).toHaveLength(0);
 });
 
+it("performs a private project lookup and retries a pre-write Git lock without creating a task",async()=>{
+  const {host,bot,work,store,root}=fixture();
+  const path=join(root,"sample");
+  mkdirSync(path);
+  const git=(...args:string[])=>execFileSync("git",args,{cwd:path,windowsHide:true,encoding:"utf8"}).trim();
+  git("init","-qb","main");
+  git("config","user.name","Test");
+  git("config","user.email","test@example.invalid");
+  git("config","commit.gpgsign","false");
+  git("config","core.hooksPath",".git/hooks");
+  writeFileSync(join(path,"local.txt"),"selected");
+  const workspace=host.projects.addWorkspace({path,name:"Sample"});
+  host.bots.save({changes:{executionMode:"standard",workspaceId:workspace.id}},bot.id);
+  const chat=await host.bots.home(bot.id);
+  const before=store.listTasks().map(t=>t.id);
+  const model=vi.spyOn(host.runtime,"replyOnly");
+  const base={sessionId:chat.id,workspaceId:workspace.id};
+  const lookup={...base,text:"这边还有什么？",operationId:"lookup"};
+  model.mockResolvedValueOnce('{"action":"inspect","query":{"kind":"git","changes":"all","files":true}}');
+  const response=await simulateTool(work,bot.id,lookup);
+  const send=(draft:Record<string,unknown>)=>work.dispatchHome(bot.id,draft,()=>{throw Error("unexpected work card");});
+  await send({...lookup,action:"reply",conversationId:response.conversationId,revision:response.revision});
+  const replies=()=>store.findItems(chat.id,"notice").flatMap(i=>i.type==="notice" && i.botConversation?.kind==="answer"?[i.botConversation.reply]:[]);
+  expect(replies()[0]).toContain("local.txt");
+  model.mockResolvedValueOnce('{"action":"delegate","kind":"commit","changesAllowed":true,"round":1}')
+    .mockResolvedValueOnce('{"mode":"files","files":[1],"message":"保存选定文件"}');
+  const input={...base,text:"就把它提交到本地吧",operationId:"single"};
+  const plan=await simulateTool(work,bot.id,input);
+  expect(plan).toMatchObject({inlineCommit:true,confirmation:true,once:true,context:expect.stringContaining("local.txt")});
+  const dispatch={...input,action:"execute",conversationId:plan.conversationId,revision:plan.revision};
+  await expect(send(dispatch)).rejects.toThrow("授权");
+  const lock=join(path,".git","index.lock");
+  writeFileSync(lock,"held",{flag:"wx"});
+  await expect(send({...dispatch,confirm:true})).rejects.toThrow("暂存区");
+  renameSync(lock,join(path,".git","fixture-lock"));
+  await send({...dispatch,confirm:true});
+  expect(replies().at(-1)).toContain(git("rev-parse","HEAD"));
+  expect(git("status","--porcelain")).toBe("");
+  expect(store.listTasks().map(t=>t.id)).toEqual(before);
+},20000);
+
 it("shares the original Git checkout across group and private commit requests without ever starting both",async()=>{
   const {host,work,bot,store,project}=fixture(true);
   host.bots.save({changes:{executionMode:"standard"}},bot.id);
   const chat=await host.bots.home(bot.id);
   const other=host.bots.save({name:"搭档",purpose:"检查与提交",profileId:bot.profileId,workspaceId:project.id,executionMode:"standard",enabled:true,memory:""});
   const room=host.bots.saveGroup({name:"发布复核",memberIds:[bot.id,other.id],ownerId:bot.id,policy:{mode:"direct",workspaceId:project.id}});
-  const action={action:"assign",kind:"commit",changesAllowed:true,title:"保存本地修改"};
+  const action={action:"assign",kind:"commit",inline:false,changesAllowed:true,title:"保存本地修改"};
   const input={sessionId:chat.id,text:"请把修改提交到本地。",operationId:"personal-commit"};
   const plan=await decide(host,bot.id,input,action);
   expect(plan).toMatchObject({once:true,execution:{useWorktree:false}});
   const receipt=await work.dispatchHome(bot.id,{...input,action:"execute",revision:plan.revision,confirm:true},()=>{throw Error();});
   expect(store.getTask(receipt.taskId)?.column).toBe("doing");
   const model=vi.mocked(host.runtime.replyOnly!);
-  model.mockResolvedValueOnce(JSON.stringify({...action,member:2,title:"另一次本地提交"}));
+  model.mockImplementationOnce(groupTool({...action,member:2,title:"另一次本地提交"}));
   await host.bots.post(room.id,{id:"other-commit",text:"帮我保存在本地 Git。",targetIds:[],organize:"discuss",scope:{workspaceId:project.id},
     natural:{mode:"direct",autoDispatch:true,defaultWorkspaceId:project.id,topicId:null}});
   await vi.waitFor(()=>expect(host.bots.posts(room.id).find(p=>p.rootPostId==="other-commit")?.replies[0]?.result).toContain("已有本地提交"));
@@ -374,7 +414,7 @@ it("keeps a declined or quoted personal request out of the execution session",as
   const model=vi.spyOn(host.runtime,"replyOnly");
   for (const [i,check] of [{action:"hold"},{...workOrder,evidence:"替我改标题"},{...workOrder,evidence:"改标题",changesAllowed:false}].entries()) {
     model.mockResolvedValueOnce(JSON.stringify(check));
-    await expect(work.resolveHome(bot.id,{sessionId:chat.id,text:"他提到「替我改标题」，是什么意思？",operationId:"veto"+i})).rejects.toThrow("草稿已保留");
+    await expect(simulateTool(work,bot.id,{sessionId:chat.id,text:"他提到「替我改标题」，是什么意思？",operationId:"veto"+i})).rejects.toThrow(/工具参数无效|本人原话不符/);
   }
   expect(work.board(bot.id).cards).toHaveLength(0);
 });
@@ -390,15 +430,15 @@ it("keeps the original image with a clarified personal requirement and provides 
   model.mockResolvedValueOnce('{"action":"clarify","question":"改哪个界面？"}')
     .mockResolvedValueOnce(JSON.stringify({...assign,evidence:"卡册"}));
   const origin={sessionId:chat.id,operationId:"photo",text:"把图里的按钮改大。 【图片 1：卡册.png】",attachments:[image.id]};
-  const question=await work.resolveHome(bot.id,origin);
+  const question=await simulateTool(work,bot.id,origin);
   await work.dispatchHome(bot.id,{...origin,conversationId:question.conversationId,action:"reply",revision:question.revision},()=>{throw Error();});
   const answer={sessionId:chat.id,operationId:"photo-detail",text:"卡册，其他界面保持原样。"};
-  const plan=await work.resolveHome(bot.id,answer);
+  const plan=await simulateTool(work,bot.id,answer);
   expect(plan).toMatchObject({kind:"execute",confirmation:true,context:expect.stringContaining("把图里的按钮改大")});
   const payload={...answer,action:"execute",confirm:true,revision:plan.revision,conversationId:plan.conversationId};
   await expect(work.dispatchHome(bot.id,{...payload,attachments:["other"]},()=>{throw Error();})).rejects.toThrow("变化");
   expect(model.mock.calls).toHaveLength(2);
-  expect(model.mock.calls[0]![0].images?.map(i=>i.id)).toEqual([image.id]);
+  expect(JSON.parse(model.mock.calls[0]![0].text).附图数).toBe(1);
   expect(model.mock.calls[1]![0].images).toBeUndefined();
   expect(model.mock.calls.every(([input])=>!input.text.includes(image.id))).toBe(true);
   const {taskId}=await work.dispatchHome(bot.id,payload,()=>{throw Error();});
@@ -412,7 +452,7 @@ it("keeps the original image with a clarified personal requirement and provides 
   store.appendItem({type:"user",id:"private-note",sessionId:worker.id,text:"原卡单独讨论",createdAt:new Date().toISOString()});
   expect(work.board(bot.id,{conversationReplies:true}).cards[0]?.conversationReply).toBeUndefined();
   model.mockResolvedValueOnce('{"action":"progress","job":1}');
-  await work.resolveHome(bot.id,{sessionId:chat.id,operationId:"private",text:"进度怎么样？"});
+  await simulateTool(work,bot.id,{sessionId:chat.id,operationId:"private",text:"进度怎么样？"});
   const input=model.mock.calls.at(-1)![0].text;
   expect(JSON.parse(input).近期交办[0].执行人最新回复).toBeUndefined();
   expect(input).not.toContain("原卡单独讨论");
@@ -426,21 +466,21 @@ it("uses only a same-project isolated answer as the selected reference for a new
   const model=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({action:"chat",project:1,reply:diagnosis}))
     .mockResolvedValue(JSON.stringify({action:"assign",kind:"execute",project:1,title:"修复按钮遮挡",changesAllowed:true,includePreviousAnswer:true}));
   const question={sessionId:chat.id,operationId:"diagnose",text:"按钮怎么被遮住了？"};
-  const reply=await work.resolveHome(bot.id,question);
+  const reply=await simulateTool(work,bot.id,question);
   const rejectLead=()=>{throw Error("unexpected lead");};
   await work.dispatchHome(bot.id,{...question,action:"reply",conversationId:reply.conversationId,revision:reply.revision},rejectLead);
   const notice=store.findItems(chat.id,"notice",{},{newest:true,limit:1})[0]!;
   if (notice.type!=="notice" || notice.botConversation?.kind!=="answer") throw Error("missing answer");
   expect(notice.botConversation.workspaceId).toBe(project.id);
   const input={sessionId:chat.id,operationId:"act",text:"就按这个方案处理。"};
-  const plan=await work.resolveHome(bot.id,input);
+  const plan=await simulateTool(work,bot.id,input);
   expect(plan.context).toContain(diagnosis);
   const payload=(p:typeof plan)=>({...input,action:"execute",confirm:true,conversationId:p.conversationId,revision:p.revision});
   store.replaceItem({...notice,botConversation:{...notice.botConversation,reply:"另一种方案。"}});
   await expect(work.dispatchHome(bot.id,payload(plan),rejectLead)).rejects.toThrow(/变化/);
   expect(work.board(bot.id).cards).toHaveLength(0);
   store.replaceItem(notice);
-  const result=await work.dispatchHome(bot.id,payload(await work.resolveHome(bot.id,input)),rejectLead);
+  const result=await work.dispatchHome(bot.id,payload(await simulateTool(work,bot.id,input)),rejectLead);
   expect(store.getTask(result.taskId)?.originBrief).toMatchObject({sessionId:chat.id,workspaceId:project.id,itemId:notice.id,
     summary:diagnosis,goal:input.text,evidenceIds:[]});
   expect(model).toHaveBeenCalledTimes(3);

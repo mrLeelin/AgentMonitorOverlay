@@ -12,7 +12,8 @@ export const BOT_PEER_TOOLS = ["bot_peers", "bot_contact", "bot_peer_reply", "bo
 export const BOT_WORK_ITEM_REASSIGN_TOOL = "bot_work_item_reassign";
 export const isBotPeerTool = (name: string) => BOT_PEER_TOOLS.some((tool) => tool === name);
 export const BOT_TASK_GET_TOOL = "bot_task_get";
-export const isBotWorkTool = (name: string) => name === "bot_work_find" || name === "bot_work_follow" || name === "bot_work_start";
+export const isChatTool = (name:string) => name==="bot_chat_context" || name==="bot_chat_action";
+export const isBotWorkTool = (name: string) => isChatTool(name) || name === "bot_work_find" || name === "bot_work_follow" || name === "bot_work_start";
 /** 主动发现待办 (2026-12-10): a Bot files a suggestion on its own home page; the person adopts or dismisses it. */
 export const BOT_SUGGEST_TOOL = "bot_suggest";
 /** Bot 开专题提案 (Bot 持卡 step 7, 2026-12-11): a Bot proposes a topic it would lead; nothing is built until the person agrees. */
@@ -27,7 +28,7 @@ export function botConversationTool(name: string): boolean {
   if (name === "memory_search" || name === "memory_read" || name === "memory_save") return true;
   return isBotWorkTool(name) || name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || name === BOT_SUGGEST_TOOL || name === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(name) || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
-export const AUTO_APPROVED_WRITE_TOOLS = ["plan_review", "bot_collaborate", "release_step", "topic_memory_save", "memory_save", "bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, "bot_item_add", "bot_item_set", "bot_work_follow", "bot_work_start", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_command_recovery", "task_worker_review", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open", "unity_editor_slot"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["plan_review", "bot_collaborate", "release_step", "topic_memory_save", "memory_save", "bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, "bot_item_add", "bot_item_set", "bot_work_follow", "bot_work_start", "bot_chat_action", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_command_recovery", "task_worker_review", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open", "unity_editor_slot"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.

@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -11,9 +12,9 @@ test("an appearance question can go straight to a read-only source inspection wi
   let decisions=0;
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
     const m=JSON.parse(text);
-    if(m.意图判断) {
+    if(m.群内工具) {
       decisions++;
-      return {kind:"text",text:'{"action":"inspect","query":{"kind":"source","terms":["album"]}}'};
+      return roomTool(m,{"action":"inspect","query":{"kind":"source","terms":["album"]}});
     }
     return {kind:"text",text:JSON.stringify(m.只读依据).includes("columns: 4") ? "卡册每行放 4 张卡。这个布局来自代码，我还没看到运行画面。" : "没有找到依据"};
   }});
@@ -45,10 +46,10 @@ test("a verified preview shows the worker's own checkout image in the card and i
     {question:"背包界面也让我看看",name:"bag",label:"背包",width:300,columns:3},
   ];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if(text.includes('"意图判断":true')) {
+    if(text.includes('"群内工具":')) {
       const m=JSON.parse(text);
       const job={action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:m.议题};
-      return {kind:"text",text:JSON.stringify(m.议题==="结果呢" ? {action:"progress",job:m.近期交办[0].编号} : job)};
+      return roomTool(m,m.议题==="结果呢" ? {action:"progress",job:m.近期交办[0].编号} : job);
     }
     const entry=examples.find(e=>text.includes(e.question))!;
     return {kind:"text",text:entry.label+"预览如下。\n\n!["+entry.label+"]("+entry.name+".png)"};
@@ -122,7 +123,6 @@ test("the chair keeps a casual exchange in chat without a specialist round or wo
   ] as const;
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
     const m=JSON.parse(text);
-    if(m.意图判断) return {kind:"text",text:'{"action":"chat"}'};
     const linked=m.上下文?.at(-1)?.本人===turns[0][0] && m.上下文.at(-1).回复===turns[0][1];
     return {kind:"text",text:m.议题===turns[0][0] ? turns[0][1] : linked ? turns[1][1] : "缺少上下文"};
   }});
@@ -156,13 +156,13 @@ test("a short approval after a card gallery discussion starts one lead and carri
   const proposal="卡册按宽屏分三栏，左侧分类、中间陈列卡牌、右侧显示详情。支持鼠标悬停预览和滚轮浏览。";
   const decisions:string[]=[];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if(text.includes('"意图判断":true')) {
+    if(text.includes('"群内工具":')) {
       const m=JSON.parse(text);
       decisions.push(m.议题);
-      if(m.议题===feedback) return {kind:"text",text:'{"action":"chat"}'};
+      if(m.议题===feedback) return {kind:"text",text:proposal};
       const member=m.可用团队.find((b:{姓名:string;可接写入工作:boolean})=>b.姓名==="小码" && b.可接写入工作)?.编号;
       const agreed=m.议题===confirmation && m.上下文?.[0]?.本人===feedback && m.上下文[0].回复===proposal && m.轮次记录?.[0]?.状态==="讨论已回复";
-      return {kind:"text",text:JSON.stringify(agreed ? {action:"approve",round:1,changesAllowed:true,kind:"lead",member,evidence:"你安排吧"} : {action:"unavailable"})};
+      return roomTool(m,agreed ? {action:"approve",round:1,changesAllowed:true,kind:"lead",member,evidence:"你安排吧"} : {action:"unavailable"});
     }
     return {kind:"text",text:text.includes('"议题"') ? proposal : "已收到卡册改版要求。"};
   }});
@@ -205,10 +205,10 @@ test("a direct task reports its actual reply in the local conversation", async()
   const other="已检查图标，缺少深色版本。";
   const ask="刚才怎么没回音？";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if(text.includes('"意图判断":true')) {
+    if(text.includes('"群内工具":')) {
       const m=JSON.parse(text);
       const job={action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:m.议题};
-      return {kind:"text",text:JSON.stringify(m.议题===ask ? {action:"progress",job:m.近期交办[0].编号} : job)};
+      return roomTool(m,m.议题===ask ? {action:"progress",job:m.近期交办[0].编号} : job);
     }
     return {kind:"text",text:text.includes(second)?other:report};
   }});

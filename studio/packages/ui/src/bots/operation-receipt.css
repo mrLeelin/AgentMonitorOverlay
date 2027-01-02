@@ -1,0 +1,10 @@
+.bot-operation { display: grid; gap: 6px; min-width: 0; width: min(100%, 700px); margin-top: 4px; color: var(--text-dim); font-size: var(--fs-sm); }
+.bot-operation-toggle { width: fit-content; display: inline-flex; gap: 4px; align-items: center; background: none; padding: 3px 0; border: 0; cursor: pointer; color: inherit; font-size: 12px; }
+.bot-operation-toggle:is(:hover, :focus-visible) { color: var(--primary); }
+.bot-operation-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.bot-operation-frame { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: min(100%, 420px); aspect-ratio: 16/9; background: var(--chip); border: 1px solid var(--divider); border-radius: var(--r-m); }
+.bot-operation-image { display: block; width: 100%; height: 100%; background: none; border: none; padding: 0; cursor: zoom-in; border-radius: inherit; }
+.bot-operation-image img { display: block; width: 100%; height: 100%; max-height: 236px; object-fit: contain; border-radius: inherit; }
+.bot-operation-missing { display: inline-flex; gap: 8px; align-items: center; }
+.bot-operation > div { min-width: 0; }
+.bot-operation pre { margin: 0; border-radius: var(--r-m); background: var(--chip); padding: 10px 12px; overflow: auto; max-height: min(40vh, 340px); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono, monospace); user-select: text; }

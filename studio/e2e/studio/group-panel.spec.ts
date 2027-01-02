@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -21,13 +22,13 @@ test("project discussions keep the chair separate and give returning speakers th
   const summary = "不同岗位先分别阅读，再交叉核对。";
   const note = "我建议以第一局为例。";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
-    const req = JSON.parse(lastUserText) as {议题:string;成员:string;意图判断?:boolean;实际目录?:string[];目录记录?:unknown;已有意见?:unknown[]};
+    const req = JSON.parse(lastUserText) as {议题:string;成员:string;群内工具?:object;实际目录?:string[];目录记录?:unknown;已有意见?:unknown[]};
     const topic = req.议题;
-    if (req.意图判断) {
-      if (topic===read) return {kind:"text",text:JSON.stringify({action:"directories",depth:2})};
+    if (req.群内工具) {
+      if (topic===read) return roomTool(req,{action:"directories",depth:2});
       const panel = topic===follow ? {chair:1,speakers:"previous",directories:true} :
         {chair:1,speakers:topic===four ? [2,3,4,5] : [2,3,4]};
-      return {kind:"text",text:JSON.stringify({action:"collaborate",panel})};
+      return roomTool(req,{action:"collaborate",panel});
     }
     if (req.实际目录) return {kind:"text",text:"[]"};
     if (req.已有意见?.length) return {kind:"text",text:JSON.stringify({summary,note})};

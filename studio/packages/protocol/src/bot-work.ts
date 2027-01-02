@@ -207,8 +207,6 @@ export interface BotWorkStart {
 export type BotWorkStartState = "carded" | "started" | "delivered" | "failed" | "unknown";
 export interface BotWorkStartReceipt {
   taskId: Id;
-  /** A new temporary conversation is opened only when its first commission is confirmed. */
-  contactSessionId?: Id;
   repeated: boolean;
   /** Omitted when the first message is delivered: the default success keeps older callers' exact shape. */
   state?: BotWorkStartState;
@@ -265,11 +263,12 @@ export interface BotAssignmentPreview {
   receipt?: BotWorkStartReceipt;
 }
 
-export const NEW_BOT_CONVERSATION = "new-personal-chat";
 export interface BotHomeWorkDraft {
+  /** Binds retries and approvals to one exact tool request in the delivered turn. */
+  toolBinding?: string;
   useWorktree?: boolean;
   attachments?: Id[];
-  /** Opaque, short-lived reference to a decision made by the Host on send. */
+  /** Opaque reference to a tool the recipient requested after delivery. */
   conversationId?: Id;
   sessionId: Id;
   text: string;
@@ -278,6 +277,10 @@ export interface BotHomeWorkDraft {
 }
 
 export interface BotHomeWorkPreview {
+  /** One local Git operation. Only confirmation determines if a human approval is pending. */
+  inlineCommit?: true;
+  /** One operation in the current conversation, without a work card or a standing grant. */
+  inlineOperation?: "edit"|"run";
   /** The directory policy verified again when the user sends this draft. */
   execution?: { path: string; useWorktree: boolean; readOnly: boolean; branch?: string; commit?: string };
   /** User-facing description of the effective file scope of the proposed task. */
@@ -302,11 +305,13 @@ export interface BotHomeWorkPreview {
   receipt?: BotWorkStartReceipt;
 }
 
+export type BotChatApproval = { requestId: Id; request: BotHomeWorkDraft; preview: BotHomeWorkPreview; running?: true };
+
 export interface BotWorkRoutes extends BotCheckRoutes, WorkSearchRoutes, TeamRoutes {
   "GET /api/bots/:id/home-work/grants": { req: void; res: { workspaceId: Id; kind: "execute" | "lead" }[] };
   "POST /api/bots/:id/home-work/revoke": { req: { workspaceId: Id; kind: "execute" | "lead" }; res: { ok: true } };
   "POST /api/bots/:id/home-work/preview": { req: BotHomeWorkDraft; res: BotHomeWorkPreview };
-  "POST /api/bots/:id/home-work/resolve": { req: BotHomeWorkDraft & { requestId?:Id }; res: BotHomeWorkPreview };
+  "GET /api/bots/:id/home-work/pending": { req: void; res: BotChatApproval | null };
   "POST /api/bots/:id/home-work/cancel": { req: {requestId:Id};res:{ok:true} };
   "POST /api/bots/:id/home-work/dispatch": { req: BotHomeWorkDraft & {
     revision: string; action: "execute" | "lead" | "append" | "reply"; confirm?: boolean; taskId?: Id; reopenResultId?:Id;

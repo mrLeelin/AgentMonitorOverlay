@@ -14,7 +14,7 @@
 
 ## 理解与执行的分工
 
-机器人先收到当前身份和会话事实，再使用 [内置聊天技能](../../packages/host/assets/skills/amo-bot-chat/SKILL.md)。普通聊天使用原渠道。需要从对话中选择操作时，Codex、Claude 与 DeepSeek API 直连可以用同一机器人配置进行独立判断。DSH、Pi 和 Antigravity 仍由原生会话使用已开放的工具，不能借另一渠道读取对话。执行人与带队人沿用本任务角色卡，另读[承接原工作和交付](../../packages/host/assets/skills/amo-bot-chat/references/work.md)。
+机器人先收到当前身份和会话事实，再使用 [内置聊天技能](../../packages/host/assets/skills/amo-bot-chat/SKILL.md)。普通聊天使用原渠道。2027-01-02 用户决定取消私聊和群聊的前置判断。主聊天、临时首句和带附件的点名消息直接投给实际收件人。Codex、Claude 与 DeepSeek API 直连在机器人自己的会话里提供工具，按需取项目、问答、交付和授权事实。普通群和项目群由实际接收成员直接答复或调用本轮群内工具。DSH、Pi 和 Antigravity 仍由原生会话使用已开放的工具，不能借另一渠道读取对话。执行人与带队人沿用本任务角色卡，另读[承接原工作和交付](../../packages/host/assets/skills/amo-bot-chat/references/work.md)。
 
 模型看到本人的发言、机器人刚才的回答、原工作和交付版本后，决定继续交流、澄清、选人或办事。程序把模型选择的编号还原为那一轮的真实对象，核对当前项目、原始材料、可见范围、变更权限、任务状态和消息回执。原话和模型整理的目标分开传递。回复里的示例不扩大收件范围或授权。正文提到成员的职责由模型理解，「仅由我指派」等明确权限由程序执行。
 
@@ -24,4 +24,5 @@
 
 - `node scripts/nav.mjs --id studio.botConversation` 可找到身份、Skill、发送、执行、交付和重试入口。
 - 用虚构对话分别检查赞同讲解、认可方案、试做一版、对在审版本改稿、找图和引用示例。检查工具参数和实际回执，避免把示例写成识别词表。
+- `e2e/studio/bot-direct-chat.spec.ts` 验证主聊天、临时聊天、项目群的普通消息在回答前已经投递，接收人只收到一次模型请求。`chat-tools.test.ts` 验证工具只接受当前回合，取消、过期和跨会话输入不能写入。
 - `e2e/studio/bot-composer-intent.spec.ts` 和 `group-conversation.spec.ts` 验证同一句短答接不同上下文时的不同动作。 `chat-to-delivery.spec.ts` 和 `proposal-trial.spec.ts` 验证真实隔离目录、继续处理、交付与退回。 `chat-review-revision.spec.ts` 和 `chat-show-results.spec.ts` 核对原版、图片、失效材料和访问权限。桌面用例使用本地模拟服务，模型对自然语言的实际表现还需结合使用反馈判断。

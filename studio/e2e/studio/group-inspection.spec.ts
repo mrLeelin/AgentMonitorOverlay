@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,10 +11,10 @@ test("项目群通过同一个输入框查看 Git、定位文件并结合真实�
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
     const request=JSON.parse(lastUserText);
     const text=(value:string)=>({kind:"text" as const,text:value});
-    if (request.意图判断) {
-      if (request.议题.includes("文件在哪")) return text('{"action":"inspect","query":{"kind":"files","terms":["DailyReward"]}}');
-      if (request.议题.includes("讨论")) return text('{"action":"inspect","query":{"kind":"source","terms":["DailyReward.ts"]},"panel":{"chair":1,"speakers":[2]}}');
-      return text('{"action":"inspect","query":{"kind":"git"}}');
+    if (request.群内工具) {
+      if (request.议题.includes("文件在哪")) return roomTool(request,{"action":"inspect","query":{"kind":"files","terms":["DailyReward"]}});
+      if (request.议题.includes("讨论")) return roomTool(request,{"action":"inspect","query":{"kind":"source","terms":["DailyReward.ts"]},"panel":{"chair":1,"speakers":[2]}});
+      return roomTool(request,{"action":"inspect","query":{"kind":"git"}});
     }
     if (!request.只读依据?.excerpts?.[0]?.includes("hour >= 5")) return text("没有收到源码依据");
     if (request.已有意见.length) return text('{"summary":"DailyReward.ts 第 2 行用 hour >= 5 判断可领取时间。凌晨 5 点整满足条件，4 点 59 分还不能领取。"}');

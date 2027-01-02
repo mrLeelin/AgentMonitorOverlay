@@ -10,15 +10,18 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 const k = (tokens: number) => String(Math.round(tokens / 1000));
 
 export function AutoCompactSection({ link, settings, profile }: { link: HostLink; settings: StudioSettings | null; profile: ModelProfile }) {
+  // Direct API calls have no CLI to delegate to. Match the Host fallback for a previously saved CLI preference.
+  const direct = profile.runtime === "deepseek";
+  const fallback = direct ? DEFAULT_AUTO_COMPACT_TOKENS : null;
   const own = settings?.autoCompactProfiles?.[profile.id];
-  const current = settings ? autoCompactFor(settings, profile.id) : null;
-  const shared = settings?.autoCompactTokens ?? null;
+  const current = settings ? autoCompactFor(settings, profile.id) ?? fallback : null;
+  const shared = settings?.autoCompactTokens ?? fallback;
   const [text, setText] = useState("");
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setText(current ? k(current) : ""), [current]);
+  useEffect(() => setText(current ? k(current) : ""), [current, direct]);
+  useEffect(() => setMessage(null), [direct]);
   if (!settings) return null;
-  if (profile.runtime === "deepseek") return <section className="settings-section" aria-label="自动压缩点"><span className="settings-heading">自动压缩点</span><span className="settings-hint">API 直连暂不自动压缩。上下文过长时，请新建会话并附上前一段工作的摘要。</span></section>;
 
   if (profile.runtime === "pi")
     return (
@@ -51,8 +54,9 @@ export function AutoCompactSection({ link, settings, profile }: { link: HostLink
     setMessage(null);
     try {
       await call(link, "PUT /api/settings", {}, { autoCompactProfiles: { [profile.id]: value } });
-      const then = "之后启动或恢复的会话生效";
-      setMessage({ text: value === null ? `已恢复默认（${shared === null ? "交给 CLI 决定" : `${k(shared)}k`}）：${then}` : value === "cli" ? `已改为由 CLI 自己决定：${then}` : `已设为 ${k(value)}k：${then}` });
+      const then = direct ? "下次请求起生效" : "之后启动或恢复的会话生效";
+      const saved = value === null ? `已恢复默认（${shared === null ? "交给 CLI 决定" : `${k(shared)}k`}）` : value === "cli" ? "已改为由 CLI 自己决定" : `已设为 ${k(value)}k`;
+      setMessage({ text: `${saved}，${then}。` });
     } catch (err) {
       setMessage({ text: err instanceof HostApiError ? err.message : String(err), error: true });
     } finally {
@@ -80,7 +84,7 @@ export function AutoCompactSection({ link, settings, profile }: { link: HostLink
             恢复默认（{shared === null ? "CLI 决定" : `${k(shared)}k`}）
           </button>
         )}
-        {current === null ? (
+        {!direct && (current === null ? (
           <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void save(DEFAULT_AUTO_COMPACT_TOKENS)} data-testid="auto-compact-default">
             用 {k(DEFAULT_AUTO_COMPACT_TOKENS)}k
           </button>
@@ -88,11 +92,13 @@ export function AutoCompactSection({ link, settings, profile }: { link: HostLink
           <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void save("cli")} data-testid="auto-compact-cli">
             交给 CLI 决定
           </button>
-        )}
+        ))}
       </div>
-      <span className="settings-hint">
+      {direct ? <span className="settings-hint" data-testid="auto-compact-deepseek">
+        API 直连在发送前按估算用量精简历史，完整保留你这次的输入。旧图片只带引用，完整记录留在本机，模型可按需补读。
+      </span> : <span className="settings-hint">
         这个渠道的会话上下文到这里时自动把对话总结一次。每次模型调用都要把整个上下文读一遍，上下文越大每一步越贵；交给 CLI 时要等到接近模型的整个窗口（Claude 订阅是 100 万）才压缩。
-      </span>
+      </span>}
       {current === null ? (
         <span className="settings-hint" data-testid="auto-compact-off">现在由 CLI 自己决定。</span>
       ) : (

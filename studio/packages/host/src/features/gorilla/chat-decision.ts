@@ -31,7 +31,8 @@ const decision = z.discriminatedUnion("kind", [
   z.strictObject({ ...selectedTask, kind: z.literal("note-add"), note: z.string().trim().min(1).max(1000) }),
   z.strictObject({ ...selectedTask, kind: z.literal("task-assign"), bot: title.optional() }),
   z.strictObject({ ...selectedTask, kind: z.literal("task-delete") }),
-  z.strictObject({ ...scope, kind: z.literal("task-run"), title, text: z.string().trim().min(1).max(5000) }),
+  z.strictObject({ ...scope, kind: z.literal("task-run"), mode: z.enum(["new", "continue"]).optional(), title: title.optional(), text: z.string().trim().min(1).max(5000) })
+    .refine(input => input.mode === "continue" ? !!input.source : !!input.title),
   z.strictObject({ ...scope, kind: z.literal("file-send"), path }),
   z.strictObject({ kind: z.literal("group-send"), group: title, message: z.string().trim().min(1).max(1800), source }),
   z.strictObject({ ...scope, kind: z.literal("markdown-read"), path: path.optional() }),

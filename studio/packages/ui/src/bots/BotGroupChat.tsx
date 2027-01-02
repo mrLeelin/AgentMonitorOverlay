@@ -290,6 +290,7 @@ function BotGroupChat({ link, workEnabled, group, bots, state, onOpen }: GroupCo
                   {root && <div className="bot-group-user"><GroupBubble link={link} post={root} members={root.scope?.invite?.direct ? bots.filter(bot => root.targetIds.includes(bot.id)) : members} />
                     <time dateTime={root.createdAt}>{hours.format(new Date(root.createdAt))}</time></div>}
                   {!((assignment || resolution==="dispatch") && linked.length) && <GroupCoordination link={link} groupId={group.id} root={root ?? post} members={root?.scope?.invite?bots:members} stages={stages} reload={reload}
+                    canApproveCommit={workEnabled && !!root && root === topic && !root.coordination?.device && !root.scope?.invite}
                     localProgress={localProgress()} showProgressReply={!!(related && (!version || visible) && root?.coordination?.hasReply)}
                     projectTools={root?.scope && !resolution ? {...postTools,root,original:posts.find(p=>p.id===root.scope?.invite?.postId)} : undefined}
                     onAdopt={root && !root.scope?.invite && !linked.length && workEnabled && !follow ? select : undefined}

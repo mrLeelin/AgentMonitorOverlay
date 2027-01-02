@@ -1,3 +1,4 @@
+import { chatScript } from "../support/chat-tools.js";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,32 +22,24 @@ for (const room of ["group","personal"] as const) test(room+" delivery finishes 
   const discuss="如果再加个卡牌总数，放哪里合适？",proposal="我可以把总数放在标题右侧，其他地方不动。要加上吗？";
   const change="在卡册标题右侧显示卡牌总数，其他地方不动。";
   const decisions:string[]=[];
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const json=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
-    if (text.startsWith("{")) {
-      const m=JSON.parse(text);
-      if (m.单聊意图 || m.意图判断) {
-        const input=m.本人??m.议题,job=m.近期交办?.[0];
-        if (input===albumGoal) return json(albumAssignment(group));
-        if (job?.已交付 && !job.待验收 && job.交付版本===1) {
-          if (input===show) return json({action:"progress",job:1});
-          if (input===discuss) return json({action:"chat",reply:proposal});
-          if (input===answer && job.已认可===false) {
-            decisions.push("recognize");
-            return json({action:"recognize",job:1,version:1});
-          }
-          const round=m.上下文?.findIndex((r:{本人:string;回复:string})=>r.本人===discuss && r.回复===proposal)??-1;
-          if (input===answer && job.已认可 && round>=0) {
-            decisions.push("append");
-            return json({action:"append",job:1,round:round+1,changesAllowed:true,request:change});
-          }
-        }
-        return json({action:"clarify",question:"当前交付或对应的讨论不可见。"});
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(()=>true,m=>{
+    const input=m.本人??m.议题,job=m.近期交办?.[0];
+    if (input===albumGoal) return albumAssignment(group);
+    if (job?.已交付 && !job.待验收 && job.交付版本===1) {
+      if (input===show) return {action:"progress",job:1};
+      if (input===discuss) return {action:"chat",reply:proposal};
+      if (input===answer && job.已认可===false) {
+        decisions.push("recognize");
+        return {action:"recognize",job:1,version:1};
       }
-      if (m.收尾核对) return json({action:"wait"});
+      const round=m.上下文?.findIndex((r:{本人:string;回复:string})=>r.本人===discuss && r.回复===proposal)??-1;
+      if (input===answer && job.已认可 && round>=0) {
+        decisions.push("append");
+        return {action:"append",job:1,round:round+1,changesAllowed:true,request:change};
+      }
     }
-    return {kind:"text",text:"已核对卡册首页。"};
-  }});
+    return {action:"clarify",question:"当前交付或对应的讨论不可见。"};
+  },({lastUserText:text})=>({kind:"text",text:text.includes('"收尾核对":true')?'{"action":"wait"}':"已核对卡册首页。"}))});
   const {page,app}=studio;
   try {
     const {cards,idle,open,progress,send,session,submit,taskId,ws}=await startChatDelivery(studio,group);
@@ -138,9 +131,8 @@ for (const room of ["group","personal"] as const) test(room+" delivery finishes 
     await expect(inbox).toHaveAttribute("data-tone","seen");
     await screenshot(app,"studio","tmp-delivery-read-"+room,page);
     if (!group) {
-      // Replaying v1 acknowledgements after v2 arrived must neither accept v2 nor dispatch a third work request.
-      expect(replies).toHaveLength(2);
-      for (const {path,body} of replies) expect(await studio.api("POST",path,body)).toMatchObject({taskId,repeated:true});
+      // Recognition and revision are already authorized on the original version. Neither needs a renderer dispatch.
+      expect(replies).toEqual([]);
       expect((await workflow(studio,taskId)).results.at(-1)).toEqual(latest);
       expect(await requests()).toHaveLength(2);
     }

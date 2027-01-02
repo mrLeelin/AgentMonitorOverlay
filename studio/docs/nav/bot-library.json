@@ -9,7 +9,7 @@
     "steps": ["工作方式从团队信息栏进入。切换时检查旧群消息队列和独立文本讨论。", "核对本条消息、参与者、项目权限和临时邀请。群解散不触发整理。区分长期身份和本轮资料，限定可见范围及总长度。", "保存偏好要查本人原话和实际写入回执。用隔离数据验证临时要求、拒绝留存、跨聊天引用、撤权和旧版本。", "验证交办时同时检查预览和提交，覆盖并发消息、权限变化、临时邀请撤销和旧引用。"],
     "anchors": [
       {"label":"群设置和临时邀请","path":"studio/packages/ui/src/bots/GroupPolicy.tsx","anchor":"export function GroupPolicyPanel"},
-      {"label":"团队群模型返回的操作参数","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function projectIntent("},
+      {"label":"团队群模型返回的操作参数","path":"studio/packages/host/src/features/bots/group-intent.ts","anchor":"export function projectToolArgs("},
       {"label":"提供可接手成员的职责和读写权限","path":"studio/packages/host/src/features/bots/group-coordination.ts","anchor":"this.bots.groupAssignmentOptions"},
       {"label":"点名和最新方案绑定","path":"studio/packages/protocol/src/group-send.ts","anchor":"export function groupSendDecision"},
       {"label":"确认开工时复核执行人和方案","path":"studio/packages/host/src/features/botleads/group-work.ts","anchor":"private checkAutoStart("},

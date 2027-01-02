@@ -14,4 +14,7 @@
 .gc-line { margin: 8px 0 4px; }
 .gc-person { font-size: 12px; font-weight: 600; }
 .gc-panel footer:not(:empty) { margin-top: 12px; }
+.gc-commit-approval { margin-top: 8px; max-width: 680px; padding: 12px 14px; border: 1px solid var(--divider); background: var(--panel-raised); border-radius: var(--r-l); }
+.gc-commit-approval > div { white-space: pre-wrap; max-height: 240px; overflow: auto; user-select: text; font-size: var(--fs-sm); }
+.gc-commit-approval small { display: block; margin-top: 6px; color: var(--text-dim); }
 .gc-notice { line-height: 1.6; }

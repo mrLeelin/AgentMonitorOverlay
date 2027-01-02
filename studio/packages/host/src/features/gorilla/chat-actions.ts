@@ -44,7 +44,10 @@ export const operationSchema = z.discriminatedUnion("kind", [
   target.extend({ ...base, kind: z.literal("task-delete"), sessions: z.number(), items: z.number() }),
   z.object({ ...base, kind: z.literal("file-send"), title: z.string(), file: z.object({ path: z.string(), oid: z.string().regex(/^[a-f\d]{40}(?:[a-f\d]{24})?$/u), size: z.number().int().nonnegative() }) }),
   z.object({ ...base, kind: z.literal("group-send"), title, groupId: z.string(), selector: z.string().optional(), groupName: z.string().optional(), message: z.string().min(1).max(1800), attemptedAt: z.number().optional() }),
-  z.object({ ...base, kind: z.literal("task-run"), title, text: z.string().trim().min(1).max(TASK_RUN_TEXT_MAX), botId: z.string(), botName: z.string(), profileId: z.string(), permission: z.string().nullish(), startedTaskId: z.string().optional() }),
+  z.object({ ...base, kind: z.literal("task-run"), title, text: z.string().trim().min(1).max(TASK_RUN_TEXT_MAX), botId: z.string(), botName: z.string(), profileId: z.string(), permission: z.string().nullish(), startedTaskId: z.string().optional(),
+    // Only the Host can bind a successful first execution to its original recipient.
+    origin: z.object({ taskId: z.string(), sessionId: z.string(), scope: z.string(), permission: z.string() }).optional(),
+    continuation: z.object({ source: z.string(), version: z.string(), target: z.string() }).optional() }),
 ]);
 export type ChatOperation = z.infer<typeof operationSchema>;
 
@@ -66,7 +69,9 @@ export function operationPreview(operation: ChatOperation): string {
     case "task-delete": return `永久删除已归档任务及其 ${operation.sessions} 个会话、${operation.items} 条记录。`;
     case "file-send": return `仓库文件 ${operation.file.path}（${operation.file.size} 字节）`;
     case "group-send": return operation.message;
-    case "task-run": return `Bot：${operation.botName}（本地权限：${operation.permission ?? "默认"}）\n任务内容：${operation.text}`;
+    case "task-run": return operation.continuation
+      ? `继续原任务「${operation.title}」 · ${operation.origin?.taskId}\n原负责人 ${operation.botName} · 本地权限 ${operation.origin?.permission}\n将把本轮原话发送到原执行会话，可能执行工具或修改项目。仅批准这一次。\n${operation.text}`
+      : `Bot：${operation.botName}（本地权限：${operation.permission ?? "默认"}）\n任务内容：${operation.text}`;
   }
 }
 
@@ -155,7 +160,7 @@ export class GorillaChatActions {
     if (operation.kind === "bot-consult") return "咨询中断，未能取得完整结果，请重新发起。";
     if (operation.kind === "markdown-write") throw new HostError("conflict", "请通过主人私聊处理文档。");
     if (operation.kind === "group-send") return "群消息发送请求已确认。";
-    if (operation.kind === "task-run") return "本地执行任务已批准。";
+    if (operation.kind === "task-run") return operation.continuation ? "继续原任务的申请已批准。" : "本地执行任务已批准。";
     const project = this.host.store.getWorkspace(operation.workspaceId);
     if (!project || project.builtin || project.archivedAt) throw new HostError("conflict", "授权项目已不可用。");
     const target = `「${project.name}」的「${operation.title}」`;

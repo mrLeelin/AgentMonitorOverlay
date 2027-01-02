@@ -1,13 +1,11 @@
-import { useEffect, useReducer, useState, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import { botMentionNames } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
-import type { BotMentionDecision, BotMentionResolve, BotRecipient, BotRequest, Session, StudioBot } from "@amo-studio/protocol";
+import type { BotRecipient, BotRequest, Session, StudioBot } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { mentionAtOffset, type MentionBinding, type MentionPick } from "./mentions.js";
-import { resourceSpans } from "./inlineResources.js";
-import type { ResourceInputHandle } from "./ResourceInput.js";
 
 type Address = { id: string; name: string; binding: MentionBinding };
 type RecipientSettings = { destinations: Record<string, string>; delegated?: boolean; selection?: string };
@@ -45,68 +43,6 @@ function readSettings(key?: string): RecipientSettings {
 
 export function recipientSendKey(sessionId: string, text: string, attachments: readonly string[], picked: readonly Address[], recipients: readonly BotRecipient[], delegated: boolean) {
   return JSON.stringify([sessionId, text, attachments, selectionKey(picked), recipients, delegated]);
-}
-
-export async function resolveBotMentions(link: HostLink, input: BotMentionResolve) {
-  const result = await call(link, "POST /api/bot-mentions/resolve", {}, input);
-  if (result.action === "clarify" && result.clarificationId && result.question) return result;
-  if (result.action === "preview" || result.action === "message" || result.action === "expired") return result;
-  throw new Error("机器人暂未确认如何处理，草稿已保留。");
-}
-
-// Switching conversations may unmount the composer. Keep the pending exchange only in this renderer, never in a letter.
-type PendingQuestion = { draft: string; route: string; clarificationId: string; question: string };
-const questions = new Map<string, PendingQuestion>();
-
-export function useMentionQuestion({ link, draft, address, picked, field, sending, source, images }: {
-  link: HostLink; draft: string; address: string; picked: readonly Address[]; field: RefObject<ResourceInputHandle | null>;
-  sending: boolean; source: Pick<BotMentionResolve, "sourceBotId" | "sourceSessionId" | "recipients" | "delegated">;
-  images: readonly { id?: string; key: string }[];
-}) {
-  const [, refresh] = useReducer(n => n + 1, 0);
-  const draftId = picked[0]?.binding.key;
-  const key = JSON.stringify([source.sourceBotId, source.sourceSessionId, draftId]);
-  const saved = draftId && questions.get(key);
-  const route = draftId ? JSON.stringify([address, images.map(i => [i.key, i.id]), resourceSpans(draft).map(s => s.token)]) : "";
-  const current = saved && saved.route === route && draft.startsWith(saved.draft) ? saved : undefined;
-  useEffect(() => {
-    if (saved && !current && questions.get(key) === saved) questions.delete(key);
-  }, [key, saved, current]);
-  function focus() {
-    requestAnimationFrame(() => {
-      const input = field.current;
-      if (!input || input.value !== draft || document.activeElement !== document.body) return;
-      input.focus();
-      input.setSelectionRange(draft.length, draft.length);
-    });
-  }
-  function dismiss() {
-    if (!current) return;
-    questions.delete(key);
-    refresh();
-    focus();
-    void call(link, "POST /api/bot-mentions/resolve", {}, { ...source, id: current.clarificationId,
-      draftId, text: "", clarificationId: current.clarificationId, dismiss: true }).catch(() => {});
-  }
-  return {
-    binding: { draftId, ...(current && { clarificationId: current.clarificationId }) },
-    receive(result: BotMentionDecision) {
-      questions.delete(key);
-      if (result.action === "clarify") {
-        if (questions.size >= 128) questions.delete(questions.keys().next().value!);
-        questions.set(key, { draft: draft.trimEnd(), route, question: result.question, clarificationId: result.clarificationId });
-        focus();
-      }
-      refresh();
-      if (result.action === "expired" || result.action === "dismissed")
-        throw new Error("上次追问的会话、收件人或材料已变化，草稿已保留。请核对后重新发送。");
-      return result.action;
-    },
-    notice: current && <div className="composer-notice bot-recipient-warning" role="status" data-testid="recipient-question">
-      <strong>{current.question}</strong><span>还没发给收件人，直接在原消息后补充即可。</span>
-      <button type="button" className="link-btn" disabled={sending} onClick={dismiss}>撤回追问</button>
-    </div>,
-  };
 }
 
 export function RecipientNotice({ text, bots, bound, pick, plain, disabled }: {

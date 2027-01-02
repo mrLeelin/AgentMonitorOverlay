@@ -1,3 +1,4 @@
+import { simulateTool } from "./chat-tools.test-support.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -291,7 +292,7 @@ it.each(["unrelated","withdraw","revoked","forwarded","different-project"] as co
     .mockImplementationOnce(()=>new Promise(resolve=>{decide=resolve;}))
     .mockResolvedValue(mode==="unrelated" ? '{"action":"continue"}' : '{"action":"wait"}');
   const draft={sessionId:chat.id,text:"微调版式并核对",operationId:"personal"};
-  const plan=await work.resolveHome(bot.id,draft);
+  const plan=await simulateTool(work,bot.id,draft);
   const receipt=await work.dispatchHome(bot.id,{...draft,conversationId:plan.conversationId,action:"execute",confirm:true,revision:plan.revision},
     ()=>{throw Error("unexpected lead");});
   await vi.waitFor(()=>expect(decide).toBeDefined(),{timeout:8000});
@@ -319,7 +320,7 @@ it.each(["unrelated","withdraw","revoked","forwarded","different-project"] as co
 it("returns a confirmed DeepSeek follow-up question to its original chat and binds the next answer to that turn",async()=>{
   const root=mkdtempSync(join(tmpdir(),"amo-finish-direct-"));
   const mock=await startMockAnthropic({script:({lastUserText:text})=>{
-    if (text.includes('"单聊意图":true')) return {kind:"text",text:JSON.stringify(JSON.parse(text).近期交办.length ?
+    if (text.includes('"可用项目":')) return {kind:"text",text:JSON.stringify(JSON.parse(text).近期交办.length ?
       {action:"append",job:1,changesAllowed:true} : {action:"assign",kind:"execute",changesAllowed:true,useWorktree:false,title:"绘制稿件"})};
     if (text.includes('"收尾核对":true')) return {kind:"text",text:'{"action":"continue"}'};
     if (text.includes("上轮停在了计划")) return {kind:"text",text:"先做视觉样稿给你看吗？"};
@@ -335,7 +336,7 @@ it("returns a confirmed DeepSeek follow-up question to its original chat and bin
   const bot=host.bots.save({name:"小夏",workspaceId:workspace.id,profileId:"mock-direct",enabled:true,executionMode:"full",purpose:"制作样稿",memory:""});
   const chat=await host.bots.home(bot.id);
   const draft={sessionId:chat.id,operationId:"test",text:"做个示例稿。"};
-  const plan=await host.bots.work.resolveHome(bot.id,draft);
+  const plan=await simulateTool(host.bots.work,bot.id,draft);
   const receipt=await host.bots.work.dispatchHome(bot.id,{...draft,action:"execute",confirm:true,conversationId:plan.conversationId,revision:plan.revision},
     ()=>{throw Error("unexpected lead");});
   const sessionId=store.listSessions({taskId:receipt.taskId})[0]!.id;
@@ -347,7 +348,7 @@ it("returns a confirmed DeepSeek follow-up question to its original chat and bin
   expect(store.findItems(sessionId,"user")).toHaveLength(2);
   expect(host.bots.work.board(bot.id,{conversationReplies:true}).cards[0]?.conversationReply?.text).toBe("先做视觉样稿给你看吗？");
   const answer={sessionId:chat.id,operationId:"answer",text:"对的，你安排吧。"};
-  const plan2=await host.bots.work.resolveHome(bot.id,answer);
+  const plan2=await simulateTool(host.bots.work,bot.id,answer);
   expect(plan2.appendTaskId).toBe(receipt.taskId);
   const page=JSON.parse(mock.requests.at(-1)!.lastUserText);
   expect(page.近期交办[0].执行人最新回复).toMatchObject({回合:2,内容:"先做视觉样稿给你看吗？"});
@@ -358,7 +359,7 @@ it("returns a confirmed DeepSeek follow-up question to its original chat and bin
     revision:p.revision},()=>{throw Error("unexpected lead");});
   await expect(append(plan2)).rejects.toThrow(/变化/);
   expect(store.findItems(sessionId,"user")).toHaveLength(2);
-  const updated=await host.bots.work.resolveHome(bot.id,answer);
+  const updated=await simulateTool(host.bots.work,bot.id,answer);
   await expect(append(updated)).resolves.toMatchObject({taskId:receipt.taskId,repeated:false});
   await vi.waitFor(()=>expect(store.findItems(sessionId,"user").at(-1)).toMatchObject({text:answer.text}));
   expect(store.findItems(chat.id,"notice").filter(r=>r.id.startsWith("bot-assignment:"))).toHaveLength(1);

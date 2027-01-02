@@ -33,7 +33,6 @@
 .bot-dispatch-bar { margin: 0 0 6px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .bot-tree-choice { display: inline-flex; align-items: center; gap: 6px; margin: 3px 10px 3px 0; color: var(--text); cursor: pointer; user-select: none; }
 .bot-tree-choice input { margin: 0; accent-color: var(--primary); }
-.bot-home-work-hint .link-btn { margin-left: 8px; font-size: inherit; }
 .chat-bar:has(.dispatch-preview, .dispatch-primary) { container: dispatch / inline-size; flex-wrap: wrap; }
 .chat-send-actions:has(.dispatch-preview, .dispatch-primary) { flex-wrap: wrap; gap: 4px 9px; }
 .chat-send-actions:has(.dispatch-preview, .dispatch-primary) .composer-hint:empty { display: none; }

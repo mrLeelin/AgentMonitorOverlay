@@ -1,3 +1,4 @@
+import { chatScript,commission } from "../support/chat-tools.js";
 import { defaultScript } from "@amo-studio/testkit";
 import { expect, test } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -7,8 +8,7 @@ import { launchStudio, screenshot } from "../support/studio.js";
 import { createBot, firstSession, items, project, snapshot, workflow } from "../support/bot-lead-local.js";
 
 test("the original bot chat can adopt or decline a local delivery without touching other changes", async () => {
-  const studio = await launchStudio({taskSidebar:false,mockScript:r=>r.lastUserText.includes('"单聊意图":true')
-    ? {kind:"text",text:'{"action":"assign","kind":"execute","changesAllowed":true}'} : defaultScript(r)});
+  const studio = await launchStudio({taskSidebar:false,mockScript:chatScript(s=>s.includes("请实现"),()=>({action:"assign",kind:"execute",changesAllowed:true}),defaultScript)});
   try {
     const {page, app, api} = studio;
     const ws = await project(studio, "排序示例");
@@ -21,9 +21,7 @@ test("the original bot chat can adopt or decline a local delivery without touchi
     writeFileSync(independent, "parallel");
     for (const adopt of [false,true]) {
       const draft = {sessionId:chat.id, operationId:adopt ? "adopt" : "discard", text:adopt ? "请实现库存排序" : "请实现订单排序"};
-      const preview = await api<{ conversationId:string; revision:string; execution:{useWorktree:boolean} }>("POST",endpoint + "/home-work/resolve",draft);
-      expect(preview.execution.useWorktree).toBe(true);
-      const {taskId} = await api<{taskId:string}>("POST",endpoint+"/home-work/dispatch",{...draft,conversationId:preview.conversationId,action:"execute",confirm:true,revision:preview.revision});
+      const taskId=await commission(studio,bot.id,chat.id,draft.text,"execute");
       // Exercise the explicit review flow for v1, then switch back to ordinary delivery for v2.
       if (adopt) await api("PATCH","/api/tasks/"+taskId+"/workflow/delivery-mode",{mode:"strict"});
       const session = await firstSession(studio,taskId);

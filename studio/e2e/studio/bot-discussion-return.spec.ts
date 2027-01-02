@@ -2,12 +2,11 @@ import { test, expect } from "@playwright/test";
 import type { BotGroup, Session, Task, Topic } from "@amo-studio/protocol";
 import { createBot, items, project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { composerModel } from "../support/bot-composer.js";
 
 test("share a single reply or a task outcome and return just the selected advice as an unsent draft", async () => {
   test.setTimeout(120000);
-  const studio=await launchStudio({taskSidebar:true, mockScript:composerModel(()=>({action:"chat"}),req=>({kind:"text",text:req.lastUserText.includes("【讨论 ·") ?
-    "群里意见：先试短点射，再调整持续开火反馈。" : "保留现在的散布，另测过热。"}))});
+  const studio=await launchStudio({taskSidebar:true, mockScript:req=>({kind:"text",text:req.lastUserText.includes("【讨论 ·") ?
+    "群里意见：先试短点射，再调整持续开火反馈。" : "保留现在的散布，另测过热。"})});
   const {page,app}=studio;
   try {
     const w=await project(studio,"护送模式");

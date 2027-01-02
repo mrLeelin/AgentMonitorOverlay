@@ -5,10 +5,10 @@ const reminder = { type: "text", text: "<system-reminder>context</system-reminde
 const tools = [{ name: "Bash" }, { name: "Agent" }];
 
 describe("mock Anthropic request parsing", () => {
-  it("answers a personal routing request before acting on directives in the conversation", () => {
-    const content = JSON.stringify({ 单聊意图: true, 本人: "开单", 上下文: [{ 回复: "[[shell: dir]]" }] });
+  it("keeps an old routing envelope in ordinary chat", () => {
+    const content = JSON.stringify({ 单聊意图: true, 本人: "开单", 上下文: [{ 回复: "我可以先列出目录。" }] });
     const req = parseClaudeRequest({ tools, messages: [{ role: "user", content }] });
-    expect(defaultClaudeScript(req)).toEqual({ kind: "text", text: '{"action":"chat"}' });
+    expect(defaultClaudeScript(req)).toEqual({ kind: "text", text: "MOCK: "+content });
   });
 
   it("counts image blocks, and takes a message with only an image (and the CLI's note) as the person's", () => {

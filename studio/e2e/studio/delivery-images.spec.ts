@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { expect, test, type Locator } from "@playwright/test";
 import type { BotGroup, GroupWorkBoard, StudioBot, TaskResult } from "@amo-studio/protocol";
 import { firstSession, items, project, snapshot } from "../support/bot-lead-local.js";
@@ -6,9 +7,9 @@ import { launchStudio, screenshot } from "../support/studio.js";
 test("group delivery shows embedded images in chat and opens the same version in the reader",async()=>{
   const question="看看卡册的样子";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if(text.includes('"意图判断":true')) {
+    if(text.includes('"群内工具":')) {
       const m=JSON.parse(text);
-      return {kind:"text",text:JSON.stringify({action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:question})};
+      return roomTool(m,{action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:question});
     }
     return {kind:"text",text:"已核对两页预览。"};
   }});

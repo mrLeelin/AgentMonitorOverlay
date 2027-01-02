@@ -1,4 +1,17 @@
-.bot-home-work-hint { display: block; margin: 4px 9px; color: var(--attention); font-size: 12px; }
+.bot-inline-approval {
+  margin: 2px 3px 8px; padding: 10px 12px; border-radius: var(--r-l); background: var(--panel-raised);
+  border: 1px solid var(--divider); display: grid; grid-template-columns: minmax(0,1fr); gap: 7px;
+  color: var(--text); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; user-select: text;
+}
+.bot-inline-approval :is(header,footer), .bot-inline-approval header > span { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.bot-inline-approval header > svg { color: var(--primary); }
+.bot-inline-approval header > span { margin-left: auto; color: var(--text-dim); }
+.bot-inline-scope { max-height: min(24vh, 205px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.bot-inline-scope summary { cursor: pointer; color: var(--text-dim); }
+.bot-inline-scope :is(pre,code) { display: block; margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono, monospace); }
+.bot-inline-approval footer small { flex: 1 1 140px; color: var(--text-dim); font-size: var(--fs-cap); }
+.bot-inline-approval footer button { flex: none; }
+.bot-inline-approval :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .bot-ticket-options { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 8px; }
 .bot-home-work-message details { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-dim); }
 .bot-home-work-message summary { cursor: pointer; color: var(--text); }

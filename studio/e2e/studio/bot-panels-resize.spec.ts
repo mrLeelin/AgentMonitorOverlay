@@ -73,8 +73,10 @@ test("bot home confirmation keeps the chosen size and its actions within the win
     await button("还原").click();
     expect(await bounds()).toEqual(resized);
     await page.keyboard.press("Escape");
-    await expect(input).toHaveText(prompt);
+    await expect(input).toHaveText("");
+    await expect(page.getByTestId("msg-user").filter({hasText:prompt})).toHaveCount(1);
     await expect(input).toBeFocused();
+    await input.fill(prompt);
     await input.press("Enter");
     await expect(dialog).toBeVisible();
     expect(await bounds()).toEqual(resized);
@@ -120,7 +122,8 @@ test("bot home confirmation keeps the chosen size and its actions within the win
     await screenshot(app, "studio", "bot-home-confirm-permissions-light", page);
     await button("恢复默认大小").click();
     await button("取消").click();
-    await expect(input).toContainText("注明每个子目录");
+    await expect(input).toHaveText("");
+    await expect(page.getByTestId("msg-user").last()).toContainText("注明每个子目录");
     expect((await snapshot(studio)).tasks.filter(t => t.workspaceId === ws.id && !t.botId)).toHaveLength(0);
   } finally { await studio.close(); }
 });

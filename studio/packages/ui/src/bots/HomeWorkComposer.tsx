@@ -1,209 +1,157 @@
-import { NEW_BOT_CONVERSATION, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotWorkStartReceipt, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
-import { ChevronDown, ClipboardList, FilePenLine, FolderOpen, GitBranch, Maximize2, Minimize2, Repeat2, RotateCcw, ShieldCheck, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { splitFileRefItems, type BotChatApproval, type BotHomeWorkPreview, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { ChevronDown, ClipboardList, FilePenLine, FolderOpen, GitBranch, GitCommitHorizontal, Maximize2, Minimize2, Repeat2, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { call, type HostLink } from "../host/client.js";
 import { useDialogSize } from "../lib/dialogSize.js";
 import { Modal } from "../lib/Modal.js";
-import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
-import { dismissToast, showToast } from "../lib/toast.js";
+import { useLiveResource } from "../host/live.js";
+import { showToast } from "../lib/toast.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BotDialogResize } from "./BotDialogResize.js";
 import { useModelSummary } from "./BotSettingsSections.js";
+import { operationApproval } from "./operationApproval.js";
 import "./HomeWorkComposer.css";
 
 type Action = "execute" | "lead" | "append" | "reply";
-type Attempt = { request: BotHomeWorkDraft; preview: BotHomeWorkPreview; override?: BotHomeWorkDraft };
+type Attempt = BotChatApproval;
+type Activity = "revoking" | "running" | "stopping" | "dispatching" | "location";
 
-export function useHomeWorkComposer({ link, bot, sessionId, text, visibleText, attachments, eligible, disabled, profiles, focusDraft, onError, onOriginal, onSent }: {
-  link: HostLink;
-  bot?: StudioBot;
-  sessionId: string | null;
-  text: string;
-  visibleText: string;
-  attachments?: string[];
-  eligible: boolean;
-  disabled: boolean;
-  profiles: readonly ModelProfile[];
-  focusDraft(): void;
-  onError?(message: string): void;
-  onOriginal?(taskId: string): void;
-  onSent(receipt:BotWorkStartReceipt): void;
+// Approval is a property of a delivered message. Switching editors can neither approve it
+// nor erase it, and finishing an older operation must never consume the person's new draft.
+export function useHomeWorkComposer({ link, bot, sessionId, disabled, profiles, focusDraft, onOriginal }: {
+  link: HostLink; bot?: StudioBot; sessionId: string | null; disabled: boolean; profiles: readonly ModelProfile[];
+  focusDraft(): void; onOriginal?(taskId: string): void;
 }) {
-  const active = !!bot && !!sessionId && !disabled;
-  const images=JSON.stringify(attachments??[]);
-  const storageKey = "amo.botHomeWork." + sessionId + (sessionId===NEW_BOT_CONVERSATION ? "."+bot?.id : "");
-  const request = useMemo((): BotHomeWorkDraft | undefined => {
-    if (!active || !eligible || !sessionId || !text.trim()) return;
-    const draft = { sessionId, text: text.trim(),...(attachments?.length ? {attachments} : {}) };
-    const saved = readStoredJson(storageKey) as BotHomeWorkDraft | undefined;
-    const operationId = saved?.sessionId === sessionId && saved.text === draft.text && !saved.workspaceId && JSON.stringify(saved.attachments??[])===images ? saved.operationId : crypto.randomUUID();
-    return { ...draft, operationId, ...(saved?.operationId === operationId && typeof saved.useWorktree === "boolean" && { useWorktree: saved.useWorktree }) };
-  }, [active, eligible, sessionId, storageKey, text, images, bot?.id]);
-  const [pending, setPending] = useState<Attempt>();
-  const [busy, setBusy] = useState(false);
-  const [checking,setChecking]=useState<string>();
-  const attemptId=useRef<string>(undefined);
-  const cancellable=useRef(false);
-  const [error, setError] = useState("");
-  const locked = useRef(false);
-  const current = useRef(request);
-  current.current = request;
-  const scope = useRef(storageKey);
-  scope.current = storageKey;
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const botId = bot?.id;
-  // The model call temporarily disables contenteditable. A frame callback can run before React re-enables it.
-  const focusAfterCommit=useRef<string>(undefined);
-  function restoreFocus() {
-    if (mounted.current && scope.current===storageKey) focusAfterCommit.current=storageKey;
-  }
-  useEffect(()=>{
-    if (busy || !focusAfterCommit.current) return;
-    const key=focusAfterCommit.current;
-    focusAfterCommit.current=undefined;
-    if (key===storageKey && !pending && !disabled && document.activeElement===document.body) focusDraft();
-  });
-  const cancelCheck=(requestId:string)=>{
-    if (!botId || attemptId.current!==requestId || !cancellable.current) return;
-    attemptId.current=undefined;
-    locked.current=false;
-    setBusy(false); setChecking(undefined);
-    restoreFocus();
-    // This key cancels inference only. No work request can have been sent at this point.
-    void call(link,"POST /api/bots/:id/home-work/cancel",{id:botId},{requestId}).catch(()=>{});
+  const id=bot?.id;
+  const [pending,setPending,reload]=useLiveResource<BotChatApproval|null>({
+    initial:null,reset:true,
+    load:id && sessionId && !disabled ? ()=>call(link,"GET /api/bots/:id/home-work/pending",{id},undefined,{sessionId}) : null,
+    reloadOn:(event):boolean=>{
+      if (event.type==="bot-chat-approval.changed") return event.sessionId===sessionId;
+      if (!pending) return false;
+      if (event.type==="item.appended" || event.type==="item.updated")
+        return event.item.sessionId===sessionId && (event.item.type==="user" || event.item.type==="turn");
+      if (event.type==="session.upserted") return event.session.id===sessionId;
+      if (event.type==="task.upserted") return !!pending.preview.candidates?.some(card=>card.taskId===event.task.id);
+      return event.type==="bots.changed" || event.type==="settings.updated" || event.type==="workspace.upserted" || event.type==="workspace.removed";
+    },
+  },[link.url,link.token,id,sessionId,disabled]);
+  const [activity,setActivity]=useState<Activity>();
+  const [error,setError]=useState("");
+  const locked=useRef(false);
+  const attempt=pending?.request.sessionId===sessionId && !disabled ? pending : null;
+  const current=useRef(attempt?.requestId);
+  current.current=attempt?.requestId;
+  useEffect(()=>{locked.current=false;setActivity(undefined);setError("");},[attempt?.requestId]);
+  if (!attempt || !id || !bot) return {hint:null,dialog:null,busy:false};
+  const {request,requestId,preview}=attempt;
+  const stage=activity??(attempt.running?"running":undefined);
+  const busy=!!stage;
+  const operation=preview.inlineCommit?"commit":preview.inlineOperation;
+  const same=()=>current.current===requestId;
+  const close=()=>{
+    if (!same()) return;
+    setPending(null);
+    requestAnimationFrame(()=>{if (!current.current && document.activeElement===document.body) focusDraft();});
   };
-
-  function finish(attempt: Attempt, receipt: NonNullable<BotHomeWorkPreview["receipt"]>) {
-    if ((readStoredJson(storageKey) as BotHomeWorkDraft | undefined)?.operationId === attempt.request.operationId) writeStored(storageKey, null);
-    if (!mounted.current || current.current !== attempt.request) return;
-    setPending(undefined);
-    onSent(receipt);
-    restoreFocus();
-    if (receipt.status) showToast({ text: receipt.status, error: receipt.state === "failed" || receipt.state === "unknown" });
-  }
-
-  async function dispatch(attempt: Attempt, action: Action, taskId?: string, confirmed = false) {
-    if (!botId || !attempt.preview.revision) return;
-    const reopenResultId = action === "append" ? attempt.preview.candidates?.find(row => row.taskId === taskId)?.reopenResultId : undefined;
-    // A model may select the original task. Only the person's confirmation can reopen a delivered version.
-    if (reopenResultId && !confirmed) {
-      setPending(attempt);
-      return;
-    }
-    const payload = attempt.override ?? attempt.request;
-    writeStoredJson(storageKey, payload);
-    const receipt = await call(link, "POST /api/bots/:id/home-work/dispatch", { id: botId }, {
-      ...payload, revision: attempt.preview.revision, action, ...(taskId ? { taskId } : {}),
-      ...(reopenResultId ? { reopenResultId } : {}),
-      ...(confirmed && (attempt.preview.confirmation || reopenResultId) ? { confirm: true } : {}),
-    });
-    if (action === "append" && !receipt.status && !attempt.preview.conversationId && mounted.current && current.current === attempt.request) {
-      const title = attempt.preview.candidates?.find(row => row.taskId === receipt.taskId)?.title;
-      showToast({ key: "bot-append:" + attempt.request.sessionId, text: (receipt.state === "started" ? "已在原任务排队" : "已发送到原任务") + (title ? " · " + title : "") });
-    }
-    finish(attempt, receipt);
-  }
-
-  async function changeLocation(attempt: Attempt, useWorktree: boolean) {
-    if (!botId || locked.current || attempt.request !== current.current || !attempt.preview.execution) return;
-    locked.current = true;
-    setBusy(true); setError("");
-    const override = { ...(attempt.override??attempt.request), useWorktree };
-    // Show the choice immediately, but never send it with the previous location's revision.
-    setPending({ ...attempt, preview: { ...attempt.preview, revision: undefined, execution: { ...attempt.preview.execution, useWorktree } } });
+  const cancel=async(stop=false)=>{
+    if (!same() || (stop ? stage!=="running" : locked.current)) return;
+    setActivity(stop?"stopping":"revoking"); setError("");
+    if (!stop) locked.current=true;
     try {
-      const preview = await call(link, "POST /api/bots/:id/home-work/preview", { id: botId }, override);
-      if (!mounted.current || current.current !== attempt.request) return;
-      if (preview.kind !== attempt.preview.kind || preview.project?.id !== attempt.preview.project?.id ||
-          preview.execution?.useWorktree !== useWorktree || !preview.revision)
-        throw new Error("任务或工作目录已变化，请取消后重新核对。");
-      setPending({ request: attempt.request, override, preview });
-    } catch (err) {
-      if (mounted.current && current.current === attempt.request) {
-        setPending(attempt);
-        setError(err instanceof Error ? err.message : String(err));
+      await call(link,"POST /api/bots/:id/home-work/cancel",{id},{requestId});
+      if (!stop) close();
+      else if (same()) reload();
+    } catch {
+      if (same()) {
+        setActivity(stop?"running":undefined);
+        if (!stop) locked.current=false;
+        setError(stop?"停止请求未确认，请重试或等待运行结果。":"未确认取消，请重试。");
       }
-    } finally { locked.current = false; if (mounted.current) setBusy(false); }
-  }
-
-  async function intercept(): Promise<boolean> {
-    if (locked.current) return true;
-    if (!request || !botId) return false;
-    locked.current = true;
-    const requestId=crypto.randomUUID();
-    attemptId.current=requestId;
-    cancellable.current=true;
-    setChecking(requestId);
-    setBusy(true); setError("");
-    writeStoredJson(storageKey, request);
+    }
+  };
+  const changeLocation=async(useWorktree:boolean)=>{
+    if (!same() || locked.current || !preview.execution) return;
+    locked.current=true;
+    setActivity("location"); setError("");
+    setPending({...attempt,preview:{...preview,revision:undefined,execution:{...preview.execution,useWorktree}}});
     try {
-      const preview = await call(link, "POST /api/bots/:id/home-work/resolve", { id: botId }, {...request,requestId});
-      if (!mounted.current || current.current !== request || attemptId.current!==requestId) return true;
-      cancellable.current=false;
-      setChecking(undefined);
-      const attempt = { request, preview, ...(preview.conversationId ? {override:{...request,conversationId:preview.conversationId}} : {}) };
-      if (preview.receipt) { finish(attempt, preview.receipt); return true; }
-      if (preview.kind === "chat") { writeStored(storageKey, null); restoreFocus(); return false; }
-      if (preview.kind==="reply") await dispatch(attempt,"reply");
-      else if (preview.kind === "existing" && preview.appendTaskId && preview.conversationId && !preview.confirmation)
-        await dispatch(attempt, "append", preview.appendTaskId);
-      else if (!preview.confirmation && (preview.kind === "execute" || preview.kind === "lead")) await dispatch(attempt, preview.kind);
-      else {
-        dismissToast("bot-append:" + attempt.request.sessionId);
-        setPending(attempt);
-      }
+      const draft={...request,useWorktree};
+      const plan=await call(link,"POST /api/bots/:id/home-work/preview",{id},draft);
+      if (plan.kind!==preview.kind || plan.project?.id!==preview.project?.id || plan.execution?.useWorktree!==useWorktree || !plan.revision)
+        throw Error("任务或工作目录已变化，请取消后再试。");
+      if (same()) setPending({requestId,request:draft,preview:plan});
     } catch (err) {
-      if (mounted.current && current.current === request && attemptId.current===requestId) {
-        onError?.(err instanceof Error ? err.message : String(err));
-        restoreFocus();
-      }
-    } finally {
-      if (attemptId.current===requestId) {
-        attemptId.current=undefined;
-        locked.current=false;
-        if (mounted.current) { setBusy(false); setChecking(undefined); }
+      if (same()) {
+        setPending(attempt);
+        setError(err instanceof Error?err.message:String(err));
       }
     }
-    return true;
-  }
-
-  async function confirm(attempt: Attempt, action: Action, taskId?: string) {
-    if (locked.current || attempt.request !== current.current) return;
-    locked.current = true;
-    setBusy(true); setError("");
-    try { await dispatch(attempt, action, taskId, true); }
-    catch (err) {
-      if (!mounted.current || current.current !== attempt.request) return;
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
-      if (!botId || action !== "append") return;
-      try {
-        const preview = await call(link, "POST /api/bots/:id/home-work/preview", { id: botId }, attempt.override??attempt.request);
-        if (!mounted.current || current.current !== attempt.request) return;
-        if (preview.receipt) {
-          if (preview.receipt.taskId === taskId) finish(attempt, preview.receipt);
-          return;
-        }
-        if (preview.revision === attempt.preview.revision) return;
-        const refreshed = { ...attempt, preview: preview.kind === "existing" ? { ...preview, appendTaskId: undefined } : { kind: "existing" as const, candidates: [] } };
-        setPending(refreshed);
-        setError("原任务状态或授权已变化，已保留草稿。请重新选择收件任务。");
-      } catch { /* Retain the original error and the unsent draft. */ }
-    }
-    finally { locked.current = false; if (mounted.current) setBusy(false); }
-  }
-
-  const prepared = pending && pending.request === request ? pending : undefined;
-  const hint = busy && !prepared ? <small className="bot-home-work-hint" role="status">{checking ? <>正在核对这条消息和前面的工作… <button type="button" className="link-btn" onClick={()=>cancelCheck(checking)}>取消发送</button></> : "正在发送…"}</small> : null;
-  const dialog = prepared && bot ? <HomeWorkDialog key={prepared.preview.kind === "existing" ? prepared.preview.revision : prepared.request.operationId} link={link} bot={bot} profile={profiles.find(p => p.id === bot.profileId)} attempt={prepared} visibleText={visibleText}
-    changeLocation={use => void changeLocation(prepared, use)}
-    busy={busy} error={error} onClose={() => { setPending(undefined); restoreFocus(); }} confirm={(action, taskId) => void confirm(prepared, action, taskId)}
-    onOriginal={onOriginal} /> : null;
-  return { intercept, hint, dialog, busy };
+    finally { if (same()) {locked.current=false;setActivity(undefined);} }
+  };
+  const confirm=async(action:Action,taskId?:string)=>{
+    if (!same() || !preview.revision || locked.current) return;
+    locked.current=true;
+    setActivity(operation==="run"?"running":"dispatching"); setError("");
+    const reopenResultId=preview.candidates?.find(c=>c.taskId===taskId)?.reopenResultId;
+    try {
+      const receipt=await call(link,"POST /api/bots/:id/home-work/dispatch",{id},{
+        ...request,revision:preview.revision,action,confirm:true,...(taskId && {taskId}),...(reopenResultId && {reopenResultId}),
+      });
+      close();
+      if (receipt.status) showToast({text:receipt.status,error:receipt.state==="failed" || receipt.state==="unknown"});
+    } catch (err) {
+      if (!same()) return;
+      setError(err instanceof Error?err.message:String(err));
+      reload();
+    } finally { if (same()) {locked.current=false;setActivity(undefined);} }
+  };
+  const hint=operation && <InlineApproval key={requestId} bot={bot} plan={preview} kind={operation}
+    busy={busy} error={error} activity={stage} cancel={()=>void cancel()} stop={()=>void cancel(true)} approve={()=>void confirm("execute")}/>;
+  const dialog=!operation && <HomeWorkDialog key={requestId} link={link} bot={bot} profile={profiles.find(p=>p.id===bot.profileId)}
+    attempt={attempt} visibleText={splitFileRefItems(request.text).text} changeLocation={use=>void changeLocation(use)}
+    busy={busy} error={error} activity={stage} onClose={()=>void cancel()} confirm={(action,taskId)=>void confirm(action,taskId)} onOriginal={onOriginal}/>;
+  return {hint,dialog,busy};
 }
 
-function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error, onClose, confirm, onOriginal, changeLocation }: {
+function InlineApproval({bot,plan,kind,busy,error,activity,cancel,stop,approve}:{
+  bot:StudioBot; plan:BotHomeWorkPreview; kind:keyof typeof operationApproval; busy:boolean; error:string;
+  activity?:Activity; cancel():void; stop():void; approve():void;
+}) {
+  const first=useRef<HTMLButtonElement>(null);
+  const consent=operationApproval[kind];
+  const running=activity==="running" || activity==="stopping";
+  const title=running?"项目脚本运行中":consent.title;
+  useEffect(()=>{first.current?.focus({preventScroll:true});},[]);
+  return <section className="bot-inline-approval" aria-label={title} data-testid="bot-inline-approval"
+    onKeyDown={event=>{
+      if(event.key==="Escape" && !busy) {event.preventDefault();event.stopPropagation();cancel();}
+    }}>
+    <header>
+      {kind==="commit"?<GitCommitHorizontal aria-hidden="true" size={16}/>:<ShieldCheck aria-hidden="true" size={16}/>}
+      <strong>{title}</strong>
+      <span><BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={18}/>{bot.name}</span>
+    </header>
+    <div className="bot-inline-scope">
+      <details><summary>{plan.project?.name}{plan.execution?.branch && <> · {plan.execution.branch}</>}</summary><code>{plan.execution?.path}</code></details>
+      <pre aria-label={consent.context}>{plan.context}</pre>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <footer>
+      {running ? <>
+        <small role="status">{activity==="stopping"?"正在等待脚本退出…":"结束后会在聊天中显示结果。"}</small>
+        <button className="btn-ghost small" type="button" disabled={activity==="stopping"} onClick={stop}>{activity==="stopping"?"正在停止…":"停止运行"}</button>
+      </> : <>
+        <small>{consent.scope}</small>
+        <button type="button" ref={first} className="btn-ghost small" disabled={busy} onClick={cancel}>{activity==="revoking"?"正在取消…":"取消"}</button>
+        <button type="button" className="btn-primary small" disabled={busy} onClick={approve}>{busy && activity!=="revoking"?consent.action+"中…":"仅本次"+consent.action}</button>
+      </>}
+    </footer>
+  </section>;
+}
+
+function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, activity, error, onClose, confirm, onOriginal, changeLocation }: {
+  activity?: Activity;
   changeLocation(use: boolean): void;
   link: HostLink; bot: StudioBot; profile?: ModelProfile; attempt: Attempt; visibleText: string; busy: boolean; error: string;
   onClose(): void; confirm(action: Action, taskId?: string): void; onOriginal?(taskId: string): void;
@@ -221,7 +169,7 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
     return () => { active = false; };
   }, [link, plan.project?.id, !!plan.execution]);
   const title = plan.kind === "existing" ? (plan.candidates && plan.candidates.length > 1 ? "继续哪个任务？" : "核对原任务") :
-    plan.kind === "project" ? "请确认开工项目" : "确认创建任务？";
+    plan.kind === "project" ? "请确认项目" : "确认创建任务？";
   const size = useDialogSize("amo.botHomeWorkDialog.size.v1", 360, 280, true);
   const [full, setFull] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -246,7 +194,7 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
       (e.shiftKey ? last : first)?.focus();
     }}>
     <header className="bot-home-work-head">
-      <ClipboardList aria-hidden="true" size={20} />
+      <ClipboardList aria-hidden="true" size={20}/>
       <h2 id={heading}>{title}</h2>
       {size.customized && <button type="button" className="bot-icon-button" aria-label="恢复默认大小" title="恢复默认大小"
         onClick={() => { setFull(false); size.reset(); expand.current?.focus(); }}><RotateCcw aria-hidden="true" size={16} /></button>}
@@ -269,7 +217,7 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
         {plan.context && <details open><summary>这次沿用的要求</summary><p className="bot-home-context">{plan.context}</p></details>}
       </div>
       {plan.project && <HomeWorkDetails base={base} plan={plan} busy={busy} changeLocation={changeLocation} />}
-      {plan.kind === "project" && <p>项目不明确或超出工作范围，尚未开工。告诉我你指的是哪个项目，或检查我能访问的项目。</p>}
+      {plan.kind === "project" && <p>项目不明确或超出访问范围。请告诉我你指的是哪个项目，或检查我能访问的项目。</p>}
       {plan.kind === "existing" && (plan.candidates?.length ? <>
         {!single && <input className="field" type="search" aria-label="搜索原任务" placeholder="搜索项目或任务" value={query} disabled={busy} onChange={e => { setQuery(e.target.value); setOriginal(""); }}/>}
         <div className="bot-home-targets" role="group" aria-label="原任务">
@@ -290,11 +238,11 @@ function HomeWorkDialog({ link, bot, profile, attempt, visibleText, busy, error,
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <footer className="bot-home-work-actions">
-      {card ? <button className="link-btn" type="button" disabled={busy || !onOriginal} onClick={() => onOriginal?.(card.taskId)}>打开原任务</button>
-        : <span><FilePenLine size={14} aria-hidden="true" />取消会保留草稿</span>}
-      <button className="btn-ghost" type="button" disabled={busy} ref={cancel} onClick={onClose}>取消</button>
-      {card && <button className="btn-primary" type="button" disabled={busy || !card.canAppend && !card.reopenResultId} onClick={() => confirm("append", card.taskId)}>{busy ? "发送中…" : card.reopenResultId ? "确认重开并发送" : "发送到原任务"}</button>}
-      {(plan.kind === "execute" || plan.kind === "lead") && <button className="btn-primary" type="button" disabled={busy || (plan.execution?.useWorktree && !base?.available)} onClick={() => confirm(plan.kind === "lead" ? "lead" : "execute")}>{busy ? "创建中…" : "创建并开始"}</button>}
+        {card ? <button className="link-btn" type="button" disabled={busy || !onOriginal} onClick={() => onOriginal?.(card.taskId)}>打开原任务</button>
+          : <span><FilePenLine size={14} aria-hidden="true" />取消后，原消息仍在聊天中</span>}
+        <button className="btn-ghost" type="button" disabled={busy} ref={cancel} onClick={onClose}>{activity === "revoking" ? "正在取消…" : "取消"}</button>
+        {card && <button className="btn-primary" type="button" disabled={busy || !card.canAppend && !card.reopenResultId} onClick={() => confirm("append", card.taskId)}>{busy ? "发送中…" : card.reopenResultId ? "确认重开并发送" : "发送到原任务"}</button>}
+        {(plan.kind === "execute" || plan.kind === "lead") && <button className="btn-primary" type="button" disabled={busy || (plan.execution?.useWorktree && !base?.available)} onClick={() => confirm(plan.kind === "lead" ? "lead" : "execute")}>{busy ? "创建中…" : "创建并开始"}</button>}
     </footer>
     {!full && <BotDialogResize size={size} label="调整任务确认弹窗大小" />}
   </Modal>;

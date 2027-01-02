@@ -21,7 +21,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 it("loads the built-in text and one requested reference, never arbitrary paths or bot properties", () => {
   expect(botChatSkill()).toMatch(/^# /u);
   expect(botChatSkill()).not.toContain("description:");
-  for (const part of ["actions", "finish", "group", "collaboration", "work", "task", "gorilla", "memory", "device", "recipients", "review", "proposal", "duty"] as const)
+  for (const part of ["actions", "finish", "group", "collaboration", "work", "task", "gorilla", "memory", "device", "recipients", "review", "proposal", "duty", "commit", "operations"] as const)
     expect(botChatSkill(part)).toBe(readFileSync(new URL("references/" + part + ".md", skill), "utf8").trim());
   expect(() => botChatSkill("../not-a-section" as "actions")).toThrow("章节");
   const bot = { id: "self", name: "协作员", purpose: "整理材料", memory: "私人记录", credentialId: "private-value" };

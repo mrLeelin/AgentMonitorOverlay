@@ -1,5 +1,6 @@
 import { groupExchange, groupRecipients, groupTopicHistory, GROUP_WORK_TEXT_MAX, splitAnnotationRefs, splitFileRefItems, type BotGroupPost, type GroupWorkReceipt, type Id } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { realpathSync } from "node:fs";
 import { GROUP_WORK_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { z } from "zod";
@@ -10,6 +11,8 @@ export const contextRounds=z.array(round).max(12).refine(rows=>new Set(rows).siz
 const title=z.string().trim().min(1).max(100).transform(value=>value.replace(/\s+/gu," "));
 const request=z.string().trim().min(1).max(3000);
 const details={
+  inline:z.boolean().optional(),
+  confirmFirst:z.literal(true).optional(),
   contextRounds:contextRounds.optional(),
   contract:z.enum(["repair","archive-repair"]).optional(),includePreviousAnswer:z.boolean().optional(),
   title:title.optional(),request:request.optional(),evidence:z.string().trim().min(1).max(6000).optional(),
@@ -24,14 +27,19 @@ export const workIntent = z.union([
   z.object({...details,action:z.enum(["delegate","assign"]), changesAllowed:z.boolean(),kind:workKind,round}).strict()
     .transform(d=>({...d,action:"delegate" as const})),
   z.object({...details,action:z.literal("approve"), changesAllowed:z.literal(true),kind:z.enum(["lead","execute"]).optional(),round:round.optional()}).strict(),
-]).refine(d=>d.changesAllowed || d.kind==="execute" || d.kind==="lead");
+]).refine(d=>(d.changesAllowed || d.kind==="execute" || d.kind==="lead") && (d.inline===undefined || d.kind==="commit") &&
+  (!d.confirmFirst || d.kind==="commit" && d.inline!==false) &&
+  !(d.kind==="commit" && d.inline!==false && (d.useWorktree || d.contract)));
 export type WorkIntent = z.infer<typeof workIntent>;
 
 export type DirectAssignment = {
   groupId:string; postId:string; workspaceId:string; decision:WorkIntent; chairId?:string; memberId:string;
+  signal?:AbortSignal;
+  approveCommit?:(preview:string)=>Promise<boolean>;
+  beforeWrite?:()=>void;
   check():void;
 };
-export type StartGroupWork = (job:DirectAssignment)=>Promise<GroupWorkReceipt>;
+export type StartGroupWork = (job:DirectAssignment)=>Promise<GroupWorkReceipt|{reply:string;clarify?:true}>;
 export type GroupRevisionSource = {groupId:Id;postId:Id;originalId:Id;changesAllowed:boolean;stamp:string};
 export type ContinueGroupWork = (job:{
   groupId:string; postId:string; originalId:string; changesAllowed:boolean;
@@ -50,9 +58,28 @@ export type GroupJobFacts = (groupId:Id,workspaceId:Id,postIds:Id[])=>Map<Id,Gro
 function blocked(reason:string):never { throw new HostError("conflict",reason); }
 
 const localCommitPrefix = "task.local-commit:";
+const committing=new WeakMap<Store,Set<string>>();
+function checkoutKey(store:Store,id:Id) {
+  const workspace=store.getWorkspace(id);
+  if (!workspace) blocked("原项目已不可用。");
+  const path=realpathSync.native(workspace.path);
+  return process.platform==="win32" ? path.toLowerCase() : path;
+}
+
+// The Git index belongs to the directory. Two conversations cannot reserve it independently.
+export function reserveChatCommit(store:Store,id:Id) {
+  const locks=committing.get(store)??new Set<string>();
+  const path=checkoutKey(store,id);
+  assertLocalCommitAvailable(store,id);
+  locks.add(path);
+  committing.set(store,locks);
+  return ()=>locks.delete(path);
+}
 
 // A personal chat and all groups share the original Git index. A group can be deleted while its task is still running.
 export function assertLocalCommitAvailable(store:Store,workspaceId:Id,exclude?:Id) {
+  const locks=committing.get(store);
+  if (locks?.size && locks.has(checkoutKey(store,workspaceId))) blocked("当前项目已有本地提交正在处理，请稍后查看结果。");
   const live=store.db.prepare(`SELECT t.id, m.value AS marked FROM tasks t LEFT JOIN kv m ON m.key=? || t.id
     WHERE t.workspace_id=? AND t.archived_at IS NULL AND t.column_name IN ('todo','doing') AND t.id<>?`)
     .all(localCommitPrefix,workspaceId,exclude??"");

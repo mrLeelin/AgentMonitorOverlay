@@ -31,6 +31,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("POST /api/tasks/:id/team", ({ params, body }) => team(host, params.id!, obj(body))),
     route("POST /api/work-search", ({ body }) => workSearch(host, obj(body))),
     route("GET /api/bot-reminders", () => host.bots.work.reminders()),
+    route("GET /api/bot-operations/:id/detail", ({params,query})=>host.bots.operations.records.read(params.id!,query.get("part"))),
     route("GET /api/bot-checks", () => host.checks.focus()),
     route("POST /api/bot-checks/board", ({ body }) => host.checks.dailyBoard(obj(body))),
     route("POST /api/bot-checks/change", ({ body }) => host.checks.changeBoard(obj(body))),
@@ -59,7 +60,7 @@ export function botsRoutes(host: HostService): Route[] {
     route("GET /api/bots/:id/work/:taskId/original", ({ params }) => host.bots.work.original(params.id!, params.taskId!)),
     route("POST /api/bots/:id/work/preview", ({ params, body }) => host.bots.work.preview(params.id!, obj(body))),
     route("POST /api/bots/:id/home-work/preview", ({ params, body }) => host.bots.work.homePreview(params.id!, obj(body))),
-    route("POST /api/bots/:id/home-work/resolve", ({ params, body }) => host.bots.work.resolveHome(params.id!, obj(body))),
+    route("GET /api/bots/:id/home-work/pending", ({ params, query }) => host.bots.work.pendingApproval(params.id!, query.get("sessionId"))),
     route("POST /api/bots/:id/home-work/cancel", ({ params, body }) => host.bots.work.cancelResolution(params.id!, obj(body).requestId)),
     route("GET /api/bots/:id/home-work/grants", ({ params }) => host.bots.work.homeGrants(params.id!)),
     route("POST /api/bots/:id/home-work/revoke", ({ params, body }) => host.bots.work.revokeHomeGrant(params.id!, obj(body))),
@@ -75,7 +76,6 @@ export function botsRoutes(host: HostService): Route[] {
     route("GET /api/bot-skills/shared", () => host.bots.sharedSkills()),
     route("PUT /api/bot-skills/shared", ({ body }) => host.bots.saveSharedSkills(obj(body).skills)),
     route("POST /api/bot-skills/catalog", ({ body }) => host.bots.skillCatalog(obj(body))),
-    route("POST /api/bot-mentions/resolve", ({ body }) => host.bots.resolveMentions(obj(body))),
     route("POST /api/bot-mentions", ({ body }) => host.bots.mentionMany(obj(body))),
     route("GET /api/sessions/:id/bot-topic-proposals", ({ params }) => host.bots.sessionTopicProposals(params.id!)),
     route("GET /api/bots/:id/suggestions", ({ params }) => { host.bots.bot(params.id!); return host.bots.suggestions.list(params.id!); }),
@@ -129,6 +129,10 @@ export function botsRoutes(host: HostService): Route[] {
     route("GET /api/bot-groups/:id/posts", ({ params }) => host.bots.posts(params.id!)),
     route("POST /api/bot-groups/:id/posts", ({ params, body }) => host.bots.post(params.id!, obj(body))),
     route("POST /api/bot-groups/:id/posts/:postId/revoke", ({ params }) => host.bots.revokeGuest(params.id!, params.postId!)),
+    route("POST /api/bot-groups/:id/posts/:postId/commit-approval", ({params,body})=>{
+      host.bots.approveGroupCommit(params.id!,params.postId!,obj(body).token,obj(body).allow);
+      return {ok:true as const};
+    }),
     route("POST /api/bot-groups/:id/posts/:postId/stop-coordination", async ({ params }) => {
       await host.bots.stopCoordination(params.id!, params.postId!);
       return { ok: true as const };

@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -7,18 +8,18 @@ import type { BotGroup, GroupWorkBoard, StudioBot } from "@amo-studio/protocol";
 import { firstSession, items, project } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("direct project messages route a local commit to the version manager", async()=>{
-  const topic="把当前项目的改动提交一下 Git，不推送。";
+test("an explicitly tracked local commit goes to the version manager on its own card", async()=>{
+  const topic="单独建卡跟踪当前项目的 Git 提交，不推送。";
   const fix="请修复标题的排版问题。";
   let dir="";
   const revision=()=>execFileSync("git",["log","-1","--format=%h %s"],{cwd:dir,windowsHide:true,encoding:"utf8"}).trim();
   const studio=await launchStudio({taskSidebar:false,mockScript:req=>{
     const {lastUserText:text}=req;
-    if (text.includes('"意图判断":true')) {
+    if (text.includes('"群内工具":')) {
       const m=JSON.parse(text);
       const kind=m.议题===fix ? "execute" : "commit";
       const member=m.可用团队.find((b:{姓名:string})=>b.姓名===(kind==="commit"?"小管":"小码")).编号;
-      return {kind:"text",text:JSON.stringify({action:"assign",kind,member,changesAllowed:true,evidence:kind==="commit"?topic:fix})};
+      return roomTool(m,{action:"assign",kind,member,changesAllowed:true,...(kind==="commit" && {inline:false}),evidence:kind==="commit"?topic:fix});
     }
     if (text.includes(topic) && !req.afterToolOutput) {
       // A wrong working directory must fail before touching any files.
@@ -89,17 +90,17 @@ test("direct project messages route a local commit to the version manager", asyn
 });
 
 test("a read-only chair can hand off a previous Git request on the person's follow-up, with one real work card",async()=>{
-  const original="提交一下当前项目的 Git 改动，不推送。";
+  const original="单独建卡跟踪这次本地 Git 提交，不推送。";
   const question="小夏，你不能直接提交 Git 吗？";
   const follow="那你自己叫人负责啊。";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if(text.includes('"意图判断":true')) {
+    if(text.includes('"群内工具":')) {
       const m=JSON.parse(text);
-      if(m.议题===original) return {kind:"text",text:'{"action":"unavailable"}'};
-      if(m.议题===question) return {kind:"text",text:'{"action":"discuss"}'};
+      if(m.议题===original) return roomTool(m,{"action":"unavailable"});
+      if(m.议题===question) return {kind:"text",text:"我只有只读权限。版本管理员可以负责本地提交。"};
       const member=m.可用团队.find((b:{姓名:string})=>b.姓名==="小管").编号;
       const linked=m.上下文?.[0]?.本人===original && m.上下文[1]?.本人===question && m.上下文[1].回复.includes("版本管理员");
-      return {kind:"text",text:JSON.stringify(linked ? {action:"delegate",kind:"commit",member,round:1,changesAllowed:true,evidence:follow} : {action:"unavailable"})};
+      return roomTool(m,linked ? {action:"delegate",kind:"commit",inline:false,member,round:1,changesAllowed:true,evidence:follow} : {action:"unavailable"});
     }
     return {kind:"text",text:text.includes('"议题"') ? "我只有只读权限。版本管理员可以负责本地提交。" : "正在核对改动。",waitMs:500};
   }});

@@ -1,3 +1,4 @@
+import { chatScript } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { items, workflow } from "../support/bot-lead-local.js";
 import { albumAssignment, albumGoal, albumPreview, startChatDelivery } from "../support/chat-delivery.js";
@@ -10,30 +11,22 @@ for (const room of ["group","personal"] as const) test(room+" discussion leaves 
   const agree="行，就照你说的来。",request="每行显示三张卡，保留大卡面并支持滚动。";
   const show="我看看现在的版本",reply="这里是第 1 版。";
   let sawProposal=false,sawReview=false;
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const json=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
-    if (text.startsWith("{")) {
-      const message=JSON.parse(text);
-      if (message.单聊意图 || message.意图判断) {
-        const input=message.本人??message.议题;
-        if (input===albumGoal) return json(albumAssignment(group));
-        if (input===feedback) return json({action:"chat"});
-        if (input===agree) {
-          const index=message.上下文?.findIndex((r:{本人:string;回复:string})=>r.本人===feedback && r.回复===proposal)??-1;
-          sawProposal=index>=0;
-          if (sawProposal) return json({action:"append",job:1,round:index+1,changesAllowed:true,request});
-        }
-        if (input===show) {
-          const job=message.近期交办?.[0];
-          sawReview=job?.交付版本===1 && job.待验收===true && job.有图===true;
-          return json({action:"progress",job:1,reply});
-        }
-        return json({action:"clarify",question:"我没有找到对应的修改建议。"});
-      }
-      if (message.收尾核对) return json({action:"wait"});
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(()=>true,message=>{
+    const input=message.本人??message.议题;
+    if (input===albumGoal) return albumAssignment(group);
+    if (input===feedback) return {action:"chat",reply:proposal};
+    if (input===agree) {
+      const index=message.上下文?.findIndex((r:{本人:string;回复:string})=>r.本人===feedback && r.回复===proposal)??-1;
+      sawProposal=index>=0;
+      if (sawProposal) return {action:"append",job:1,round:index+1,changesAllowed:true,request};
     }
-    return {kind:"text",text:text.includes(feedback) && !text.includes(request) ? proposal : "已核对卡册首页。"};
-  }});
+    if (input===show) {
+      const job=message.近期交办?.[0];
+      sawReview=job?.交付版本===1 && job.待验收===true && job.有图===true;
+      return {action:"progress",job:1,reply};
+    }
+    return {action:"clarify",question:"我没有找到对应的修改建议。"};
+  },({lastUserText:text})=>({kind:"text",text:text.includes('"收尾核对":true')?'{"action":"wait"}':"已核对卡册首页。"}))});
   const {page,app}=studio;
   try {
     const {cards,home,idle,progress,send,session,submit,taskId}=await startChatDelivery(studio,group);

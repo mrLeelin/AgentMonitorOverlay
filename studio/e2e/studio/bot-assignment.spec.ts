@@ -6,13 +6,8 @@ import type { BotWorkBoard, Session, StateSnapshot, StudioBot, Workspace } from 
 import { launchStudio, screenshot } from "../support/studio.js";
 import { appointment, firstSession, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
-test("普通本机会话和机器人新聊天带图提及时，模型选择交办才预览，退出后保留原草稿", async () => {
-  const decisions: string[] = [];
-  const studio = await launchStudio({ mockScript: req => {
-    if (!req.lastUserText.includes('"带材料联系已选成员":true')) return defaultScript(req);
-    decisions.push(JSON.parse(req.lastUserText).text);
-    return { kind: "text", text: '{"action":"preview"}' };
-  } });
+test("普通本机会话和机器人新聊天带图提及时，手动预览交办，退出后保留原草稿", async () => {
+  const studio = await launchStudio();
   const { page } = studio;
   try {
     const project = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("Client") });
@@ -41,12 +36,11 @@ test("普通本机会话和机器人新聊天带图提及时，模型选择交�
       await expect(input.locator(".resource-image")).toHaveAttribute("data-state", "ready");
       await expect(actions.getByRole("button", { name: "预览交办", exact: true })).toHaveCount(1);
       await expect(actions.locator(".send")).toHaveAccessibleName(fresh ? "发送消息" : /发送|排队|插话/);
-      const before = decisions.length;
-      await input.press("Enter");
+      const before = studio.mock!.requests.length;
+      await actions.getByRole("button",{name:"预览交办",exact:true}).click();
       const modal = page.getByRole("dialog", { name: "交办预览" });
       await expect(modal).toBeVisible();
-      expect(decisions.slice(before)).toHaveLength(1);
-      expect(decisions.at(-1)).toContain("@校稿员");
+      expect(studio.mock!.requests).toHaveLength(before);
       await modal.getByRole("combobox", { name: "执行项目" }).selectOption(project.id);
       await expect(modal).toContainText("1 张图");
       await expect(modal.locator(".bot-avatar")).toHaveCount(1);
@@ -63,7 +57,7 @@ test("普通本机会话和机器人新聊天带图提及时，模型选择交�
       await input.press("End");
       await input.pressSequentially("补充");
       await page.getByRole("button", { name: "预览交办", exact: true }).click();
-      expect(decisions).toHaveLength(before + 1);
+      expect(studio.mock!.requests).toHaveLength(before);
       await modal.getByRole("combobox", { name: "执行项目" }).selectOption(project.id);
       await modal.getByRole("button", { name: /回输入框发送/ }).click();
       await input.press("End");

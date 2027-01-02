@@ -1,3 +1,4 @@
+import { chatScript,claudeChatScript } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,10 +7,10 @@ import { defaultScript } from "@amo-studio/testkit";
 import { firstSession, items, project, snapshot, workflow } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("a canceled interpretation keeps the unsent draft and a late decision cannot start work",async()=>{
+test("stopping a delivered message keeps the input and never turns a quoted tool example into work",async()=>{
   const request="请调整一下卡册的布局";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if (text.includes('"单聊意图":true')) return {kind:"text",text:'{"action":"assign","kind":"execute","changesAllowed":true}',chunks:4,delayMs:600};
+    if (text.includes(request)) return {kind:"text",text:'{"action":"assign","kind":"execute","changesAllowed":true}',chunks:4,delayMs:600};
     return {kind:"text",text:"没有发起工作。"};
   }});
   const {api,page}=studio;
@@ -20,14 +21,14 @@ test("a canceled interpretation keeps the unsent draft and a late decision canno
     await page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true}).click();
     const field=page.getByRole("textbox",{name:"输入消息",exact:true});
     await field.fill(request);
-    const response=page.waitForResponse(r=>r.url().endsWith("/home-work/resolve"));
     await field.press("Enter");
-    await page.getByRole("button",{name:"取消发送",exact:true}).click();
+    await expect(page.getByTestId("msg-user").filter({hasText:request})).toHaveCount(1);
+    await page.getByRole("button",{name:"打断",exact:true}).first().click({timeout:8000});
+    await expect.poll(async()=>(await items(studio,home.id)).find(i=>i.type==="turn")?.state).toBe("interrupted");
     await expect(field).toBeEditable();
-    await expect(field).toHaveText(request);
-    await response;
+    await expect(field).toHaveText("");
     await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
-    expect((await items(studio,home.id)).some(i=>i.type==="user")).toBe(false);
+    expect((await items(studio,home.id)).filter(i=>i.type==="user")).toHaveLength(1);
     expect((await api<BotWorkBoard>("GET","/api/bots/"+bot.id+"/work")).cards).toHaveLength(0);
   } finally {await studio.close();}
 });
@@ -36,16 +37,12 @@ test("Claude desktop conversation can authorize only its own completed proposal"
   const prompt="卡册改成宽屏怎么样？",proposal="卡册用宽屏三栏，保留右侧详情。",go="行，按这个改。";
   const intent={action:"approve",round:1,kind:"execute",changesAllowed:true};
   let sawProposal=false,verified=false;
-  const studio=await launchStudio({taskSidebar:false,claudeMockScript:({lastUserText:text})=>{
-    const json=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
-    if (text.includes('"单聊意图":true')) {
-      if (!text.includes(go)) return json({action:"chat"});
-      sawProposal=text.includes(proposal);
-      verified=JSON.parse(text).上下文[0].本人===prompt;
-      return json({...intent,evidence:"按这个改"});
-    }
-    return {kind:"text",text:proposal};
-  }});
+  const studio=await launchStudio({taskSidebar:false,claudeMockScript:claudeChatScript(
+    text=>text.includes(go),facts=>{
+      sawProposal=facts.上下文?.[0]?.回复===proposal;
+      verified=facts.上下文?.[0]?.本人===prompt;
+      return {...intent,evidence:"按这个改"};
+    },()=>({kind:"text",text:proposal}))});
   const {api,page}=studio;
   try {
     const ws=await project(studio,"ClaudeFixture");
@@ -59,7 +56,9 @@ test("Claude desktop conversation can authorize only its own completed proposal"
     await expect.poll(async()=>(await snapshot(studio)).sessions.find(s=>s.id===home.id)?.status).toBe("idle");
     await field.fill(go);
     await field.press("Enter");
-    await expect(page.getByRole("dialog",{name:"确认创建任务？"})).toContainText(proposal,{timeout:30000});
+    const approval=page.getByRole("dialog",{name:"确认创建任务？"});
+    await expect(approval).toContainText(proposal,{timeout:30000});
+    await expect(approval).toContainText(go);
     expect(sawProposal).toBe(true);
     expect(verified).toBe(true);
     await page.getByRole("button",{name:"取消",exact:true}).click();
@@ -71,10 +70,9 @@ test("a worker that stopped after a promise continues on its original card and f
   const goal="请把示例表的列数改成三列。",promise="我接下来会把示例表改为三列，核对结果后交付。";
   const job={action:"assign",kind:"execute",changesAllowed:true};
   let checked=0,continued=0,checkout="";
-  const studio=await launchStudio({taskSidebar:false,mockScript:req=>{
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(text=>text.includes(goal),()=>job,req=>{
     const text=req.lastUserText;
     const json=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
-    if (text.includes('"单聊意图":true')) return json(job);
     if (text.includes('"收尾核对":true')) {
       checked++;
       return json({action:text.includes(promise) && text.includes(goal) ? "continue" : "wait"});
@@ -92,7 +90,7 @@ test("a worker that stopped after a promise continues on its original card and f
       return {kind:"text",text:"本轮结束。"};
     }
     return {kind:"text",text:promise,waitMs:1200};
-  }});
+  })});
   const {api,page}=studio;
   try {
     const ws=await project(studio,"CompletionFixture");
@@ -125,10 +123,8 @@ test("a worker that stopped after a promise continues on its original card and f
 test("first work in a temporary chat has its own confirmation and a single recipient",async()=>{
   const goal="麻烦你给卡册加一个按稀有度排序的入口。";
   const job={action:"assign",kind:"execute",changesAllowed:true};
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if (text.includes('"单聊意图":true')) return {kind:"text",text:JSON.stringify(text.includes("怎么样") ? {action:"progress",job:1} : job)};
-    return {kind:"text",text:"收到排序要求。"};
-  }});
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(
+    ()=>true,data=>data.本人.includes("怎么样")?{action:"progress",job:1}:job,()=>({kind:"text",text:"收到排序要求。"}))});
   const {page,api}=studio;
   try {
     const w=await project(studio,"GalleryTemp");
@@ -144,15 +140,17 @@ test("first work in a temporary chat has its own confirmation and a single recip
     const dialog=page.getByRole("dialog",{name:"确认创建任务？"});
     await expect(dialog).toContainText("只授权本次工作",{timeout:15000});
     await dialog.getByRole("button",{name:"取消",exact:true}).click();
-    expect(await chats()).toHaveLength(1);
-    await expect(input).toHaveText(goal);
-    await input.press("Enter");
+    expect(await chats()).toHaveLength(2);
+    const current=page.getByRole("textbox",{name:"输入消息",exact:true});
+    await expect(current).toHaveText("");
+    await current.fill(goal);
+    await current.press("Enter");
     await dialog.getByRole("button",{name:"创建并开始"}).click({timeout:10000});
     await expect(page.locator(".turn-work-card")).toHaveCount(1,{timeout:15000});
     const sessions=await chats();
     expect(sessions).toHaveLength(2);
     const temp=sessions.find(s=>s.id!==home.id)!;
-    expect((await items(studio,temp.id)).some(i=>i.type==="user")).toBe(false);
+    expect((await items(studio,temp.id)).filter(i=>i.type==="user" && i.text===goal)).toHaveLength(2);
     expect(await api("GET",path+"/home-work/grants")).toEqual([]);
     const {cards}=await api<BotWorkBoard>("GET",path+"/work");
     expect(cards).toMatchObject([{sourceSessionId:temp.id}]);
@@ -179,23 +177,19 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
   const approved={action:"approve",round:1,changesAllowed:true};
   const decisions:string[]=[];
   let checkout="",toolReport="";
-  const studio=await launchStudio({taskSidebar:false,mockScript:req=>{
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(
+    text=>[feedback,go,status,extra,answer,revise].some(v=>text.includes(v)),m=>{
+      const input=m.本人??m.议题;
+      decisions.push(input);
+      if (input===feedback) return {action:"chat",reply:proposal};
+      if (input===go && m.上下文.at(-1)?.回复===proposal) return room==="group"?{...approved,member:1,kind:"lead"}:{...approved,kind:"execute"};
+      if (input===status && m.近期交办?.length===1) return {action:"progress",job:1};
+      if (input===extra) return {action:"clarify",question:clarify};
+      if (input===answer && m.上下文.at(-1)?.回复===clarify) return {...follow,round:m.轮次记录.length};
+      if (input===revise && m.近期交办?.length===1) return follow;
+      return {action:"clarify",question:"没找到这项工作"};
+    },req=>{
     const text=req.lastUserText;
-    const json=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
-    if (text.startsWith("{")) {
-      const m=JSON.parse(text);
-      if (m.单聊意图 || m.意图判断) {
-        const input=m.本人??m.议题;
-        decisions.push(input);
-        if (input===feedback) return json({action:"chat"});
-        if (input===go && m.上下文.at(-1)?.回复===proposal) return json(room==="group"?{...approved,member:1,kind:"lead"}:{...approved,kind:"execute"});
-        if (input===status && m.近期交办?.length===1) return json({action:"progress",job:1});
-        if (input===extra) return json({action:"clarify",question:clarify});
-        if (input===answer && m.轮次记录.at(-1)?.状态==="待澄清") return json({...follow,round:m.轮次记录.length});
-        if (input===revise && m.近期交办?.length===1) return json(follow);
-        return json({action:"clarify",question:"没找到这项工作"});
-      }
-    }
     if (text.includes(extra) || text.includes(revise)) {
       const changing=text.includes(revise);
       const content="gallery: three columns, mouse wheel"+(changing?", light background":"");
@@ -216,7 +210,7 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
       return {kind:"text",text:"已提交本轮结果。"};
     }
     return {kind:"text",text:text.includes(feedback) && !text.includes(go) ? proposal : "已收到卡册要求。"};
-  }});
+  })});
   const {page,app,api}=studio;
   try {
     const w=await project(studio,"GalleryFixture");
@@ -258,7 +252,7 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
     const first=(await workerItems()).find(i=>i.type==="user");
     for (const text of [feedback,proposal,go]) expect(first?.text).toContain(text);
     await send(status);
-    const progress=group ? page.getByTestId("bot-group-post").filter({hasText:status}) : page.getByTestId("bot-conversation-reply").filter({hasText:status});
+    const progress=group ? page.getByTestId("bot-group-post").filter({hasText:status}) : page.getByTestId("bot-conversation-reply").filter({hasText:"最新进展"});
     await expect(progress).toContainText(group?"任务进展":feedback,{timeout:15000});
     expect((await workerItems()).filter(i=>i.type==="user")).toHaveLength(1);
     await send(extra);
@@ -286,7 +280,7 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
     page.on("request",r=>{if (r.method()==="POST" && new URL(r.url()).pathname.endsWith("/workflow/user-review")) reviewCalls.push(r.url());});
     await send(revise);
     const change=page.getByTestId("chat-return");
-    const update=page.getByTestId(group?"bot-group-post":"bot-conversation-reply").filter({hasText:revise});
+    const update=group?page.getByTestId("bot-group-post").filter({hasText:revise}):page.getByTestId("bot-conversation-reply").filter({hasText:"已收到第 1 版的修改要求"});
     const statusText=group?"按你的要求继续修改第 1 版":"已收到第 1 版的修改要求";
     await expect(update).toContainText(statusText,{timeout:20000});
     const prior=(await workflow(studio,taskId)).results[0]!;

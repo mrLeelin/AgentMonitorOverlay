@@ -1,3 +1,4 @@
+import { chatScript } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,17 +9,10 @@ import { launchStudio, screenshot } from "../support/studio.js";
 for (const room of ["group","personal"] as const) test(room+" progress shows the current delivery in place without copying review controls or stale pictures",async()=>{
   const ask="在哪啊，我看看",again="我看不到",latest="这次给我看看";
   const group=room==="group";
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    if (text.startsWith("{")) {
-      const message=JSON.parse(text);
-      if (message.单聊意图 || message.意图判断) {
-        const action=(message.本人 ?? message.议题)===albumGoal ? albumAssignment(group) : {action:"progress",job:1};
-        return {kind:"text",text:JSON.stringify(action)};
-      }
-      if (message.收尾核对) return {kind:"text",text:'{"action":"wait"}'};
-    }
-    return {kind:"text",text:"已核对卡册首页。"};
-  }});
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(()=>true,message=>{
+    const action=(message.本人 ?? message.议题)===albumGoal ? albumAssignment(group) : {action:"progress",job:1};
+    return action;
+  },({lastUserText:text})=>({kind:"text",text:text.includes('"收尾核对":true')?'{"action":"wait"}':"已核对卡册首页。"}))});
   const {api,page,app}=studio;
   try {
     const {cards,groupPath,idle,open,progress,send,session,submit,taskId}=await startChatDelivery(studio,group);

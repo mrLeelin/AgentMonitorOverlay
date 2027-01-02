@@ -59,6 +59,7 @@ export class ClaudeGoals {
   private readonly clearing = new Set<Id>();
   private readonly metrics = new Map<Id, { tokens: boolean; elapsed: boolean }>();
   private readonly reads = new Map<Id, Promise<SessionGoalState>>();
+  private readonly readResult = new WeakMap<Live, string>();
   private readonly acknowledgedAt = new Map<Id, number>();
   private disposed = false;
   constructor(
@@ -195,6 +196,9 @@ export class ClaudeGoals {
       if (pending?.started && pending.args === args) {
         if (/^Goal set:|^Goal cleared:|^Goal active:|^No goal set/.test(text)) pending.resolve(text);
         else pending.reject(new Error(text || "Claude 未确认 Goal 操作。"));
+        // The SDK acknowledges a read first, then emits a separate zero-turn result. By then
+        // a real message can already be in flight. Only consume this exact internal read.
+        if (!args) this.readResult.set(live, pending.uuid);
         if (args) this.core.appendItem(id, { type: "command", name: "goal", output: text }, { method: "goal/local-command" });
         return true;
       }
@@ -206,6 +210,12 @@ export class ClaudeGoals {
       this.refresh(id);
     }
     if (m.type === "result") {
+      const read = this.readResult.get(live);
+      if (read && m.local_command === "goal" && m.num_turns === 0 && m.user_message_uuid === read &&
+          (!Array.isArray(m.user_message_uuids) || m.user_message_uuids.every(uuid => uuid === read))) {
+        this.readResult.delete(live);
+        return true;
+      }
       this.refresh(id);
       const timer = setTimeout(() => this.refresh(id), 100); timer.unref?.();
     }

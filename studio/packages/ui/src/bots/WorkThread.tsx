@@ -8,6 +8,7 @@ import { attachable, attachmentUrl, uploadAttachment } from "../lib/attachments.
 import { finished, personal, progressOf, roleText, runningTime, stepText, watching } from "./workDisplay.js";
 
 import { Markdown } from "../lib/markdown.js";
+import { OperationReceipt } from "./OperationReceipt.js";
 import { FileLinks, viewFile } from "../files/FileLinks.js";
 import { matchesDelivery, progressDelivery, type TranscriptDeliveryCard } from "../chat/deliveryTimeline.js";
 
@@ -226,9 +227,12 @@ export function BotConversationReply({item}:{item:Extract<SessionItem,{type:"not
   const modelReply=card && (reply.kind==="append" || reply.kind==="progress") && (!reply.resultVersion ||
     deliveries.some(d=>d.progress && matchesDelivery(d.progress,card,item.createdAt,reply.resultVersion))) && reply.reply;
   const detail=card && (card.decision?.question || card.plan?.current || card.replyPreview || card.latestNote?.text);
-  return <div className="bot-conversation-reply" data-testid="bot-conversation-reply">
-    <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>
-    {reply.kind==="answer" ? <Markdown source={reply.reply}/> : reply.kind==="clarify" ? <p>{reply.question}</p> : card ? <>
+  return <div className="bot-conversation-reply" data-testid="bot-conversation-reply" data-source-item={item.botSourceItemId}>
+    {!item.botSourceItemId && <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>}
+    {reply.kind==="answer" ? <>
+      <Markdown source={reply.reply}/>
+      {reply.operation && <OperationReceipt key={reply.operation.id} link={work.link} sessionId={item.sessionId} workspaceId={reply.workspaceId} operation={reply.operation}/>}
+    </> : reply.kind==="clarify" ? <p>{reply.question}</p> : card ? <>
       <div>{label} <button type="button" className="link-btn" onClick={()=>work.open(card.taskId)}>{card.title}</button>
         {!change && reply.kind!=="revision" && !(reply.kind==="progress" && reply.recognized) && <WorkStatus card={card}/>}</div>
       {modelReply && <Markdown source={modelReply}/>}

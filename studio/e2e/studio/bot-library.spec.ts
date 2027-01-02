@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { test, expect } from "@playwright/test";
 import type { BotGroup, BotGroupPost, StudioBot, GroupWorkBoard } from "@amo-studio/protocol";
 import { createBot, project } from "../support/bot-lead-local.js";
@@ -7,9 +8,9 @@ test("group settings, isolated discussion and deletion without an independent li
   test.setTimeout(120_000);
   const work="核对免费抽卡的重置逻辑并生成测试报告文件";
   const studio = await launchStudio({ taskSidebar: false, mockScript: ({lastUserText}) => {
-    if(lastUserText.includes('"意图判断":true')) {
+    if(lastUserText.includes('"群内工具":')) {
       const m=JSON.parse(lastUserText);
-      return {kind:"text",text:JSON.stringify(m.议题===work ? {action:"assign",kind:"lead",member:m.可用团队[0].编号,changesAllowed:true,evidence:work} : {action:"discuss"})};
+      if (m.议题===work) return roomTool(m,{action:"assign",kind:"lead",member:m.可用团队[0].编号,changesAllowed:true,evidence:work});
     }
     return {kind:"text",text:lastUserText.includes("装备掉落")?"请核对掉落表和保底条件。":"需要同时核对跨天重连和重复领取。"};
   } });
@@ -187,7 +188,7 @@ test("group settings, isolated discussion and deletion without an independent li
 
 test("cancel a temporary invitation without disclosing history or creating an assignment",async()=>{
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>lastUserText.includes("待撤回的摘要")?
-    {kind:"text",text:"过期的意见",waitMs:5000}:{kind:"text",text:lastUserText.includes("意图判断")?'{"action":"discuss"}':"请检查刷新范围。"}});
+    {kind:"text",text:"过期的意见",waitMs:5000}:{kind:"text",text:"请检查刷新范围。"}});
   const {app,page}=studio;
   try{
     const w=await project(studio,"SuperCards");

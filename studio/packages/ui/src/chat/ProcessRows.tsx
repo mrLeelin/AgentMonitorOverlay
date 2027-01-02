@@ -145,6 +145,14 @@ export function toolTitle(tool: ToolItem): string {
 
 function toolSummary(tool: ToolItem): string {
   const kind = toolKind(tool);
+  const context = tool.name === "amo.bot_chat_context" || tool.name === "mcp__amo__bot_chat_context";
+  if (context || tool.name === "amo.bot_chat_action" || tool.name === "mcp__amo__bot_chat_action") {
+    // Use only the tool's structured input. A clipped detail can still use the generic title.
+    let input: { gitProject?: number; lookup?: unknown; commit?: unknown } | undefined;
+    try { if (tool.input) input = JSON.parse(tool.input); } catch { /* Input truncated by the runtime. */ }
+    if (context) return input?.gitProject ? "查看本地 Git 改动" : input?.lookup ? "补读聊天记录" : "查看项目和聊天记录";
+    return input?.commit ? "办理本地 Git 提交" : "办理聊天请求";
+  }
   if (kind === "mcp" || kind === "other") return tool.summary && tool.summary !== tool.name ? `${tool.name} · ${tool.summary}` : tool.name;
   return tool.summary;
 }

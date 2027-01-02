@@ -33,7 +33,17 @@ export async function startChatDelivery(studio:Studio,group:boolean) {
     await expect(page.getByRole("textbox",{name:inGroup?"团队消息":"输入消息",exact:true})).toBeEditable();
   };
   const input=page.getByRole("textbox",{name:group?"团队消息":"输入消息",exact:true});
-  const send=async(text:string)=>{await input.fill(text);await input.press("Enter");};
+  const sent=new Map<string,string>();
+  const send=async(text:string)=>{
+    await input.fill(text);await input.press("Enter");
+    if (group) return;
+    await expect.poll(async()=>{
+      const row=(await items(studio,home.id)).findLast(i=>i.type==="user" && i.text===text);
+      if (!row || row.id===sent.get(text)) return false;
+      sent.set(text,row.id);
+      return true;
+    }).toBe(true);
+  };
   const cards=async()=>(await api<GroupWorkBoard|BotWorkBoard>("GET",(group?groupPath:botPath)+"/work")).cards;
   await open(group);
   await send(albumGoal);
@@ -44,7 +54,7 @@ export async function startChatDelivery(studio:Studio,group:boolean) {
   const idle=async(id=session.id)=>expect.poll(async()=>(await snapshot(studio)).sessions.find(s=>s.id===id)?.status,{timeout:20000}).toBe("idle");
   await expect.poll(async()=>(await items(studio,session.id)).some(i=>i.type==="turn" && i.state==="completed"),{timeout:20000}).toBe(true);
   await idle();
-  const progress=(text:string)=>page.getByTestId(group?"bot-group-post":"bot-conversation-reply").filter({hasText:text});
+  const progress=(text:string)=>group?page.getByTestId("bot-group-post").filter({hasText:text}):page.locator('[data-testid="bot-conversation-reply"][data-source-item="'+sent.get(text)+'"]');
   const submit=(summary:string,deliveryBody:string)=>api<TaskResult>("POST","/api/tasks/"+taskId+"/workflow/submit",{
     sessionId:session.id,summary,deliveryBody,verification:"已检查首页内容。",acceptanceChecks:[{criterion:"卡册内容",status:"verified",detail:summary}],
   });

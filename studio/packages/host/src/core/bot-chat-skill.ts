@@ -4,7 +4,8 @@ const sections = {
   actions: "references/actions.md", group: "references/group.md", finish: "references/finish.md", collaboration: "references/collaboration.md",
   work: "references/work.md", task: "references/task.md", gorilla: "references/gorilla.md", memory: "references/memory.md",
   device: "references/device.md", recipients: "references/recipients.md", review: "references/review.md",
-  proposal: "references/proposal.md", duty:"references/duty.md",
+  proposal: "references/proposal.md", duty:"references/duty.md", commit:"references/commit.md",
+  operations:"references/operations.md",
 } as const;
 export const botChatFiles = ["SKILL.md", ...Object.values(sections)] as const;
 export const BOT_CHAT_TURN = "【amo_whoami · 本轮】";

@@ -19,6 +19,7 @@ import { assertLocalCommitAvailable, dispatchMaterials, dispatchSource, type Dir
 import { freezeBrief, repairChecks } from "../botdata/task-brief.js";
 import { trialInstruction } from "../botdata/proposal-trial.js";
 import { probeGitHead } from "../repository/git.js";
+import { commitAccess, planChatCommit } from "../bots/chat-commit.js";
 import { commissionReply, displayAnswer } from "../bots/commission-reply.js";
 import { collaborationContact } from "../../store/responsibility.js";
 import { effectiveTaskExecution, executionPolicyRevision, projectExecutionRule, readExecutionPolicy, saveTaskExecutionSetting } from "../../store/execution-policy.js";
@@ -154,7 +155,7 @@ export class GroupWork {
       const purpose=roles.get(bot.id)??bot.purpose;
       const stamp=fingerprint([bot.id,bot.name,bot.profileId,bot.model,bot.effort,purpose,access[bot.id],bot.preferences,bot.permission,
         read.includes(bot.id),write.includes(bot.id),project.path,project.allowedBotIds,executionPolicyRevision(this.host.store)]);
-      return [bot.id,{purpose,read:read.includes(bot.id),write:write.includes(bot.id),stamp}];
+      return [bot.id,{purpose,read:read.includes(bot.id),write:write.includes(bot.id),mode:access[bot.id],stamp}];
     }));
   }
 
@@ -201,7 +202,7 @@ export class GroupWork {
     const prior=source.original;
     if (prior && this.links.some(l=>l.taskId!==created && (l.sources[0]?.postId===prior.rootId || l.sources[0]?.postId===prior.source.postId || l.adopted?.postId===prior.source.postId)))
       throw changed("这项工作已交办，请从原任务继续。");
-    if (source.kind==="commit") assertLocalCommitAvailable(host.store,project.id,created);
+    if (source.kind==="commit" && job.decision.inline===false) assertLocalCommitAvailable(host.store,project.id,created);
     const access=Object.fromEntries(this.eligible(project).map(bot=>[bot.id,this.access(project,bot)]));
     const roles=new Map<Id,string|null>();
     const people=this.autoLeads(project,access,roles,source.readOnly).filter(id=>source.recipients.every(ids=>ids.includes(id))).map(id=>{
@@ -219,6 +220,30 @@ export class GroupWork {
     const person=people.find(p=>p.id===job.memberId);
     if (!person) throw changed("选定的成员不在本次可执行名单中，未开工。请核对成员权限和点名范围。");
     const {kind,text,title,original}=source;
+    if (kind==="commit" && job.decision.inline!==false) {
+      const host=this.host,bot=this.members.find(b=>b.id===person.id)!;
+      const profile=host.requireProfile(bot.profileId);
+      const access=commitAccess(host.store,bot,project,profile.runtime);
+      const materials=()=>fingerprint(source.materials.map(row=>validateMaterials(project,row,profile,bot.model,id=>host.bots.imageAvailable(id))));
+      const stamp=materials();
+      const check=()=>{
+        job.signal?.throwIfAborted();
+        if (host.stopping || new GroupWork(host,job.groupId).automaticScope(job).snapshot!==snapshot || materials()!==stamp)
+          throw changed("原消息、执行人、项目或权限已变化，提交已停止。");
+      };
+      const context=source.prior.map(row=>({本人:row.question,回复:row.answer}));
+      const plan=await planChatCommit(host,host.store,bot,project,{entry:"项目群",request:source.materials.at(-1)!.text,
+        context:JSON.stringify({对话:context,要求摘要:job.decision.request}),signal:job.signal,access,confirmFirst:job.decision.confirmFirst},check);
+      check();
+      if ("reply" in plan) return plan;
+      if (plan.confirmation) {
+        const confirm=project.name+" · "+plan.branch+"\n"+plan.preview;
+        if (!job.approveCommit || !await job.approveCommit(confirm)) return {reply:"已取消本次提交，未修改仓库。"};
+        check();
+      }
+      const reply=await host.trackWorkflow(()=>plan.run(fingerprint(["group",job.groupId,job.postId]),check,{id:job.groupId},job.beforeWrite));
+      return {reply};
+    }
     if (kind==="commit") {
       const head=await probeGitHead(project.path,5000);
       if (head.state==="non-git" || head.state==="unavailable") throw changed("当前项目没有可用的 Git 仓库，未安排提交。");

@@ -1,12 +1,12 @@
 import { expect, expectTypeOf, it } from "vitest";
-import { directoryReport, projectIntent } from "./group-intent.js";
+import { directoryReport, groupResponse, projectToolArgs } from "./group-intent.js";
 import { citesRequest, dispatchSource, personalRequest } from "../botdata/group-dispatch.js";
 
 it("accepts a model-selected deliverable without enumerating products or requiring a verbatim step",()=>{
   const source={action:"trial",round:4,title:"翻页的声音",request:"给一段五秒的翻页音频，等本人听过再接入。",member:2};
-  expect(projectIntent(JSON.stringify(source))).toMatchObject({...source,kind:"execute",changesAllowed:true});
+  expect(projectToolArgs(source)).toMatchObject({...source,kind:"execute",changesAllowed:true});
   for (const fields of [{round:0},{title:""},{request:""},{member:-1},{changesAllowed:false},{kind:"lead"},{command:"run"}])
-    expect(projectIntent(JSON.stringify({...source,...fields}))).toBeUndefined();
+    expect(projectToolArgs({...source,...fields})).toBeUndefined();
 });
 
 it("requires a usable id for every image before handing a group request to a worker",()=>{
@@ -23,12 +23,17 @@ it("requires a usable id for every image before handing a group request to a wor
 });
 
 it("accepts only the closed project action schema, with explicit write eligibility for work",()=>{
-  expect(projectIntent('```json\n{"action":"directories"}\n```')).toEqual({action:"directories"});
-  expect(projectIntent('{"action":"approve","changesAllowed":true}')).toEqual({action:"approve",changesAllowed:true});
-  expect(projectIntent('{"action":"assign","kind":"execute","changesAllowed":false}')).toEqual({action:"assign",kind:"execute",changesAllowed:false});
+  const example='{"action":"directories"}';
+  for (const text of [example,"\x60\x60\x60json\n"+example+"\n\x60\x60\x60","你是说要看哪个目录？"]) expect(groupResponse(text,"current")).toEqual({reply:text});
+  const call={tool:"bot_group_action",turn:"current",args:{action:"directories"}};
+  expect(groupResponse(JSON.stringify(call),"current")).toEqual({args:call.args});
+  expect(groupResponse(JSON.stringify(call),"different")).toEqual({invalid:true});
+  expect(groupResponse(JSON.stringify({...call,confirm:true}),"current")).toEqual({invalid:true});
+  expect(projectToolArgs({"action":"approve","changesAllowed":true})).toEqual({action:"approve",changesAllowed:true});
+  expect(projectToolArgs({"action":"assign","kind":"execute","changesAllowed":false})).toEqual({action:"assign",kind:"execute",changesAllowed:false});
   for(const changes of ["staged","unstaged","untracked","all"]) {
     const input={action:"inspect",query:{kind:"git",changes}};
-    expect(projectIntent(JSON.stringify(input))).toEqual(input);
+    expect(projectToolArgs(input)).toEqual(input);
   }
   for (const payload of [
     {action:"inspect",query:{kind:"git",changes:"git add ."}}, {action:"inspect",query:{kind:"git",changes:"staged",workingFiles:["../other"]}},
@@ -36,7 +41,7 @@ it("accepts only the closed project action schema, with explicit write eligibili
     {action:"inspect",query:{kind:"git",workingFiles:["../outside"]}}, {action:"inspect",query:{kind:"git",workingFiles:["C:/private"]}},
     {action:"assign",changesAllowed:false}, {action:"approve"}, {action:"directories",workspaceId:"elsewhere"},
     {action:"directories",path:"../"}, {action:"discuss",command:"read"}, {action:"clarify",question:"  "},
-  ]) expect(projectIntent(JSON.stringify(payload))).toBeUndefined();
+  ]) expect(projectToolArgs(payload)).toBeUndefined();
 });
 
 it("checks the provenance of optional citations without interpreting a quoted example as authorization",()=>{
@@ -54,11 +59,11 @@ it("checks the provenance of optional citations without interpreting a quoted ex
 });
 
 it("keeps the model's choice of operation, project queries, quoted evidence and numeric targets separate",()=>{
-  const cases=[{action:"chat"},{action:"progress",job:1,reply:"手头是上一版。"},{action:"append",job:2,round:4,changesAllowed:true,request:"按刚才谈的方向改版"},
+  const cases=[{action:"progress",job:1,reply:"手头是上一版。"},{action:"append",job:2,round:4,changesAllowed:true,request:"按刚才谈的方向改版"},
     {action:"recognize",job:2,version:3},{action:"clarify",question:"哪个项目？"},{action:"approve",kind:"execute",member:2,changesAllowed:true,round:4}];
-  for(const action of cases) expect(projectIntent(JSON.stringify(action))).toEqual(action);
-  for(const wrong of [{action:"recognize",job:1},{action:"recognize",job:1,version:1,adopt:true},{action:"progress",job:0},{action:"append",job:1,changesAllowed:true,taskId:"private"},{action:"chat",command:"go"}])
-    expect(projectIntent(JSON.stringify(wrong))).toBeUndefined();
+  for(const action of cases) expect(projectToolArgs(action)).toEqual(action);
+  for(const wrong of [{action:"chat"},{action:"recognize",job:1},{action:"recognize",job:1,version:1,adopt:true},{action:"progress",job:0},{action:"append",job:1,changesAllowed:true,taskId:"private"},{action:"chat",command:"go"}])
+    expect(projectToolArgs(wrong)).toBeUndefined();
 });
 
 it("binds directory explanations to actual names and falls back to the list for invalid selections",()=>{

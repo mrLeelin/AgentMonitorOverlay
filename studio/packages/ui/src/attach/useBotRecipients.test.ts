@@ -1,6 +1,6 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { call } from "../host/client.js";
-import { recipientSendKey, recipientSettings, requestText, resolveBotMentions, sendBotRequests } from "./useBotRecipients.js";
+import { recipientSendKey, recipientSettings, requestText, sendBotRequests } from "./useBotRecipients.js";
 vi.mock("../host/client.js",()=>({call:vi.fn()}));
 afterEach(()=>{vi.unstubAllGlobals();vi.resetAllMocks();});
 it("keeps individual receipts after a partial send, retrying only unconfirmed recipients",async()=>{
@@ -38,20 +38,10 @@ it("binds direct routing, destination and retry identity to this selection and i
   expect(recipientSendKey("s", "@甲 提问", ["pic"], picked, recipients, true)).not.toBe(key);
 });
 
-it("only accepts a model decision without modifying the existing recipients or sending a message", async () => {
-  const input = { id: "a", sourceSessionId: "s", text: "@甲 咨询", attachments: ["pic"], delegated: false,
-    recipients: [{ botId: "a", destination: "home" as const }] };
-  const resolve = () => resolveBotMentions({} as never, input);
-  const post = vi.mocked(call);
-  const clarification = { action: "clarify", question: "请指出截图的位置", clarificationId: "source-bound" };
-  post.mockResolvedValueOnce({action:"message"} as never).mockResolvedValueOnce({action:"preview"} as never)
-    .mockResolvedValueOnce(clarification as never).mockResolvedValueOnce({action:"invalid"} as never);
-  await expect(resolve()).resolves.toEqual({ action: "message" });
-  await expect(resolve()).resolves.toEqual({ action: "preview" });
-  await expect(resolve()).resolves.toEqual(clarification);
-  await expect(resolve()).rejects.toThrow("草稿已保留");
-  for (const [, path, , body] of post.mock.calls) {
-    expect(path).toBe("POST /api/bot-mentions/resolve");
-    expect(body).toEqual(input);
-  }
+it("sends the selected person's original message and materials in one request",async()=>{
+  const post=vi.mocked(call);
+  post.mockResolvedValueOnce({id:"direct-0",sessionId:"home",botId:"a",status:"running"} as never);
+  await sendBotRequests({} as never,"direct",[{botId:"a",destination:"home"}],"请解释这张图",undefined,["pic"]);
+  expect(post).toHaveBeenCalledExactlyOnceWith({},"POST /api/bots/:id/requests",{id:"a"},
+    {id:"direct-0",destination:"home",attachments:["pic"],text:"请解释这张图"});
 });

@@ -1,3 +1,4 @@
+import { groupTool } from "./chat-tools.test-support.js";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +65,7 @@ it("limits the chair's roster to this project's permitted members and native ski
   host.bots.patchGroup(group.id,{memberIds:[x.id,y.id,z.id]});
   setWorkspaceAllowedBots(store,a.id,[x.id,y.id]);
   host.bots.save({...y,skills:[{id:"private-skill-path",name:"跨天验收",label:"原生技能",source:"project"}]},y.id);
-  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce('{"invite":[1]}').mockResolvedValueOnce("检查跨天").mockResolvedValueOnce("汇总");
+  const model=vi.spyOn(runtime,"replyOnly").mockImplementationOnce(groupTool({invite:[1]})).mockResolvedValueOnce("检查跨天").mockResolvedValueOnce("汇总");
   await host.bots.post(group.id,{id:"auto",organize:"discuss",targetIds:[],text:"跨天验收怎么做？"});
   await vi.waitFor(()=>expect(host.bots.posts(group.id)[0]?.replies[0]?.result).toBe("汇总"));
   expect(model).toHaveBeenCalledTimes(3);

@@ -4,7 +4,7 @@ import { createBot, project } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 test("群聊正文中的示例保持原样，只有明确收件人会收到，点选全体后也核对名单", async () => {
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({kind:"text",text:lastUserText.includes('"意图判断":true')?'{"action":"chat"}':"仅答复当前消息。"})});
+  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({kind:"text",text:"仅答复当前消息。"})});
   const {page,app}=studio;
   try {
     const workspace=await project(studio,"收件核对");
@@ -150,7 +150,7 @@ test("团队 @ 可单独邀请外部机器人或邀请整组，名单变动后�
     await expect(input.locator(".bot-mention-chip")).toHaveText("@美术顾问");
     await shot("guest");
     await verify(home, [art.id], []);
-    await room.getByRole("region", { name: "群聊协作进度" }).getByRole("button", { name: "讨论", exact: true }).click();
+    await room.getByRole("region", { name: "群聊协作进度" }).getByRole("button", { name: "回复", exact: true }).click();
     await expect(room.getByText("点名回复", { exact: true })).toBeVisible();
     await expect(room.locator(".bot-group-bubble .bot-mention-chip")).toHaveText("@美术顾问");
     await shot("answered");

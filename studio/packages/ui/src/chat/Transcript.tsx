@@ -505,7 +505,7 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
       if (item.leadOperation) return <LeadOperationCard item={item} operation={item.leadOperation} />;
       if (item.leadPatch) return <LeadPatchCard item={item} patch={item.leadPatch} />;
       if (item.id.startsWith("bot-assignment:")) return <>
-        {item.message!=="已创建机器人任务" && <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>}
+        {!item.botSourceItemId && item.message!=="已创建机器人任务" && <div className="msg-user-row"><div className="msg-user">{item.message}</div></div>}
         <TurnWork inputs={[item]} />
       </>;
       if (item.botConversation) return <BotConversationReply item={item}/>;

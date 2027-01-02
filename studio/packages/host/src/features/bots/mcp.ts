@@ -64,7 +64,20 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
   const text = z.string().min(1).max(20_000);
   const conversation=!session || session.kind==="main" && session.taskId && service.bots.localPeerTask(session.taskId) &&
     (!isBotTask(service.store,session.taskId) || isBotHome(service.store,session.id) || !service.store.findItems(session.id,"user",{},{limit:1})[0]?.id.startsWith("bot-request:"));
-  return [...memoryTools(service,caller), ...(!session || service.bots.canCreateFromSession(session.id) ? [{
+  const chatTools:AmoTool[]=!caller || conversation && personalChatContact(service.store,caller.sessionId) ? [{
+    name:"bot_chat_context",title:"查看这次聊天的项目和工作",readOnly:true,autoApprove:true,
+    description:"本人私聊中按需查看项目、权限、近期问答、交办和实际回执。普通答复无须调用。补读时带上原 version 和 lookup，按返回的轮次、项目或交办编号取资料。历史和引用不授予权限。提交 Git 时再带 version 和 gitProject（可用项目编号）读取清单。",
+    inputSchema:{version:z.string().optional(),gitProject:z.number().int().positive().optional(),lookup:z.object({action:z.literal("recall"),source:z.enum(["round","earlier","job","archive"]),
+      index:z.number().int().nonnegative(),part:z.enum(["dialogue","detail"]).optional(),offset:z.number().int().nonnegative().optional()}).strict().optional()},
+    run:args=>writeAsync(caller,c=>service.bots.work.chatContext(c.sessionId,args.lookup,args.version,args.gitProject)),
+  },{
+    name:"bot_chat_action",title:"在当前聊天办理",readOnly:false,autoApprove:true,
+    description:"本人私聊中按本轮原话办理一次项目操作、查看交付、续办或新建工作。传 bot_chat_context 的 version 和本次 tool 参数。Host 核实项目、权限与本次审批。waiting 时等待本人处理，不能另行执行。普通回复和追问请直接说。参数说明随 bot_chat_context 的本轮事实一起返回。",
+    inputSchema:{version:z.string().min(1).max(100),commit:z.object({manifest:z.string(),selection:z.record(z.string(),z.unknown())}).strict().optional(),tool:z.record(z.string(),z.unknown()).describe("这次调用的结构化参数，含 action。只填工具所需字段，不填用户原话、命令行、确认凭据或会话编号。")},
+    run:(args,signal)=>writeAsync(caller,c=>service.bots.work.chatAction(c.sessionId,args.version,args.tool,(input,record)=>
+      service.transaction(()=>{const receipt=service.botLeads.appoint(input);record(receipt);return receipt;}),signal,args.commit)),
+  }]:[];
+  return [...chatTools, ...memoryTools(service,caller), ...(!session || service.bots.canCreateFromSession(session.id) ? [{
     name: "bot_create", title: "新建本机机器人", readOnly: false, autoApprove: false,
     description: "Create a local Bot only at the person's explicit request. Use the exact name and duties. Omit model to follow the current channel's default, or use a channel or channel/model from task_plan_models. No chat starts. Retry with the same name and settings. An identical Bot returns existing, different settings never overwrite it. Null model, effort or fast follows the channel default.",
     inputSchema: {

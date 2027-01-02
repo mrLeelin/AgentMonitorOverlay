@@ -1,3 +1,4 @@
+import { simulateTool } from "./chat-tools.test-support.js";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ it("binds confirmation to current project limits and revokes each type independe
   });
   const resolve=async (input:ReturnType<typeof draft>,kind="execute")=>{
     vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({action:"assign",kind,changesAllowed:true}));
-    const result=await work.resolveHome(bot.id,input);
+    const result=await simulateTool(work,bot.id,input);
     Object.assign(input,{conversationId:result.conversationId});
     return result;
   };
@@ -93,7 +94,7 @@ it("does not restart a failed commission after revocation, even after a new gran
   const send = async (text: string) => {
     const draft = { sessionId: chat.id, workspaceId: a.id, operationId: crypto.randomUUID(), text, useWorktree: false };
     vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce('{"action":"assign","kind":"execute","changesAllowed":true}');
-    const plan=await work.resolveHome(bot.id,draft);
+    const plan=await simulateTool(work,bot.id,draft);
     Object.assign(draft,{conversationId:plan.conversationId});
     expect(plan.confirmation).toBe(true);
     return work.dispatchHome(bot.id, { ...draft, action: "execute", revision: plan.revision, confirm: true }, () => { throw new Error("unexpected lead"); });

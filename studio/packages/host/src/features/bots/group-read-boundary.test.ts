@@ -1,3 +1,4 @@
+import { groupTool } from "./chat-tools.test-support.js";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,7 +79,7 @@ function fixture(){
 it.each(['{"action":"directories","depth":1}','{"action":"directories"}'])("keeps child names outside the explanation model for root-only requests with %s",async decision=>{
   mkdirSync(join(path,"Assets","下级不在范围内"),{recursive:true});
   const {model,send,result}=fixture();
-  model.mockResolvedValueOnce(decision).mockResolvedValueOnce("[]");
+  model.mockImplementationOnce(groupTool(decision)).mockResolvedValueOnce("[]");
   await send("只看根目录的直系子目录，不要继续往下读。");
   await vi.waitFor(()=>expect(result()).toBeTruthy());
   expect(result()).toContain("Assets");
@@ -90,13 +91,13 @@ it.each(['{"action":"directories","depth":1}','{"action":"directories"}'])("keep
 it("reports an empty visible scope without asking a model to invent a directory",async()=>{
   mkdirSync(join(path,"Library","自动生成"),{recursive:true});
   const {model,send,result}=fixture();
-  model.mockResolvedValueOnce('{"action":"directories"}');
+  model.mockImplementationOnce(groupTool({"action":"directories"}));
   await send("目录结构怎么样？");
   await vi.waitFor(()=>expect(result()).toContain("没有可列出的"));
   expect(model).toHaveBeenCalledTimes(1);
 });
 
-it.each(["stop","revoke"])("does not display directory names or send them for annotation after %s during intent classification",async action=>{
+it.each(["stop","revoke"])("does not display directory names or send them for annotation after %s while the message is being answered",async action=>{
   mkdirSync(join(path,"尚未读取"));
   const {model,host,store,project,group,send,posts}=fixture();
   let resolve!:(output:string)=>void;

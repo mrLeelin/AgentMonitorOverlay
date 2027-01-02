@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import { defaultScript, type MockScript } from "@amo-studio/testkit";
-import { composerModel } from "../support/bot-composer.js";
 import type { ReleaseProgress, Session } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { createBot, items, project, snapshot } from "../support/bot-lead-local.js";
@@ -30,7 +29,7 @@ test("SuperCards read-only relay returns to the original bot, reuses cards and n
     if (text.includes(goal)) return call("bot_collaborate",{project:"SuperCards",jobs});
     return {kind:"text",text:"等待核对。"};
   };
-  const studio=await launchStudio({mockScript:composerModel(()=>({action:"chat"}),mockScript),taskSidebar:false});
+  const studio=await launchStudio({mockScript,taskSidebar:false});
   try {
     const {page,app}=studio;
     const target=await project(studio,"SuperCards"), other=await project(studio,"Demo");

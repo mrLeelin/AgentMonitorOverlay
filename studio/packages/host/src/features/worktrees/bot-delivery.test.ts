@@ -1,3 +1,4 @@
+import { simulateTool } from "../bots/chat-tools.test-support.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +38,7 @@ async function repair(lead = false) {
   const chat = await host.bots.home(bot.id);
   const draft = {sessionId:chat.id,operationId:"one",text:lead ? "请带队实现新的库存排序" : "请实现新的库存排序"};
   vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({action:"assign",kind:lead?"lead":"execute",changesAllowed:true}));
-  const work=host.bots.work,plan=await work.resolveHome(bot.id,draft);
+  const work=host.bots.work,plan=await simulateTool(work,bot.id,draft);
   const receipt = await work.dispatchHome(bot.id, {...draft, conversationId:plan.conversationId, action:lead ? "lead" : "execute", confirm:true, revision:plan.revision}, (input, record) => host.transaction(() => {
     const value = host.botLeads.appoint(input);
     record(value);

@@ -10,31 +10,36 @@ const panel = z.object({
 }).strict();
 export type GroupPanel = z.infer<typeof panel>;
 
-const terms = z.array(z.string().trim().min(1).max(100).refine(s=>!/[\x00-\x1f:]/u.test(s) && !/^(?:[\\/]|\.\.)|[\\/]\.\.(?:[\\/]|$)/u.test(s))).min(1).max(4);
-const query = z.discriminatedUnion("kind",[
-  z.object({kind:z.literal("git"),limit:z.number().int().min(1).max(10).optional(),today:z.boolean().optional(),files:z.boolean().optional(),
-    changes:z.enum(["staged","unstaged","untracked","all"]).optional(),workingFiles:terms.optional()}).strict(),
-  z.object({kind:z.literal("files"),terms}).strict(),
-  z.object({kind:z.literal("source"),terms,trace:z.boolean().optional()}).strict(),
-  z.object({kind:z.literal("diff"),revision:z.string().regex(/^(?:latest|working|[a-f0-9]{7,64})$/i)}).strict(),
-  z.object({kind:z.literal("previous")}).strict(),
-]);
-export type ProjectQuery = z.infer<typeof query>;
+import { projectQuery } from "./project-query.js";
+import { operationIntent } from "./operation-intent.js";
+export { projectQuery, type ProjectQuery } from "./project-query.js";
 
-const intent = z.union([
+const projectTool = z.union([
+  operationIntent,
   progress,recognition,continuation.extend({contextRounds:contextRounds.optional()}),
-  z.object({action:z.literal("chat"),reply:z.string().trim().min(1).max(1800).optional()}).strict(),
   z.object({action:z.enum(["unavailable","acknowledge"])}).strict(),
   z.object({action:z.literal("withdraw"),job:z.number().int().positive().optional(),round:round.optional()}).strict().refine(v=>!(v.job && v.round)),
   z.object({action:z.enum(["discuss","collaborate","relay"]),panel:panel.optional()}).strict(),
   z.object({action:z.literal("directories"), depth:z.union([z.literal(1),z.literal(2)]).optional()}).strict(),
-  z.object({action:z.literal("inspect"),query,panel:panel.optional()}).strict(),
+  z.object({action:z.literal("inspect"),query:projectQuery,panel:panel.optional()}).strict(),
   workIntent,
   z.object({action:z.literal("clarify"), question:z.string().trim().min(1).max(240)}).strict(),
 ]);
 
-export function projectIntent(text:string) {
-  const parsed = intent.safeParse(jsonAnswer(text));
+// Team replies are isolated from filesystem and private MCP tools. Only an explicit call in
+// the current recipient's envelope can request a Host capability. Code samples stay prose.
+const envelope=z.object({tool:z.literal("bot_group_action"),turn:z.string(),args:z.record(z.string(),z.unknown())}).strict();
+export function groupResponse(text:string,turn:string) {
+  let raw:unknown;
+  try {raw=JSON.parse(text);} catch {return {reply:text};}
+  if (!raw || typeof raw!=="object" || !("tool" in raw) || raw.tool!=="bot_group_action") return {reply:text};
+  const call=envelope.safeParse(raw);
+  if (!call.success || call.data.turn!==turn) return {invalid:true as const};
+  return {args:call.data.args};
+}
+
+export function projectToolArgs(args:unknown) {
+  const parsed=projectTool.safeParse(args);
   return parsed.success ? parsed.data : undefined;
 }
 

@@ -1,3 +1,4 @@
+import { chatScript } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,23 +11,15 @@ for (const mode of ["group","personal","plan"] as const) test(mode+" short trial
   const proposal="我的建议是重新设计卡册，使用宽屏布局。先出一张**完整的高清视觉效果图**，确认后再进入 Unity 实现，暂时不动数据和战斗逻辑。";
   const trial={action:"trial",round:1,title:"卡册 · 视觉效果图",request:"按刚才讨论的宽屏方向画一张清晰的卡册效果图，等确认后再实施。",evidence:go};
   let checks=0,selections=0;
-  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const reply=(value:unknown)=>({kind:"text" as const,text:JSON.stringify(value)});
-    if (text.startsWith("{")) {
-      const data=JSON.parse(text);
-      if (data.意图判断 || data.单聊意图) {
-        if ((data.议题??data.本人)==="给我看看" && data.近期交办?.[0]?.交付版本===1) return reply({action:"progress",job:1});
-        if ((data.议题??data.本人)!==go) return reply({action:"chat"});
-        checks++;
-        if (data.上下文?.[0]?.回复!==proposal || data.上下文?.[0]?.本人!==question) return reply({action:"chat"});
-        if (data.单聊意图) return reply(trial);
-        selections++;
-        return reply({...trial,member:data.可用团队.find((m:{职责:string})=>m.职责.includes("视觉设计"))?.编号});
-      }
-      if (data.收尾核对) return reply({action:"wait"});
-    }
-    return {kind:"text",text:text.includes("本次只试做") ? "正在核对样稿尺寸。" : proposal};
-  }});
+  const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(()=>true,data=>{
+    if ((data.议题??data.本人)==="给我看看" && data.近期交办?.[0]?.交付版本===1) return {action:"progress",job:1};
+    if ((data.议题??data.本人)!==go) return {action:"chat",reply:proposal};
+    checks++;
+    if (data.上下文?.[0]?.回复!==proposal || data.上下文?.[0]?.本人!==question) return {action:"chat"};
+    if (!data.群内工具) return trial;
+    selections++;
+    return {...trial,member:data.可用团队.find((m:{职责:string})=>m.职责.includes("视觉设计"))?.编号};
+  },({lastUserText:text})=>({kind:"text",text:text.includes('"收尾核对":true')?'{"action":"wait"}':"正在核对样稿尺寸。"}))});
   const {page,app,api}=studio;
   try {
     const ws=await project(studio,"AlbumPreviewFixture");

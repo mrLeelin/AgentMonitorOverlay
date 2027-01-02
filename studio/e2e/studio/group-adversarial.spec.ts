@@ -1,3 +1,4 @@
+import { roomTool } from "../support/chat-tools.js";
 import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -7,10 +8,10 @@ import { launchStudio } from "../support/studio.js";
 
 test("automatic handoff keeps the lead inside the explicitly addressed pair",async()=>{
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
-    if (!lastUserText.includes('"意图判断":true')) return {kind:"text",text:"仅模拟接单"};
+    if (!lastUserText.includes('"群内工具":')) return {kind:"text",text:"仅模拟接单"};
     const m=JSON.parse(lastUserText);
     const member=m.可用团队.find((b:{点名:boolean;姓名:string})=>b.点名 && b.姓名==="甲方").编号;
-    return {kind:"text",text:JSON.stringify({action:"assign",kind:"lead",member,changesAllowed:true,evidence:"只由你们两人更新首页文案"})};
+    return roomTool(m,{action:"assign",kind:"lead",member,changesAllowed:true,evidence:"只由你们两人更新首页文案"});
   }});
   try {
     const w=await project(studio,"TeamFixture");
@@ -36,7 +37,7 @@ test("automatic handoff keeps the lead inside the explicitly addressed pair",asy
 
 test("a new directory request after changing the group default reads the newly selected project",async()=>{
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>({
-    kind:"text",text:lastUserText.includes("意图判断")?'{"action":"directories"}':"[]",
+    kind:"text",text:lastUserText.includes('"群内工具":')?roomTool(JSON.parse(lastUserText),{action:"directories"}).text:"[]",
   })});
   try {
     const a=await project(studio,"RedFixture"), b=await project(studio,"BlueFixture");
@@ -69,10 +70,10 @@ test("a natural confirmation after automatic dispatch keeps the original task wi
   const follow="确认，就按刚才说的做。";
   const prompts:string[]=[];
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText})=>{
-    if(lastUserText.includes('"意图判断":true')) {
+    if(lastUserText.includes('"群内工具":')) {
       prompts.push(lastUserText);
       const m=JSON.parse(lastUserText), member=m.可用团队[0].编号;
-      return {kind:"text",text:JSON.stringify({action:m.议题===topic?"assign":"approve",kind:"lead",member,changesAllowed:true,evidence:m.议题})};
+      return roomTool(m,{action:m.议题===topic?"assign":"approve",kind:"lead",member,changesAllowed:true,evidence:m.议题});
     }
     return {kind:"text",text:"模拟回复"};
   }});
