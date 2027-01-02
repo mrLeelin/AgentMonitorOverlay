@@ -1,4 +1,5 @@
 import { lessonKey } from "./lessons.js";
+import { sharedNote } from "../../core/memory-privacy.js";
 import { matchPreview, rankMemory, type MemoryDocument } from "./memory-rank.js";
 
 // A query changes only the optional supplement. Keep the identity block stable across turns.
@@ -6,7 +7,7 @@ const personalLimit = 300;
 const supplementLimit = 499;
 const projectLimit = 300;
 
-type Line = { section: number; heading: string; text: string; automatic: boolean; order: number };
+type Line = { section: number; heading: string; text: string; automatic: boolean; resident:boolean; order: number };
 
 function lines(memory: string) {
   const unique = new Map<string, Line>();
@@ -14,11 +15,13 @@ function lines(memory: string) {
   for (const [index, section] of memory.split(/(?=^#{1,6} )/m).entries()) {
     const body = section.split(/\r?\n/u).filter(line => line.trim());
     const heading = body.length > 1 && /^#{1,6} .{1,80}$/u.test(body[0]!) ? body.shift()! : "";
-    const automatic = /^## 自动整理 · \d{4}-\d{2}-\d{2}$/u.test(heading) && body.every(line => line.startsWith("- "));
+    const automatic = /^## (?:自动整理|常驻约定) · \d{4}-\d{2}-\d{2}$/u.test(heading) && body.every(line => line.startsWith("- "));
+    const resident = automatic && heading.startsWith("## 常驻约定 · ");
     for (const text of body) {
       const key = lessonKey(text) || text;
-      if (automatic && unique.get(key)?.automatic === false) continue;
-      unique.set(key, { section: index, heading, text, automatic, order: order++ });
+      const previous=unique.get(key);
+      if (automatic && previous && (!previous.automatic || previous.resident && !resident)) continue;
+      unique.set(key, { section: index, heading, text, automatic, resident, order: order++ });
     }
   }
   return [...unique.values()];
@@ -29,7 +32,7 @@ function lines(memory: string) {
 function core(line: Line) {
   if (/^## 本人指定/u.test(line.heading)) return 3;
   if (!line.automatic) return 2;
-  return /偏好|习惯|总是|始终|默认|优先|要求|必须|不要|不得|禁止|决定|务必|一律/u.test(line.text) ? 1 : 0;
+  return line.resident ? 1 : 0;
 }
 
 function pick(candidates: Line[], limit: number, personal: boolean) {
@@ -60,7 +63,7 @@ export function memoryEntries(memory: string, source: string, omit?: "personal")
   const selected = omit && pick(all,personalLimit,true).selected;
   return all.filter(line=>!selected?.has(line)).sort((a,b)=>b.order-a.order).map(line=>({
     source, text: line.heading ? line.heading + "\n" + line.text : line.text,
-    keywords: line.heading.replace(/^## (自动整理|本人指定) · .+$/u,"") + "\n" + line.text,
+    keywords: line.heading.replace(/^## (自动整理|常驻约定|本人指定) · .+$/u,"") + "\n" + line.text,
     date: line.heading.match(/\d{4}-\d{2}-\d{2}/u)?.[0],
     importance: /^## 本人指定/u.test(line.heading) ? 0.25 : line.automatic ? 0 : 0.1,
   }));
@@ -81,6 +84,7 @@ export function supplementalText(matches: ReturnType<typeof rankMemory>, limit =
 }
 
 export function cardMemory(memory: string, query?: string) {
+  memory=sharedNote(memory,true);
   if (memory.length <= personalLimit && !memory.includes("## 自动整理")) return memory.trim();
   const stable = pick(lines(memory),personalLimit,true).text;
   return [stable,query && selectAdditionalMemory(memory,query)].filter(Boolean).join("\n");
@@ -92,6 +96,7 @@ export function selectAdditionalMemory(memory: string, query: string) {
 }
 
 export function selectProjectNote(note: string, available = projectLimit) {
+  note=sharedNote(note);
   const limit = Math.min(available,projectLimit);
   if (note.length <= limit) return note.trim();
   return pick(lines(note),limit,false).text;

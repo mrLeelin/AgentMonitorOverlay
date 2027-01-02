@@ -6,7 +6,7 @@
       "label": "专题记忆与定时增量整理",
       "aliases": ["专题记忆", "增量记忆", "整理间隔", "整理型号", "整理渠道", "topic_memory_get", "topic_memory_search", "topic_memory_history", "topic_memory_save"],
       "category": "workflow",
-      "purpose": "按专题收集消息和交付依据，在画布查看、修订和追溯。Host 默认本机提取，可由人单独选择渠道。角色卡只引用本专题的记忆。",
+      "purpose": "按专题收集消息和交付依据，在画布查看、修订和追溯。未选择模型时只在本机保留待分类原文。选择模型后可按指定渠道整理。角色卡与检索工具都排除待分类原文。",
       "steps": [
         "设置 → 模型与会话 → 专题记忆与画布共用配置表单，默认 5 分钟。主机按专题解析默认和覆盖值，时钟每分钟检查到期队列。",
         "改采集先查 Store 的 appendItem、replaceItem、putDecision 和编排服务的 saveResults。任务跨专题后旧会话序号下限防止回填串用。",
@@ -17,7 +17,8 @@
         { "label": "消息登记", "path": "studio/packages/host/src/store/topic-memory.ts", "anchor": "export function enqueueItem" },
         { "label": "归属隔离与索引", "path": "studio/packages/host/src/store/topic-memory-schema.ts", "anchor": "tm_move" },
         { "label": "调度与人工操作", "path": "studio/packages/host/src/features/topicmemory/service.ts", "anchor": "export class TopicMemoryFeature" },
-        { "label": "模型和本机提取", "path": "studio/packages/host/src/features/topicmemory/extract.ts", "anchor": "export function localFindings" },
+        { "label": "本机待分类原文和所选模型的整理结果", "path": "studio/packages/host/src/features/topicmemory/extract.ts", "anchor": "export function localFindings" },
+        { "label": "本人改口、拒绝留存和经验范围的内置教学", "path": "studio/packages/host/assets/skills/amo-bot-chat/references/memory.md", "anchor": "# 记忆和经验的使用范围" },
         { "label": "角色卡", "path": "studio/packages/host/src/core/role.ts", "anchor": "export function memoryLines" },
         { "label": "全局和单专题设置", "path": "studio/packages/ui/src/settings/TopicMemoryPage.tsx", "anchor": "export function MemoryPreferencesForm" },
         { "label": "画布侧栏", "path": "studio/packages/ui/src/canvas/TopicMemoryTab.tsx", "anchor": "export function TopicMemoryTab" },

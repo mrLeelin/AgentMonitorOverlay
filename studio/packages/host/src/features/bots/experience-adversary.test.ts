@@ -64,12 +64,15 @@ function fixture() {
   return { store, host, a, b, api, old, input, bot, pick, scope, dispatch, lastInput };
 }
 
-it("does not match weapon experience solely from the excluded scope of a map task", () => {
+it("presents search candidates without deciding whether a negative clause excludes their use", () => {
   const { host, input, api, a, store } = fixture();
   api.save(input);
   const map = host.tasks.createTaskRecord({ workspaceId: a.id, title: "远征地图", firstMessage: "只改地图，不改近防炮。" });
-  expect(bindings(store, map.id)).toEqual([]);
-  expect(experienceMatches(store, a.id, "只改地图，不改近防炮。")).toEqual([]);
+  expect(bindings(store, map.id)).toHaveLength(1);
+  expect(currentPractices(store,map)?.message).toContain("候选资料");
+  expect(experienceMatches(store, a.id, "只改地图，不改近防炮。")).toHaveLength(1);
+  expect(experienceMatches(store, a.id, "不要只看近防炮，还要复盘近防炮的散布变化")).toHaveLength(1);
+  expect(experienceMatches(store, a.id, "调整地图和水面。")).toHaveLength(0);
   expect(experienceMatches(store, a.id, "调整近防炮，不改地图。")).toHaveLength(1);
 });
 

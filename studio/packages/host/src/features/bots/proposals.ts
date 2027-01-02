@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_OPEN_LIMIT, BOT_TOPIC_PROPOSAL_SPLIT_MAX, BOT_TOPIC_PROPOSAL_TTL_MS, homeWorkLocation, type BotTopicProposal, type Id } from "@amo-studio/protocol";
+import { BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_OPEN_LIMIT, BOT_TOPIC_PROPOSAL_SPLIT_MAX, BOT_TOPIC_PROPOSAL_TTL_MS, type BotTopicProposal, type Id } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { NOT_ONE_LINE } from "./suggestions.js";
@@ -19,7 +19,7 @@ function text(value: unknown, label: string, max: number, singleLine = false): s
 const view = (entry: BotTopicProposal, now: number): BotTopicProposal =>
   entry.status === "open" && now - Date.parse(entry.createdAt) >= BOT_TOPIC_PROPOSAL_TTL_MS ? { ...entry, status: "expired" } : entry;
 
-export type BotTopicProposalFields = Pick<BotTopicProposal, "operationId" | "workspaceId" | "workspaceName" | "topicTitle" | "goal" | "split" | "useWorktree">;
+export type BotTopicProposalFields = Required<Pick<BotTopicProposal, "operationId" | "workspaceId" | "workspaceName" | "topicTitle" | "goal" | "split" | "useWorktree" | "readOnly">>;
 
 /**
  * Bot 开专题提案 (Bot 持卡 step 7, 2026-12-11, plans/bot-card-holder.md「Bot 自己开专题当主控」): what bot_topic_propose
@@ -76,16 +76,20 @@ export class BotTopicProposals {
     const operationId = typeof raw.operationId === "string" && /^[\w-]{1,80}$/u.test(raw.operationId) ? raw.operationId : null;
     if (!operationId) throw new HostError("bad_request", "operationId 须为 1 到 80 个字母、数字、下划线或连字符。");
     if (raw.useWorktree !== undefined && typeof raw.useWorktree !== "boolean") throw new HostError("bad_request", "useWorktree 须为 true 或 false。");
+    if (raw.readOnly !== undefined && typeof raw.readOnly !== "boolean") throw new HostError("bad_request", "readOnly 须为 true 或 false。");
+    const readOnly = raw.readOnly !== false;
+    if (!readOnly && raw.useWorktree === false) throw new HostError("bad_request", "提案中的项目修改需要使用独立工作树。");
     const goal = text(raw.goal, "目标", BOT_TOPIC_PROPOSAL_GOAL_MAX);
     return { operationId, workspaceId: workspace.id, workspaceName: workspace.name, topicTitle: text(raw.topicTitle, "专题名", 100, true),
-      goal, split: text(raw.split, "拆分思路", BOT_TOPIC_PROPOSAL_SPLIT_MAX), useWorktree: !homeWorkLocation(goal, false).readOnly };
+      goal, split: text(raw.split, "拆分思路", BOT_TOPIC_PROPOSAL_SPLIT_MAX), readOnly, useWorktree: !readOnly || raw.useWorktree === true };
   }
 
   add(botId: Id, sessionId: Id, turnItemId: Id | undefined, fields: BotTopicProposalFields, now = Date.now()): { proposal: BotTopicProposal; repeated: boolean } {
     const list = this.read(botId, true);
     const same = list.find((entry) => entry.operationId === fields.operationId);
     if (same) {
-      const changed = (Object.keys(fields) as (keyof BotTopicProposalFields)[]).some((key) => key !== "workspaceName" && same[key] !== fields[key]);
+      const changed = same.sessionId !== sessionId || (Object.keys(fields) as (keyof BotTopicProposalFields)[]).some((key) => key !== "workspaceName" &&
+        (key === "readOnly" ? same.readOnly !== false : same[key]) !== fields[key]);
       if (changed) throw new HostError("conflict", `operationId「${fields.operationId}」已经用于另一份提案；新提案请换一个 operationId。`);
       return { proposal: view(same, now), repeated: true };
     }

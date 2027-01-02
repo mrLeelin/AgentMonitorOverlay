@@ -75,7 +75,8 @@ export class Experiences {
       if (current.version!==r.version || !current.enabled || current.learners.length>=50 || !liveExperience(this.store,project.id,practiceRef(current))) throw stale();
       // The creation form may choose a name, role and model. It cannot import private history or a different workspace.
       const {name,purpose,profileId,model,effort,fast,permission,avatar}=draft;
-      const bot=this.host.bots.save({name,purpose,profileId,model,effort,fast,permission,avatar,
+      // A teaching request with no execution grant must not inherit a writable workstation default.
+      const bot=this.host.bots.save({name,purpose,profileId,model,effort,fast,permission,avatar,...(permission==null?{executionMode:"read-only"}:{}),
         workspaceId:project.id,enabled:true,memory:"",preferences:{...DEFAULT_BOT_PREFERENCES,workProjectIds:[project.id]}},undefined,botId=>{
         // Enrol inside the Bot file transaction so a failed save rolls back the new files, too.
         row.experience={...current,at:new Date().toISOString(),version:current.version+1,

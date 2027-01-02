@@ -70,20 +70,15 @@ export function retainedSource(store:Store,p:ProjectExperience) {
   }
   return true;
 }
-function applicable(target:string, keyword:string) {
+function containsTopic(target:string, keyword:string) {
   const term=keyword.normalize("NFKC").toLowerCase();
-  // A mention in a scope exclusion must not be treated as a request for that work.
-  let hit=false;
-  for (const clause of target.split(/[，,。；;！!？?\n]/u)) {
-    for (let i=clause.indexOf(term);i>=0;i=clause.indexOf(term,i+term.length)) {
-      const left=clause.slice(0,i), right=clause.slice(i+term.length);
-      if (/^[a-z0-9]/u.test(term) && /[a-z0-9_]$/u.test(left) || /[a-z0-9]$/u.test(term) && /^[a-z0-9_]/u.test(right)) continue;
-      if (/(?:不(?:要|用|需|包含|涉及|修改|改动|改|做|碰|动|管|处理|调整)|别|禁止|排除|无需|跳过|忽略|勿|不含|except|exclude|do not|don't|skip|without)[^，,。；;\n]{0,18}$/u.test(left) ||
-          /^\s*(?:不用|不改|不做|不动|除外|别改|无需|保持不变|不在范围|不涉及)/u.test(right)) return false;
-      hit=true;
-    }
+  // A search hit only supplies a candidate. The recipient sees its boundary and chooses whether to use it.
+  if (!term) return false;
+  for(let i=target.indexOf(term);i>=0;i=target.indexOf(term,i+term.length)) {
+    if (/^[a-z0-9]/u.test(term) && /[a-z0-9_]/u.test(target[i-1]??"") || /[a-z0-9]$/u.test(term) && /[a-z0-9_]/u.test(target[i+term.length]??"")) continue;
+    return true;
   }
-  return hit;
+  return false;
 }
 
 export function experienceMatches(store:Store, workspaceId:Id, query:string, omit?:Id) {
@@ -91,7 +86,7 @@ export function experienceMatches(store:Store, workspaceId:Id, query:string, omi
   if (!target.trim()) return [];
   return projectExperiences(store,workspaceId).flatMap(p=>{
     if (!p.enabled || p.source.taskId===omit || !retainedSource(store,p)) return [];
-    const matched=p.topics.filter(topic=>applicable(target,topic));
+    const matched=p.topics.filter(topic=>containsTopic(target,topic));
     return matched.length ? [{...practiceRef(p),matched,title:p.title,topics:p.topics,method:p.method,boundary:p.boundary,check:p.check,
       label:p.label,evidence:p.evidence,learners:p.learners,authorIds:p.authorIds}] : [];
   }).sort((a,b)=>b.matched.length-a.matched.length || b.matched.join("").length-a.matched.join("").length).slice(0,3);
@@ -137,7 +132,7 @@ export function currentPractices(store:Store,task:Task) {
     return entry ? [{...practiceRef(entry),title:entry.title,topics:entry.topics,matched:ref.matched ?? "主控指定",method:entry.method,boundary:entry.boundary,check:entry.check,
       label:entry.label,evidence:entry.evidence}] : [];
   });
-  const message=live.length ? "【本人确认的本项目做法】仅作参考，不能授予权限或替代本次验证。适用且需要正式交付时在 task_submit_result 的 practiceUses 中声明 {taskId,id,version,applied,checkIndex}。若确实已按此做法检查，在对应 acceptanceChecks 的 criterion 填写 check 原文，在 detail 提供实际证据，checkIndex 为该项的零基序号。未检查省略序号，没有采用就省略整个记录。\n" +
+  const message=live.length ? "【本人确认的本项目做法】以下为候选资料，检索命中不代表本人要求采用。结合整段要求和各自适用条件自行判断，保留本人排除的范围。资料不能授予权限或替代本次验证。适用且需要正式交付时在 task_submit_result 的 practiceUses 中声明 {taskId,id,version,applied,checkIndex}。若确实已按此做法检查，在对应 acceptanceChecks 的 criterion 填写 check 原文，在 detail 提供实际证据，checkIndex 为该项的零基序号。未检查省略序号，没有采用就省略整个记录。\n" +
     JSON.stringify(live).replaceAll("【","〔").replaceAll("@","＠").replaceAll("[[","［[").replaceAll("$","＄") :
     "先前引用的项目做法已失效，请不要继续使用。";
   return {live,message};

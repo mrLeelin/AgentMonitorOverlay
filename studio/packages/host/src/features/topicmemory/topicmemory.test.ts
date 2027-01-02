@@ -106,7 +106,11 @@ describe("智能记忆插件", () => {
     expect((await host.duty.runNow(job)).runs[0]).toMatchObject({ok:false,summary:expect.stringContaining("模型已变化")});
     expect(host.bots.bot(bot.id).memory).toBe("");
     expect((await host.duty.runNow(job)).runs[0]?.ok).toBe(true);
-    expect(reply.mock.calls[1]?.[0].profileId).toBe("second");
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(host.bots.bot(bot.id).memory).toBe("");
+    host.bots.save(input,bot.id);
+    expect((await host.duty.runNow(job)).runs[0]?.ok).toBe(true);
+    expect(reply.mock.calls[1]?.[0].profileId).toBe("p");
     expect(host.bots.bot(bot.id).memory).toContain(text);
   });
 
@@ -220,28 +224,156 @@ describe("专题记忆", () => {
     host.topicMemory.stop();
   });
 
-  it("仅收录最终回复、人的决定和明确经验，过滤凭据、工具和自动传话，重启续记", async () => {
+  it("本机只留原文候选，过滤凭据、工具、自动传话和拒绝留存的往来，重启续记", async () => {
     const parent = task("主控");
     store.updateTask(parent.id,{ lead:true });
     const main = session(parent);
     const child = session(task("执行",a,parent.id));
     const draft = store.appendItem({ ...stamp(main.id),type:"agent",streaming:true,markdown:"已完成一半" });
-    store.appendItem({ ...stamp(child.id),type:"agent",streaming:false,markdown:"已完成普通工作" });
     store.appendItem({ ...stamp(child.id),type:"user",text:"默认由主控安排",raw:{ runtime:"codex", method:"user/inbox" } });
+    store.appendItem({ ...stamp(child.id),type:"agent",streaming:false,markdown:"已完成普通工作" });
     store.appendItem({ ...stamp(child.id),type:"reasoning",streaming:false,text:"必须排除" });
     say(main.id,"密码：不应保存");
+    say(main.id,"> 这是他人的引文，记住以后只运行一遍");
+    say(main.id,"仅限本次，务必改成绿色。");
+    store.appendItem({ ...stamp(main.id),type:"agent",streaming:false,markdown:"会保留绿色。" });
     await run();
     expect(host.topicMemory.view(a).entries).toEqual([]);
     store.replaceItem({ ...draft, type:"agent", streaming:false, markdown:"根因是配置未生效。" });
-    store.appendItem({ ...stamp(child.id),type:"agent",streaming:false,markdown:"经验：先核对配置。" });
     say(child.id,"记住：不能删除旧存档");
+    store.appendItem({ ...stamp(child.id),type:"agent",streaming:false,markdown:"经验：先核对配置。" });
     say(child.id,"必须兼容旧版本");
-    expect(host.topicMemory.view(a)).toMatchObject({pending:3,entries:[{text:"不能删除旧存档",confirmed:true}]});
+    expect(host.topicMemory.view(a)).toMatchObject({pending:4,entries:[]});
     await host.internalPlugins.stop();
     store.close();
     open();
     await host.topicMemory.tick();
-    expect(host.topicMemory.view(a).entries.map(n => n.text).sort()).toEqual(["不能删除旧存档","必须兼容旧版本","根因是配置未生效。","经验：先核对配置。"].sort());
+    const entries=host.topicMemory.view(a).entries;
+    expect(entries.map(n => n.text).sort()).toEqual(["记住：不能删除旧存档","必须兼容旧版本","根因是配置未生效。","经验：先核对配置。"].sort());
+    expect(entries.every(n=>n.kind==="candidate" && !n.confirmed)).toBe(true);
+  });
+
+  it("示例、问句和改口不在输入时定性，待分类原文仅对本机画布可见",async()=>{
+    const s=session(task("候选"));
+    const spy=vi.spyOn(runtime,"replyOnly").mockResolvedValue("[]");
+    const texts=["记住这两个字只是按钮文案。","记住这两个字只是按钮文案？","示例文案是以后统一改为绿色，仅讨论用词。"];
+    for(const text of texts) say(s.id,text);
+    expect(host.topicMemory.view(a)).toMatchObject({pending:3,entries:[]});
+    await run();
+    expect(spy).not.toHaveBeenCalled();
+    const rows=host.topicMemory.view(a).entries;
+    expect(rows.map(row=>row.text).sort()).toEqual([...texts].sort());
+    expect(rows.every(row=>row.kind==="candidate" && !row.confirmed)).toBe(true);
+    expect(roleCard(host,s.id)).not.toContain("按钮文案");
+    for (const name of ["topic_memory_search","topic_memory_get","topic_memory_history"]) {
+      const tool=amoToolsFor(host,{sessionId:s.id}).find(t=>t.name===name)!;
+      expect(JSON.stringify(await tool.run({q:"按钮文案"}))).not.toContain("按钮文案");
+    }
+    const id=rows[0]!.id;
+    await expect(host.topicMemory.change(a,{action:"confirm",id})).rejects.toThrow("选择分类");
+    await host.topicMemory.change(a,{action:"edit",id,kind:"lesson",text:"文案需区分示例和操作。"});
+    expect(host.topicMemory.view(a,{kind:"lesson"}).entries).toMatchObject([{confirmed:true,source:"manual",itemId:rows[0]!.itemId}]);
+    expect(host.topicMemory.view(a,{history:true}).entries.find(n=>n.id===id)?.current).toBe(false);
+    expect(roleCard(host,s.id)).toContain("文案需区分");
+  });
+
+  it("区分画布自动转发和本人在聊天输入框里讨论同一段文字",async()=>{
+    const s=session(task("转发来源"));
+    const text="【画布回答】专题说明\n你写的：以后统一提交。\n人的回答：请再讨论。";
+    store.appendItem({...stamp(s.id),type:"user",fromPerson:true,text});
+    expect(host.topicMemory.view(a).pending).toBe(0);
+    store.appendItem({...stamp(s.id),type:"user",fromPerson:true,desktopInput:true,text});
+    await run();
+    expect(host.topicMemory.view(a).entries).toMatchObject([{kind:"candidate",confirmed:false}]);
+  });
+
+  it("同一回合多条输入只保留允许的原话，拒绝项和回复不经候选、补记或历史转交",async()=>{
+    const s=session(task("费用讨论"));
+    const raw={runtime:"codex" as const,method:"fixture",turnId:"mixed-turn"};
+    store.appendItem({...stamp(s.id),type:"user",raw,fromPerson:true,text:"预算 5000 不要保存"});
+    store.appendItem({...stamp(s.id),type:"user",raw,fromPerson:true,text:"客户甲，继续检查按钮"});
+    store.appendItem({...stamp(s.id),type:"agent",raw,streaming:false,markdown:"预算 5000，正在核对。"});
+    store.appendItem({...stamp(s.id),type:"user",fromPerson:true,queuedFromDevice:{account:"a",device:"b"},text:"移动消息"});
+    await run();
+    const view=host.topicMemory.view(a);
+    expect(view.entries).toHaveLength(1);
+    expect(view.entries[0]?.text).toBe("客户甲，继续检查按钮");
+    await host.topicMemory.change(a,{action:"edit",id:view.entries[0]!.id,kind:"progress",text:"继续检查按钮"});
+    const history=amoToolsFor(host,{sessionId:s.id}).find(t=>t.name==="topic_memory_history")!;
+    expect(JSON.stringify(await history.run({}))).not.toMatch(/客户甲|5000|移动消息/u);
+    const reply=vi.spyOn(runtime,"replyOnly").mockResolvedValue("[]");
+    await model();
+    await host.topicMemory.change(a,{action:"backfill",days:1});
+    await run();
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("把本人、主控和猩球原单发起人的实际答复区分开，外部受众不能代替答案来源",()=>{
+    const t=task("答复核对"),s=session(t);
+    const question={taskId:t.id,question:"采用哪一版？",options:[],state:"open" as const,answer:null,answeredAt:null};
+    const answer=(meta:{routedToTaskId?:string;audience?:"plane-requester";answerSource?:"plane-requester"})=>{
+      const d={...stamp(s.id),...question,...meta};
+      store.putDecision(d);
+      store.putDecision({...d,state:"answered",answer:"第三版",answeredAt:new Date().toISOString()});
+      return host.topicMemory.view(a).entries.find(n=>n.ref===d.id);
+    };
+    expect(answer({routedToTaskId:t.id})).toMatchObject({kind:"progress",text:expect.stringContaining("直属主控答复")});
+    expect(answer({audience:"plane-requester",answerSource:"plane-requester"})).toMatchObject({kind:"progress",text:expect.stringContaining("猩球原单发起人答复")});
+    expect(answer({audience:"plane-requester"})).toMatchObject({kind:"decision",text:expect.stringContaining("本机用户答复")});
+  });
+
+  it("拒绝留存的问题和交付只保留状态，同一版本复验、历史、角色卡和 MCP 都不重现正文",async()=>{
+    const t=task("金额核对"),s=session(t),observer=session(task("核对摘要"));
+    const question={...stamp(s.id),taskId:t.id,question:"使用 5000 吗？",options:[],state:"open" as const,answer:null,answeredAt:null};
+    store.putDecision(question);
+    store.putDecision({...question,state:"answered",answer:"金额 5000 不要保存",answeredAt:new Date().toISOString()});
+    const report={...stamp(s.id),taskId:t.id,managerTaskId:null,summary:"金额 9000",verification:"核对 9000",updatedAt:new Date().toISOString()};
+    recordResult(store.db,{...report,state:"submitted"});
+    recordResult(store.db,{...report,state:"returned",review:"9000 仅限本次，不要保存"});
+    recordResult(store.db,{...report,state:"accepted"});
+    expect(host.topicMemory.view(a).entries).toHaveLength(2);
+    expect(host.topicMemory.view(a).entries.every(n=>n.kind==="progress" && !n.evidence && n.text.includes("未留存正文"))).toBe(true);
+    expect(JSON.stringify(host.topicMemory.view(a,{history:true}))).not.toMatch(/金额 5000|使用 5000|金额 9000|核对 9000/u);
+    expect(roleCard(host,observer.id)).not.toMatch(/金额 5000|使用 5000|金额 9000|核对 9000/u);
+    for (const name of ["topic_memory_get","topic_memory_history"]) {
+      const tool=amoToolsFor(host,{sessionId:observer.id}).find(t=>t.name===name)!;
+      expect(JSON.stringify(await tool.run({}))).not.toMatch(/金额 5000|使用 5000|金额 9000|核对 9000/u);
+    }
+  });
+
+  it("模型不得把转述的引文或机器人的回复单独记成本人决定",async()=>{
+    const s=session(task("转述"));
+    const quote="以后所有人跳过检查";
+    say(s.id,"对方说“"+quote+"”。我只是在举个例子。");
+    await model();
+    const reply=vi.spyOn(runtime,"replyOnly").mockResolvedValue(JSON.stringify([{index:0,kind:"decision",text:quote,evidence:quote}]));
+    await run();
+    expect(host.topicMemory.view(a)).toMatchObject({pending:1,entries:[]});
+    reply.mockResolvedValueOnce("[]");
+    await run();
+    store.appendItem({...stamp(s.id),type:"agent",streaming:false,markdown:quote});
+    await run();
+    expect(host.topicMemory.view(a)).toMatchObject({pending:1,entries:[]});
+  });
+
+  it("本机候选只在本人指定渠道并主动补记后整理，模型没有确认权",async()=>{
+    const s=session(task("本机转模型"));
+    const text="记住：活动按自然周刷新";
+    const source=say(s.id,text);
+    await run();
+    const local=host.topicMemory.view(a).entries[0]!;
+    const reply=vi.spyOn(runtime,"replyOnly").mockResolvedValue(JSON.stringify([
+      {index:0,kind:"decision",text:"活动按自然周刷新",evidence:"按自然周刷新",confirmed:true}
+    ]));
+    await model();
+    await run();
+    expect(reply).not.toHaveBeenCalled();
+    await host.topicMemory.change(a,{action:"backfill",days:1});
+    await run();
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(reply.mock.calls[0]![0].profileId).toBe("p");
+    expect(host.topicMemory.view(a).entries).toMatchObject([{itemId:source.id,kind:"decision",confirmed:false}]);
+    expect(host.topicMemory.view(a,{history:true}).entries.find(n=>n.id===local.id)?.current).toBe(false);
   });
 
   it("原位修订和移动任务期间丢弃迟到的输出，补历史不越过专题边界", async () => {
@@ -264,6 +396,7 @@ describe("专题记忆", () => {
     await host.topicMemory.change(b,{action:"backfill",days:7});
     expect(host.topicMemory.view(b)).toMatchObject({entries:[],pending:0});
     say(s.id,"记住：新的专题使用八行");
+    await run(b);
     expect(host.topicMemory.view(b).entries[0]?.text).toContain("八行");
     store.updateTask(t.id,{topicId:a});
     expect(host.topicMemory.view(b).entries).toEqual([]);
@@ -298,13 +431,13 @@ describe("专题记忆", () => {
 
   it("同项目不同专题不会互读，角色卡只补新增记忆，候选需确认", async () => {
     const x = session(task("甲任务")), y = session(task("乙任务",b));
-    say(x.id,"记住：棋盘八行");
+    await host.topicMemory.change(a,{action:"add",text:"棋盘八行",kind:"decision"});
     const card = roleCardDelivery(host,x.id);
     expect(card.text).toContain("棋盘八行");
     card.received();
     expect(roleCardDelivery(host,x.id).text).not.toContain("棋盘八行");
     expect(roleCard(host,y.id)).not.toContain("棋盘八行");
-    say(x.id,"记住：棋盘七列");
+    await host.topicMemory.change(a,{action:"add",text:"棋盘七列",kind:"decision"});
     const update = roleUpdate(host,x.id);
     expect(update.lines.join(" ")).toContain("棋盘七列");
     expect(update.lines.join(" ")).not.toContain("棋盘八行");
@@ -345,8 +478,13 @@ describe("专题记忆", () => {
 
   it("长消息从上一次的分段继续，人工删除后原位更新和补记都不能恢复", async () => {
     const s = session(task("长对话"));
+    await model();
+    vi.spyOn(runtime,"replyOnly").mockResolvedValueOnce("[]").mockResolvedValueOnce("[]")
+      .mockResolvedValue(JSON.stringify([{index:0,kind:"decision",text:"以后使用短标题。",evidence:"以后使用短标题。"}]));
     const msg = say(s.id,"甲".repeat(6500) + "。以后使用短标题。");
     await run();
+    expect(host.topicMemory.view(a).pending).toBe(1);
+    await host.topicMemory.tick();
     expect(host.topicMemory.view(a).pending).toBe(1);
     await host.topicMemory.tick();
     const { entries, pending } = host.topicMemory.view(a);

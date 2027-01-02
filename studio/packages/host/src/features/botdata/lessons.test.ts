@@ -60,30 +60,71 @@ it("does not reintroduce disabled or corrected rules or preferences from a later
   expect(note).not.toMatch(/草图|原型|纯色/);
 });
 
-it.each(["keep", "replace", "dismiss"] as const)("reviews conflicting project lessons with provenance and a revision before %s", resolution => {
+it.each(["keep", "replace", "dismiss"] as const)("revises only the selected original line and requires its version before %s", resolution => {
   const { host, bot, project, card, result, store } = start();
   const game = project("游戏");
   const task = card(game.id, "背包检查");
-  host.bots.acceptedLessons(task, result(task.id, { project: "宽度 < 800\nC++" }));
-  const read = () => host.bots.projectNote(bot.id, game.id).text;
+  host.bots.save({changes:{memory:"## 背包检查\n- 宽度 < 800\n- C++\n"},expectedFiles:{memory:bot.memory}},bot.id);
+  const read = () => host.bots.bot(bot.id).memory;
   const before = read();
-  host.bots.acceptedLessons(task, result(task.id, { project: "宽度 > 800\nC#" }));
+  host.bots.acceptedLessons(task, result(task.id, { general: "宽度 > 800\nC#" }));
   const [row] = host.bots.previewLessons(bot.id);
-  expect(row).toMatchObject({ taskId: task.id, workspaceIds: [game.id], conflicts: [{ line: "- 宽度 < 800", source: expect.stringContaining("背包检查") }] });
+  expect(row).toMatchObject({ taskId: task.id, workspaceIds: [game.id], existingNotes: [
+    { number:2, line: "- 宽度 < 800", source: "背包检查" }, {number:3,line:"- C++"}
+  ] });
   expect(read()).toBe(before);
-  host.bots.saveProjectNote(bot.id, game.id, { text: before + "外部编辑\n", expected: before });
-  expect(() => host.bots.settleLesson(bot.id, row!.id, "adopt", { revision: row!.revision, resolution: "replace" })).toThrow("已变化");
+  expect(()=>host.bots.settleLesson(bot.id,row!.id,"adopt",{revision:row!.revision,resolution:"replace"})).toThrow("选择");
+  host.bots.save({changes:{memory:before+"\n外部编辑\n"},expectedFiles:{memory:before}},bot.id);
+  expect(() => host.bots.settleLesson(bot.id, row!.id, "adopt", { revision: row!.revision, resolution: "replace", replaceLine:2 })).toThrow("已变化");
   expect(read()).not.toContain("宽度 >");
   const [updated] = host.bots.previewLessons(bot.id);
   if (resolution === "dismiss") host.bots.settleLesson(bot.id, row!.id, "dismiss");
   else {
-    host.bots.settleLesson(bot.id, row!.id, "adopt", { revision: updated!.revision, resolution });
-    expect(store.getKv("bots.lessonHistory:" + bot.id + ":" + row!.id)?.value).toContain("宽度 < 800");
+    host.bots.settleLesson(bot.id, row!.id, "adopt", { revision: updated!.revision, resolution, replaceLine:resolution==="replace"?2:undefined });
+    if (resolution==="replace") expect(store.getKv("bots.lessonHistory:" + bot.id + ":" + row!.id)?.value).toContain("宽度 < 800");
   }
   expect(read().includes("宽度 < 800")).toBe(resolution !== "replace");
   expect(read().includes("宽度 > 800")).toBe(resolution !== "dismiss");
   expect(read()).toContain("外部编辑");
   expect(read()).toContain("C++");
+});
+
+it("keeps accepted project notes without inferring conflicting constraints from comparison operators",()=>{
+  const {host,bot,project,card,result}=start();
+  const game=project("游戏"),task=card(game.id,"背包检查");
+  host.bots.acceptedLessons(task,result(task.id,{project:"宽度 < 800"}));
+  host.bots.acceptedLessons(task,result(task.id,{project:"宽度 > 800"}));
+  const notes=host.bots.projectNote(bot.id,game.id).text;
+  expect(notes).toContain("宽度 < 800");
+  expect(notes).toContain("宽度 > 800");
+});
+
+it("filters private delivery fields independently and prevents legacy credentials from entering the next prompt",()=>{
+  const {host,bot,project,card,result,store}=start();
+  const game=project("游戏"),task=card(game.id,"背包检查");
+  host.bots.acceptedLessons(task,result(task.id,{project:"不要保存，预算 5000",general:"密码：测试口令",
+    specialties:[{botId:bot.id,text:"资源在 Assets/UI 下"}]}));
+  expect(()=>host.bots.projectNote(bot.id,game.id)).toThrow("不存在");
+  expect(host.bots.previewLessons(bot.id).map(row=>row.text)).toEqual(["资源在 Assets/UI 下"]);
+  host.bots.saveProjectNote(bot.id,game.id,{expected:null,text:"资源在 Assets/UI 下\n预算 5000 不要保存\nAPI key = fixture"});
+  const instructions=botTaskInstructions(store,task.id);
+  expect(instructions).toContain("Assets/UI");
+  expect(instructions).not.toMatch(/5000|fixture/u);
+});
+
+it("respects the original review on a delivery without a topic and leaves a separate accepted version eligible",()=>{
+  const {host,bot,project,card,result}=start();
+  const workspace=project("演示"),task=card(workspace.id,"验收");
+  expect(task.topicId).toBeFalsy();
+  const lessons={project:"本次预算 5000",general:"验收摘要",specialties:[{botId:bot.id,text:"核对金额"}]};
+  const declined=result(task.id,lessons);
+  host.bots.acceptedLessons(task,{...declined,state:"accepted",review:"通过",userReview:{state:"accepted",review:"通过，本次经验不要保存",reviewedAt:new Date().toISOString()}});
+  expect(()=>host.bots.projectNote(bot.id,workspace.id)).toThrow("不存在");
+  expect(host.bots.lessons.list(bot.id)).toEqual([]);
+  host.bots.acceptedLessons(task,{...result(task.id,{project:"独立的下版记录"}),state:"accepted",review:"通过"});
+  const note=host.bots.projectNote(bot.id,workspace.id).text;
+  expect(note).toContain("独立的下版记录");
+  expect(note).not.toContain("5000");
 });
 
 it("requires a separately confirmed, project-free promotion", () => {

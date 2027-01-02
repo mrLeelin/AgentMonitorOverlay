@@ -115,12 +115,12 @@ export function MemoryPreferencesForm({ link, profiles, topicId, saved, compact,
   const field = (label: string, name: string, hint: string, input: ReactNode) => compact
     ? <div className="memory-preference"><label htmlFor={id + name}>{label}</label>{input}</div>
     : <SettingField label={label} htmlFor={id + name} hint={hint}>{input}</SettingField>;
-  const notice = channel ? "整理时会把筛选后的消息和相关记忆发送至所选渠道，使用该渠道的额度。" : "按关键词在本机提取，不调用模型。";
+  const notice = channel ? "整理时会把筛选后的消息和相关记忆发送至所选渠道，使用该渠道的额度。" : "在本机保留待分类原文，不调用模型。可在画布选择分类并确认。";
   const picker = <fieldset className="memory-models" disabled={busy} aria-label="选择整理模型">
     <ModelRow link={link} profiles={channels} pick={{ profileId: missing ? "" : channel, model: model || null }}
       onPick={next => pick(next.profileId, next.model)} drawer={open} onToggleDrawer={() => setOpen(!open)} small={compact} />
     <div className="memory-model-actions">
-      <button type="button" className="chip small" aria-pressed={!channel} onClick={() => pick("",null)}>本机提取 · 不调用模型</button>
+      <button type="button" className="chip small" aria-pressed={!channel} onClick={() => pick("",null)}>本机保留原文 · 不调用模型</button>
       {channel && !missing && <button type="button" className="chip small" aria-pressed={!model} onClick={() => pick(channel,null)}>跟随当前渠道默认型号</button>}
     </div>
   </fieldset>;

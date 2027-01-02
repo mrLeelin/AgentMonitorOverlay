@@ -105,7 +105,7 @@ export class TopicMemoryFeature extends Feature<"config"> {
     this.requireTopic(id);
     const s = this.settings(id);
     const queue = this.db.prepare("SELECT count(*) AS pending,min(queued) AS oldest FROM tm_queue WHERE topic=?").get(id)!;
-    const entries = memories(this.db, id, query, 41);
+    const entries = memories(this.db, id, query, 41, true);
     return { entries: entries.slice(0,40), more: entries.length > 40, pending: Number(queue.pending), oldest: queue.oldest as string | null,
       paused: !!s.paused, profileId: s.profileId, model: s.model, effort: s.effort, intervalMinutes: s.intervalMinutes, inherited: s.inherited, lastError: s.error, checked: s.checked, running: this.running.has(id) };
   }
@@ -152,8 +152,15 @@ export class TopicMemoryFeature extends Feature<"config"> {
       if (![1,7,30].includes(a.days)) throw new HostError("bad_request","请选择最近 1、7 或 30 天。");
       const since = new Date(Date.now() - a.days * 86400000).toISOString();
       // Only collect IDs. The normal worker applies the same filters and limits to old messages.
-      this.db.prepare("INSERT OR IGNORE INTO tm_queue(topic,task,session,item,queued,priority) SELECT ?,s.task_id,s.id,i.id,?,0 FROM sessions s LEFT JOIN tasks t ON t.id=s.task_id JOIN items i ON i.session_id=s.id LEFT JOIN tm_floor f ON f.session=s.id WHERE coalesce(t.topic_id,s.topic_id)=? AND t.remote IS NULL AND s.runtime!='remote' AND s.kind!='sub' AND i.type IN ('user','agent') AND i.created_at>=? AND i.seq>coalesce(f.seq,0) AND NOT EXISTS(SELECT 1 FROM tm_blocked_source b WHERE b.item=i.id) AND NOT EXISTS(SELECT 1 FROM tm_seen v WHERE v.item=i.id) AND NOT EXISTS(SELECT 1 FROM tm_notes n WHERE n.item=i.id)")
-        .run(topic,now(),topic,since);
+      // Only an explicit backfill with a configured profile may revisit local-only candidates.
+      this.db.prepare(`INSERT OR IGNORE INTO tm_queue(topic,task,session,item,queued,priority)
+        SELECT ?,s.task_id,s.id,i.id,?,0 FROM sessions s LEFT JOIN tasks t ON t.id=s.task_id JOIN items i ON i.session_id=s.id LEFT JOIN tm_floor f ON f.session=s.id
+        WHERE coalesce(t.topic_id,s.topic_id)=? AND t.remote IS NULL AND s.runtime!='remote' AND s.kind!='sub'
+          AND NOT EXISTS(SELECT 1 FROM studio_bots b WHERE b.task_id=s.task_id)
+          AND i.type IN ('user','agent') AND i.created_at>=? AND i.seq>coalesce(f.seq,0) AND NOT EXISTS(SELECT 1 FROM tm_blocked_source b WHERE b.item=i.id)
+          AND ((NOT EXISTS(SELECT 1 FROM tm_seen v WHERE v.item=i.id) AND NOT EXISTS(SELECT 1 FROM tm_notes n WHERE n.item=i.id))
+            OR (? AND EXISTS(SELECT 1 FROM tm_notes n WHERE n.item=i.id AND n.current=1 AND n.kind='candidate')))`)
+        .run(topic,now(),topic,since,Number(!!this.settings(topic).profileId));
       return;
     }
     if (a.action === "add") {
@@ -178,13 +185,14 @@ export class TopicMemoryFeature extends Feature<"config"> {
     else if (a.action === "pin" && typeof a.pinned === "boolean") {
       this.db.prepare("UPDATE tm_notes SET pinned=? WHERE id=?").run(Number(a.pinned),a.id);
     } else if (a.action === "confirm") {
+      if (row.kind==="candidate") throw new HostError("bad_request","请先选择分类并核对原文。");
       this.db.prepare("UPDATE tm_notes SET confirmed=1, conflict=0 WHERE id=?").run(a.id);
     } else if (a.action === "edit") {
       validate(a.text,a.kind);
       this.db.prepare("UPDATE tm_notes SET current=0 WHERE topic=? AND norm=?").run(topic,row.norm!);
       if (normalize(clean(a.text)) !== row.norm) this.db.prepare("INSERT OR IGNORE INTO tm_suppressed(topic,norm) VALUES(?,?)").run(topic,row.norm!);
-      remember(this.db,{ topic, task: row.task as string | null, session: row.session as string | null, source: "manual", ref: String(row.ref), at: now() },
-        { text: a.text, kind: a.kind, confirmed: true, pinned: !!row.pinned, evidence: String(row.evidence) });
+      remember(this.db,{ topic, task: row.task as string | null, session: row.session as string | null, item:row.item ? String(row.item) : undefined, source: "manual", ref: String(row.ref), at: now() },
+        { text: a.text, kind: a.kind, confirmed: true, pinned: !!row.pinned, evidence: row.kind==="candidate" ? undefined : String(row.evidence) });
     } else throw new HostError("bad_request","无效的记忆操作。");
   }
 
@@ -244,8 +252,8 @@ export class TopicMemoryFeature extends Feature<"config"> {
     for (const job of jobs) {
       if (budget < 400) break;
       const item = this.store.getItem(job.item);
-      const text = item && memoryText(item);
-      if (!item || !text || (item.type === "agent" && job.task && this.store.getTask(job.task)?.managerTaskId && !/^(经验|教训|踩坑|专题记忆)[：:]/u.test(text))) {
+      const text = item && memoryText(item,this.db);
+      if (!item || !text || job.task && this.store.getTask(job.task)?.botId) {
         this.complete(job,null);
         continue;
       }
@@ -298,7 +306,8 @@ export class TopicMemoryFeature extends Feature<"config"> {
             }
             remember(this.db,part,finding);
           }
-          this.complete(part,part.next);
+          if (config.profileId && part.next===null) this.db.prepare("UPDATE tm_notes SET current=0 WHERE topic=? AND item=? AND kind='candidate' AND current=1").run(topic,part.ref);
+          this.complete(part,config.profileId ? part.next : null);
         }
         this.checked(topic, startedAt, this.db.prepare("SELECT 1 FROM tm_queue WHERE topic=? AND failures>0 LIMIT 1").get(topic) ? config.error : null);
       });
@@ -320,7 +329,12 @@ export class TopicMemoryFeature extends Feature<"config"> {
 
   private current(topic: string, parts: Part[]) {
     const stillCurrent = this.db.prepare("SELECT 1 FROM tm_queue WHERE revision=? AND topic=? AND position=?");
-    return parts.every(p => stillCurrent.get(p.revision,topic,p.position));
+    return parts.every(p => {
+      if (!stillCurrent.get(p.revision,topic,p.position)) return false;
+      if (p.source!=="agent") return true;
+      const item=this.store.getItem(p.ref);
+      return !!item && memoryText(item,this.db).slice(p.position,p.position+p.text.length)===p.text;
+    });
   }
 
   private checked(topic: string, startedAt: string, error: string | null) {

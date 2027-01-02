@@ -8,7 +8,7 @@ import { Store } from "../../store/store.js";
 import { BotTopicProposals } from "./proposals.js";
 
 const workspace = { id: "w-1", name: "游戏工程" };
-const raw = (operationId: string, extra: Record<string, unknown> = {}) => ({ operationId, workspaceId: workspace.id, topicTitle: "登录流程重做", goal: "登录页换成新流程。", split: "界面一张卡，接口一张卡。", ...extra });
+const raw = (operationId: string, extra: Record<string, unknown> = {}) => ({ operationId, workspaceId: workspace.id, topicTitle: "登录流程重做", goal: "登录页换成新流程。", split: "界面一张卡，接口一张卡。", readOnly: false, ...extra });
 
 it("files a proposal once per operationId, keeps it fixed, and lets the person settle an open one only", () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-bot-proposals-"));
@@ -23,9 +23,15 @@ it("files a proposal once per operationId, keeps it fixed, and lets the person s
     expect(first).toMatchObject({ repeated: false, proposal: { status: "open", sessionId: "s-1", turnItemId: "turn-1", topicTitle: "登录流程重做" } });
     // A retry with the same content returns the record; other content under the same operationId is refused.
     expect(proposals.add("bot-a", "s-1", undefined, fields, now + 1000)).toMatchObject({ repeated: true, proposal: { id: first.proposal.id } });
+    expect(() => proposals.add("bot-a", "s-2", undefined, fields, now + 1000)).toThrow(/换一个 operationId/);
     expect(() => proposals.add("bot-a", "s-1", undefined, proposals.fields(raw("login", { goal: "别的目标" }), workspace), now)).toThrow(/换一个 operationId/);
-    expect(proposals.fields(raw("folder", { useWorktree: false }), workspace).useWorktree).toBe(true);
-    expect(proposals.fields(raw("audit", { goal: "只读检查登录流程", useWorktree: true }), workspace).useWorktree).toBe(false);
+    expect(() => proposals.add("bot-a", "s-1", undefined, proposals.fields(raw("login", { readOnly: true, useWorktree: true }), workspace), now)).toThrow(/换一个 operationId/);
+    expect(() => proposals.fields(raw("folder", { useWorktree: false }), workspace)).toThrow(/独立工作树/);
+    expect(proposals.fields(raw("audit", { readOnly: true, useWorktree: true }), workspace)).toMatchObject({ readOnly: true, useWorktree: true });
+    expect(proposals.fields(raw("current", { readOnly: true }), workspace)).toMatchObject({ readOnly: true, useWorktree: false });
+    expect(proposals.fields(raw("legacy", { readOnly: undefined }), workspace).readOnly).toBe(true);
+    expect(proposals.fields(raw("feature", { goal: "增加只读检查登录流程的入口" }), workspace)).toMatchObject({ readOnly: false, useWorktree: true });
+    expect(() => proposals.fields(raw("invalid", { readOnly: "false" }), workspace)).toThrow(/readOnly/);
     expect(() => proposals.fields(raw("bad id!"), workspace)).toThrow(/operationId/);
     expect(() => proposals.fields(raw("multi", { topicTitle: "两行\n标题" }), workspace)).toThrow(/专题名/);
     expect(() => proposals.fields(raw("empty", { split: " " }), workspace)).toThrow(/拆分思路/);

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ModelProfile } from "@amo-studio/protocol";
+import { composeHandoffContext, planeTicketChatId, type ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -10,6 +10,8 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { botInstructions, cardMemory, runtimeTaskExecutor, saveTaskExecutor, selectAdditionalMemory, selectProjectNote, taskExecutor, withProjectNote } from "../botdata/data.js";
 import { rankMemory } from "../botdata/memory-rank.js";
+import { memoryEvidence } from "./memory.js";
+import { directQuery } from "./recent.js";
 
 const input = { name: "审查员", purpose: "核对项目", profileId: "mock", workspaceId: null, enabled: true };
 const history = Array.from({ length: 300 }, (_, index) => `- 既往安排第 ${index} 条`).join("\n");
@@ -25,7 +27,7 @@ it("keeps short Markdown and prefers authored settings over recent repeated auto
   expect(stable.length).toBeLessThanOrEqual(300);
   expect(stable.startsWith("优先中文答复\n")).toBe(true);
   expect(stable.match(/优先中文答复/gu)).toHaveLength(1);
-  expect(stable).toContain("最新决定");
+  expect(stable).not.toContain("最新决定");
   expect(stable).toContain("保留验收记录");
   expect(stable).not.toContain("冷启动");
   expect(stable).not.toContain("Pixel8");
@@ -57,11 +59,58 @@ it("bounds an unbroken paragraph without splitting surrogate pairs and can find 
 it("does not fill the core with transient history even when the whole file fits",()=>{
   const archive = "## 自动整理 · 2026-10-01\n- 迎宾页已切换到月桂色。\n- 默认使用中文。";
   expect(cardMemory(archive)).not.toContain("月桂");
-  expect(cardMemory(archive)).toContain("默认使用中文");
+  expect(cardMemory(archive)).not.toContain("默认使用中文");
+  expect(cardMemory(archive+"\n## 常驻约定 · 2026-10-01\n- 月桂色背景搭配白字。")).toContain("月桂色背景搭配白字。");
   expect(selectAdditionalMemory(archive,"迎宾页配色")).toContain("月桂");
   const rules = Array.from({length:500},(_,i)=>"手写条目第"+i+"项").join("\n") + "\n## 本人指定 · 2026-12-12\n- 先核对源码。";
   expect(cardMemory(rules).length).toBeLessThanOrEqual(300);
   expect(cardMemory(rules)).toContain("先核对源码");
+});
+
+it("uses source sections, not words, to choose durable entries and limits an opt-out to its own message",()=>{
+  const lines="## 自动整理 · 2026-10-01\n- 示例里必须写深蓝\n- 颜色改用深蓝";
+  expect(cardMemory(lines)).toBe("");
+  expect(cardMemory(lines.replace("自动整理","常驻约定"))).toContain("颜色改用深蓝");
+  expect(memoryEvidence("这次只用深蓝，不要保存。","只用深蓝")).toBe(false);
+  expect(memoryEvidence("以下不要保存，密码：测试占位\n以后汇报使用中文","以后汇报使用中文")).toBe(false);
+  expect(memoryEvidence("他说‘请记住这条约定’。","请记住这条约定")).toBe(false);
+  expect(memoryEvidence("请记住按钮名是‘不要保存’。","请记住按钮名")).toBe(true);
+  expect(memoryEvidence("以后统一用深蓝。","以后统一用深蓝")).toBe(true);
+});
+
+it("never imports team-ticket, device, scheduled or injected handoff text into a personal memory batch",async()=>{
+  const {store,host,runtime,bot,home}=await setup();
+  const session=(id:string)=>store.createSession({id,taskId:home.taskId,topicId:null,parentId:null,kind:"main",runtime:"codex",profileId:home.profileId,
+    workspaceId:home.workspaceId,title:"隔离模拟",status:"idle",writer:"workbench",runtimeRef:null});
+  const createdAt=new Date().toISOString();
+  const add=(sessionId:string,id:string,text:string)=>store.appendItem({id,createdAt,sessionId,type:"user",fromPerson:true,text});
+  const ticket=session(planeTicketChatId("fixture"));
+  add(ticket.id,"ticket-question","工单内的资料");
+  const request=(id:string,data:object)=>{
+    const chat=session("s-"+id);
+    store.db.prepare("INSERT INTO studio_bot_requests(id,bot_id,session_id,data,created_at) VALUES(?,?,?,?,?)")
+      .run(id,bot.id,chat.id,JSON.stringify({id,botId:bot.id,destination:"new",...data}),createdAt);
+    return chat;
+  };
+  const duty=request("duty",{duty:true});
+  add(duty.id,"duty-text","值守内的资料");
+  const mobile=request("phone",{direct:true,directOrigin:"device"});
+  // Historical direct chats used bot-chat: and had no queuedFromDevice metadata.
+  const first=add(mobile.id,"bot-chat:phone","设备首句的资料");
+  expect(directQuery(store,mobile,[first.id])).toBeFalsy();
+  const missing=add(mobile.id,"bot-chat:unknown","来源已失效");
+  expect(directQuery(store,mobile,[missing.id])).toBeFalsy();
+  const desktop=request("desktop",{direct:true,directOrigin:"desktop"});
+  const typed=add(desktop.id,"bot-chat:desktop","本人桌面首句");
+  expect(directQuery(store,desktop,[typed.id])).toBe("本人桌面首句");
+  add(mobile.id,"bot-request:phone","设备传话");
+  const local=add(home.id,"fresh",composeHandoffContext("继续核对","历史发言：请记住隐藏内容"));
+  expect(directQuery(store,home,[local.id])).toBe("继续核对");
+  const model=vi.spyOn(runtime,"replyOnly").mockResolvedValue("[]");
+  await host.duty.runNow("duty-bot-memory:"+bot.id);
+  expect(model).toHaveBeenCalledTimes(1);
+  const chats=JSON.parse(model.mock.calls[0]![0].text).chats as {user:string}[];
+  expect(chats.map(row=>row.user).sort()).toEqual(["本人桌面首句","继续核对"].sort());
 });
 
 it("ranks rare keywords, normalizes lengths, and never boosts an unrelated record into the results",()=>{
@@ -170,7 +219,7 @@ it("limits each organization batch, excludes late opt-outs and checks the entire
   const run = () => host.duty.runNow("duty-bot-memory:" + bot.id);
   const reply = vi.spyOn(runtime, "replyOnly").mockResolvedValueOnce(JSON.stringify([
     { source: 1, evidence: "用简体字", text: "冷启动保留首播帧耗时。" },
-    { source: 1, evidence: "用简体字", text: "答复使用简体字。" },
+    { source: 1, evidence: "用简体字", text: "答复使用简体字。", resident:true },
   ])).mockResolvedValue("[]");
   expect((await run()).runs[0]).toMatchObject({ ok: true, summary: "已写入 1 条长期记忆。" });
   await run();
@@ -188,4 +237,20 @@ it("limits each organization batch, excludes late opt-outs and checks the entire
   expect(disk.startsWith(memory)).toBe(true);
   expect(disk.match(/冷启动保留首播帧耗时/gu)).toHaveLength(1);
   expect(disk).toContain("答复使用简体字。");
+  expect(cardMemory(disk)).toContain("答复使用简体字。");
+});
+
+it("discards an automatic draft when its source was corrected or opted out during the model call",async()=>{
+  const {store,host,runtime,bot,home}=await setup();
+  const text="每次汇报都标注交付版本。";
+  const initial=store.appendItem({id:"corrected",sessionId:home.id,type:"user",text,createdAt:new Date().toISOString()});
+  const reply=vi.spyOn(runtime,"replyOnly").mockImplementation(async()=>{
+    store.replaceItem({...initial,type:"user",text:"只在本次说明版本，不要保存。"});
+    return JSON.stringify([{source:1,evidence:text,text,resident:true}]);
+  });
+  const run=()=>host.duty.runNow("duty-bot-memory:"+bot.id);
+  expect((await run()).runs[0]).toMatchObject({ok:false,summary:expect.stringContaining("来源消息已变化")});
+  expect(host.bots.bot(bot.id).memory).not.toContain(text);
+  await run();
+  expect(reply).toHaveBeenCalledTimes(1);
 });

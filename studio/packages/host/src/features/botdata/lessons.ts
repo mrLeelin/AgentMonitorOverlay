@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { BOT_LESSON_OPEN_LIMIT, type BotLesson, type Id, type Practice } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
@@ -19,34 +19,23 @@ export function lessonKey(line: string): string {
   return prose.replace(/\s+/gu, " ").toLowerCase();
 }
 
-// Only compare opposite constraints with the same subject, threshold and remaining text.
-function constraint(line: string, opposite = false) {
-  const key = lessonKey(line);
-  const comparison = /^(.*?)\s*(<=|>=|<|>|≤|≥)\s*(\d.*)$/u.exec(key);
-  if (comparison) return JSON.stringify(["comparison", comparison[1], /[<≤]/.test(comparison[2]!) !== opposite, comparison[3]]);
-  const rule = /^(.*?)(禁止|不要|不得|不允许|必须|允许|始终)(.+)$/u.exec(key);
-  if (rule) return JSON.stringify(["rule", rule[1], /禁止|不要|不得|不允许/.test(rule[2]!) !== opposite, rule[3]]);
-}
+export const noteRevision=(text:string)=>createHash("sha256").update(text).digest("hex");
 
-export function lessonConflicts(before: string, text: string) {
-  const lines = lessonLines(text);
-  const incoming = new Set(lines.map(line => constraint(line, true)).filter(Boolean));
-  const conflicts: { line: string; source: string }[] = [];
+// A line number is only meaningful together with the original note's revision.
+export function noteRows(before: string) {
+  const rows: { number:number; line:string; source:string }[]=[];
   let source = "旧笔记 · 未记录来源";
-  for (const line of before.split(/\r?\n/u)) {
+  for (const [index,line] of before.split(/\r?\n/u).entries()) {
     if (HEADING.test(line)) source = line.replace(HEADING, "");
-    else if (incoming.has(constraint(line))) conflicts.push({ line, source });
+    else if (line.trim()) rows.push({ number:index+1,line,source });
   }
-  return conflicts;
+  return rows;
 }
 
-export function reviseNote(before: string, text: string, resolution?: string) {
-  const conflicts = lessonConflicts(before, text);
-  if (!conflicts.length) return before;
-  if (resolution === "keep") return before;
-  if (resolution !== "replace") throw new HostError("conflict", "与原规则可能冲突，请核对后选择保留或替换。");
-  const remove = new Set(conflicts.map(c => c.line));
-  return before.split(/(?<=\n)/u).filter(line => !remove.has(line.replace(/\r?\n$/u, ""))).join("");
+export function reviseNote(before: string, replaceLine?:number) {
+  if (replaceLine===undefined) return before;
+  if (!noteRows(before).some(row=>row.number===replaceLine)) throw new HostError("conflict","所选原记录已变化，请刷新后重新选择。");
+  return before.split(/(?<=\n)/u).filter((_,index)=>index+1!==replaceLine).join("");
 }
 
 /** A lesson as note lines: each non-empty line once, its list marker dropped. */

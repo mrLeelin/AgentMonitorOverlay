@@ -4,7 +4,7 @@ import type { PluginOperation, PluginRegistration } from "./sdk.js";
 // Use offsets for local extraction and indices for Bot additions. Only the Host can supply persisted text.
 const match = z.strictObject({
   index: z.number().int().nonnegative(), start: z.number().int().nonnegative(), length: z.number().int().positive().max(3000),
-  kind: z.enum(["decision", "lesson", "progress"]),
+  kind: z.literal("candidate"),
 });
 declare module "./sdk.js" {
   interface PluginOperations {

@@ -5,7 +5,7 @@ import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import { assignmentFingerprint as fingerprint } from "./assignment.js";
 import { readProjectNote } from "../botdata/files.js";
-import { lessonConflicts, lessonKey, lessonLines, practiceKey } from "../botdata/lessons.js";
+import { lessonKey, lessonLines, practiceKey } from "../botdata/lessons.js";
 
 type Input = Record<string, unknown>;
 const conflict = (message: string) => new HostError("conflict", message);
@@ -86,7 +86,6 @@ export class BotPractices {
     if (privateData.test(text) || /[\\/\r\n]|密码|密钥|令牌|token|api[_ -]?key/iu.test(text) ||
       this.store.listWorkspaces().some(p => !p.builtin && p.name && text.toLowerCase().includes(p.name.toLowerCase())))
       throw conflict("请移除项目名称、路径和私有信息。");
-    if (target.rules.some(r => r.enabled && lessonConflicts(r.text, text).length)) throw conflict("与目标项目已有经验冲突，请先核对目标项目。");
     const revision = fingerprint([bot.id, w.id, source.revision, rule.id, destination.id, destination.name, target.revision, text]);
     if (raw.revision !== undefined) {
       if (revision !== raw.revision) throw conflict("来源、目标经验或确认文字已变化，请重新预览。");

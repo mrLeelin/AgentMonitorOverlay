@@ -5,22 +5,24 @@ import type { TopicMemoryEntry } from "@amo-studio/protocol";
 import { z } from "zod";
 import type { ReplyOnlyInput } from "../../runtime/runtime.js";
 import { callPlugin } from "../../plugins/ports.js";
+import { botChatSkill, studioWhoami } from "../../core/bot-chat-skill.js";
 import type { Store } from "../../store/store.js";
 import { clean, type Draft, type Origin } from "../../store/topic-memory.js";
+import { citesRequest } from "../botdata/group-dispatch.js";
 
 export interface Part extends Origin { revision: number; text: string; next: number | null; position: number; failures: number }
 export interface Finding extends Draft { index: number; replaces?: number }
 
-// Without a chosen channel, stay on this machine. Keep the original sentence and its attribution.
+// Without a chosen channel, only the local canvas gets a bounded excerpt and its provenance.
 export function localFindings(store: Store, parts: Part[], signal: AbortSignal): Promise<Finding[]> {
   return callPlugin(store, "memory", "memory.local", () => {
     signal.throwIfAborted();
     return parts.map(part => ({ person: part.source === "user", text: part.text }));
   }).then(matches => matches.map(({ index, start, length, kind }) => {
     const part = parts[index];
-    if (!part || start + length > part.text.length || (part.source !== "user" && kind === "decision")) throw new Error("invalid evidence");
+    if (!part || kind!=="candidate" || start!==0 || length>600 || start+length>part.text.length) throw new Error("invalid evidence");
     const evidence = part.text.slice(start,start + length);
-    return { index, kind, text: evidence.slice(0,400), evidence };
+    return { index, kind, text: evidence, evidence };
   }));
 }
 
@@ -31,7 +33,8 @@ const schema = z.array(z.object({
 
 export async function modelFindings(store: Store, profileId: string, model: string | null, effort: string | null | undefined, parts: Part[], prior: TopicMemoryEntry[], signal: AbortSignal,
   reply: (input: ReplyOnlyInput) => Promise<string>): Promise<Finding[]> {
-  const instructions = await callPlugin(store, "memory", "memory.instructions", () => ({ scope: "topic" }));
+  const instructions = [studioWhoami("专题记忆整理员",{范围:"只整理本批来源",权限:"没有写入本人偏好或确认决定的权限"}),botChatSkill("memory"),
+    await callPlugin(store, "memory", "memory.instructions", () => ({ scope: "topic" }))].join("\n\n");
   signal.throwIfAborted();
   const cwd = await mkdtemp(join(tmpdir(), "amo-topic-memory-"));
   try {
@@ -44,7 +47,7 @@ export async function modelFindings(store: Store, profileId: string, model: stri
     for (const d of parsed) {
       const part = parts[d.index];
       if (!part || !part.text.includes(d.evidence) || !clean(d.text) || (d.replaces && !prior.some(n => n.id === d.replaces))) throw new Error("invalid evidence");
-      if (part.source !== "user" && d.kind === "decision") d.kind = "lesson";
+      if (d.kind==="decision" && (part.source!=="user" || !citesRequest(part.text,d.evidence))) throw new Error("invalid decision source");
     }
     return parsed;
   } finally {

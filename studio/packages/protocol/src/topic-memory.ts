@@ -1,5 +1,5 @@
 /** Topic-scoped evidence. Machine suggestions never change the formal workflow. */
-export type MemoryKind = "decision" | "lesson" | "progress" | "question";
+export type MemoryKind = "decision" | "lesson" | "progress" | "question" | "candidate";
 export interface TopicMemoryEntry {
   id: number;
   kind: MemoryKind;

@@ -6,8 +6,8 @@ import { MemoryPreferencesForm, memoryPreferencesChanged } from "../settings/Top
 import { formatWhen } from "../attach/refs.js";
 import { useAutomationAccess } from "../bots/automationAccess.js";
 
-const kinds = { decision: "决定", lesson: "经验", progress: "进展", question: "待解决" };
-const sources = { manual: "手动记录", user: "用户消息", agent: "会话回复", decision: "任务决策", result: "任务交付", task: "看板", suggestion: "Agent 建议" };
+const kinds = { decision: "决定", lesson: "经验", progress: "进展", question: "待解决", candidate: "待分类" };
+const sources = { manual: "手动记录", user: "用户消息", agent: "会话回复", decision: "任务问答", result: "任务交付", task: "看板", suggestion: "Agent 建议" };
 type Props = {
   link: HostLink;
   topicId: string;
@@ -123,6 +123,7 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
       <label><input type="checkbox" checked={!data.paused} disabled={busy || (!memory && data.paused)} onChange={e => void act({ action: "settings", paused: !e.target.checked })} /> 自动整理本专题新增消息</label>
       {data.paused && <span>暂停期间保留待整理消息。</span>}
       <MemoryPreferencesForm compact link={link} topicId={topicId} profiles={profiles} saved={data} onSave={prefs => setData(prev => prev && { ...prev, ...prefs })} onBusy={setBusy} />
+      {memory && data.profileId && <span>补记时，所选时间内的待分类原文也会交给当前整理模型。</span>}
       {memory && <div className="memory-row">
         <select className="field" aria-label="补记范围" value={days} onChange={e => setDays(Number(e.target.value))}>{[1,7,30].map(n => <option key={n} value={n}>最近 {n} 天</option>)}</select>
         <button className="btn-ghost small" disabled={disabled} onClick={() => void act({ action: "backfill", days })}>补记历史</button>
@@ -135,22 +136,24 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
     </div>}
     {draft && !readOnly && <form className="memory-options" onSubmit={event => {
       event.preventDefault();
+      if (draft.kind==="candidate") return;
       if (draft.id) void act({ action: "edit", id: draft.id, text: draft.text, kind: draft.kind });
       else void act({ action: "add", text: draft.text, kind: draft.kind });
     }}>
       <select className="field" aria-label="记忆分类" value={draft.kind} onChange={e => setDraft({ ...draft, kind: e.target.value as MemoryKind })}>
-        {Object.entries(kinds).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+        {draft.kind==="candidate" && <option disabled value="candidate">请选择分类</option>}
+        {Object.entries(kinds).filter(([key])=>key!=="candidate").map(([key,label]) => <option key={key} value={key}>{label}</option>)}
       </select>
       <textarea className="side-textarea" rows={4} autoFocus maxLength={600} placeholder="写下本专题要记住的事…" aria-label="记忆内容" value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })} />
       <div className="memory-row">
         <span>{draft.text.length} / 600</span>
         <button type="button" className="link-btn" disabled={busy} onClick={() => setDraft(undefined)}>取消</button>
-        <button className="btn-primary small" disabled={busy || !draft.text.trim()}>保存</button>
+        <button className="btn-primary small" disabled={busy || !draft.text.trim() || draft.kind==="candidate"}>保存</button>
       </div>
     </form>}
     <input className="field" type="search" placeholder="搜索记忆或任务名称" aria-label="搜索专题记忆" value={query} onChange={e => { setQuery(e.target.value); setOffset(0); }} />
     <div className="memory-filters">
-      {(["","decision","lesson","progress","question","history"] as const).map(k =>
+      {(["","decision","lesson","progress","question","candidate","history"] as const).map(k =>
         <button key={k} aria-pressed={filter === k} onClick={() => { setFilter(k); setOffset(0); }}>{k === "" ? "全部" : k === "history" ? "历史" : kinds[k]}</button>)}
     </div>
     {filter === "question" && !query && snapshot.issues.length > 0 && <div className="memory-options">
@@ -162,7 +165,7 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
     {data && !draft && !settings && !data.entries.length && (query || !(filter === "question" && snapshot.issues.length)) && <div className="memory-empty">
       <BookOpen size={22} aria-hidden="true" />
       <strong>{query || filter ? "没有匹配的记忆" : "还没有专题记忆"}</strong>
-      {!query && !filter && memory && <><span>在对话里说「记住：…」即可记录决定。新会话会自动读取相关记忆。</span>
+      {!query && !filter && memory && <><span>可手动添加记忆或整理专题中的对话。待分类原文只在本机展示，不进入新会话。</span>
         {!readOnly && !data.pending && <button className="btn-ghost small" onClick={() => setSettings(true)}><History size={14} aria-hidden="true" />选择补记范围</button>}</>}
     </div>}
     {data?.entries.map(n => <article className="memory-note" data-pinned={n.pinned} key={n.id} data-testid="memory-note">
@@ -177,9 +180,11 @@ export function TopicMemoryTab({ link, topicId, profiles, readOnly, onOpenTask, 
       {n.evidence && n.evidence !== n.text && <details><summary>查看依据</summary>{n.evidence}</details>}
       {!readOnly && !draft && <div className="memory-actions">
         {n.current && <>
-        {!n.confirmed && <button disabled={busy} onClick={() => void act({ action: "confirm", id: n.id })}>确认</button>}
-        <button disabled={busy} onClick={() => void act({ action: "pin", id: n.id, pinned: !n.pinned })}>{n.pinned ? "取消置顶" : "置顶"}</button>
-        <button disabled={busy} onClick={() => start(n)}>编辑</button>
+        {n.kind==="candidate" ? <button disabled={busy} onClick={() => start(n)}>分类并确认</button> : <>
+          {!n.confirmed && <button disabled={busy} onClick={() => void act({ action: "confirm", id: n.id })}>确认</button>}
+          <button disabled={busy} onClick={() => void act({ action: "pin", id: n.id, pinned: !n.pinned })}>{n.pinned ? "取消置顶" : "置顶"}</button>
+          <button disabled={busy} onClick={() => start(n)}>编辑</button>
+        </>}
         </>}
         <button disabled={busy} onClick={() => { if (window.confirm(n.current ? "删除这条专题记忆及相同内容的记录？原始对话不会删除。" : "删除这条历史记录？")) void act({ action: "delete", id: n.id }); }}>删除</button>
       </div>}
