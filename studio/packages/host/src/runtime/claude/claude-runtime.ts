@@ -23,7 +23,7 @@ import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, botInstructions } from "../../mcp/i
 import type { AmoTool } from "../../mcp/tool-contract.js";
 import { assertDeliveryTools, DeliveryToolsError, requiredDeliveryTools } from "../delivery-tools.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL, isBotItemTool, isBotPeerTool, PLANE_BOT_FEEDBACK_TOOL } from "../../mcp/names.js";
+import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL, isChatTool, isBotItemTool, isBotPeerTool, PLANE_BOT_FEEDBACK_TOOL } from "../../mcp/names.js";
 import { sameProcessPart, sdkServer, type McpLaunch, type McpSource } from "../mcp-launch.js";
 import { ClaudeAsks, type NativeReview } from "./asks.js";
 import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
@@ -1163,7 +1163,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
           // Claude can ask for approval in plan mode even when an SDK tool is in allowedTools. The Host checks the actual turn and group.
           const amoTool = toolName.startsWith(`mcp__${AMO_MCP_NAME}__`) ? toolName.slice(`mcp__${AMO_MCP_NAME}__`.length) : "";
           // A read-only Bot in plan mode must still be able to use its auto-approved collaboration tools; a read-only 巡视 files its suggestions and moves its items.
-          const collaboration = amoTool === "plan_review" || isBotPeerTool(amoTool) || amoTool === BOT_WORK_ITEM_REASSIGN_TOOL || amoTool === BOT_SUGGEST_TOOL || amoTool === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(amoTool);
+          const collaboration = bot && isChatTool(amoTool) || amoTool === "plan_review" || isBotPeerTool(amoTool) || amoTool === BOT_WORK_ITEM_REASSIGN_TOOL || amoTool === BOT_SUGGEST_TOOL || amoTool === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(amoTool);
           if ((bot && (amoTool === BOT_GROUP_ASK_TOOL || amoTool === PLANE_BOT_FEEDBACK_TOOL)) ||
             (collaboration && live.mcp?.amo && this.options.mcpTools?.(session.id).some((tool) => tool.name === amoTool && tool.autoApprove))) {
             return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });

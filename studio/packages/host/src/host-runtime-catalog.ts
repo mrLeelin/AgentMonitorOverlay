@@ -16,6 +16,7 @@ import { dshUnavailable } from "./runtime/dsh/install.js";
 import { piUnavailable } from "./runtime/pi/pi-runtime.js";
 import { agyUnavailable } from "./runtime/antigravity/antigravity-runtime.js";
 import { amoInstructions, amoToolsFor, botInstructions, isBotCaller } from "./mcp/tools.js";
+import { withToolInventory } from "./mcp/tool-inventory.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "./core/plan-guidance.js";
 import { NO_MODEL_PROCESS } from "./core/role.js";
 import { recordRole, roleCard, roleCardDelivery, roleCardFor } from "./features/guide/role.js";
@@ -91,7 +92,10 @@ export function runtimeCatalog(options: StartHostOptions, store: Store, credenti
           ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
           accounts: claudeAccounts,
           mcp: { launch: (target, native): McpLaunch => service().mcp.launch(target, native), noteStatus: (sessionId, list): void => service().mcp.noteStatus(sessionId, list) },
-          mcpTools: (sessionId): ReturnType<typeof amoToolsFor> => amoToolsFor(service(), { sessionId }),
+          mcpTools: (sessionId): ReturnType<typeof amoToolsFor> => {
+            const current = () => amoToolsFor(service(), { sessionId });
+            return withToolInventory(current(), current);
+          },
           roleInstructions: (sessionId): ReturnType<typeof roleCardDelivery> => roleCardDelivery(service(), sessionId),
           amoInstructions: (): string => amoInstructions(service()),
         });

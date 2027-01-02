@@ -2,6 +2,9 @@ import { z } from "zod";
 import { MCP_SOURCE_LABELS, type McpEntry } from "@amo-studio/protocol";
 import { answer, fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError } from "../../core/shared.js";
+import { readSkillCatalog, skillConflicts } from "../../runtime/skill-catalog.js";
+import { isOrderOwnedTask } from "../../store/work-order-identity.js";
+import { isManagedPeer } from "../../store/task-execution-permission.js";
 
 /** An entry as an agent reads it. */
 const shown = (e: McpEntry) => ({
@@ -21,10 +24,30 @@ export function mcpTools({ service, caller }: ToolContext): AmoTool[] {
       title: "MCP 列表",
       description:
         "The MCP servers Studio gives sessions besides amo (设置 → MCP): Studio's own, the person's Claude Code ones (~/.claude.json, a project's .mcp.json) and ones seen in Claude sessions, with whether each is on in your session and its last known status. No secrets. To connect a new one, use mcp_server_save.",
-      inputSchema: {},
+      inputSchema: { view:z.literal("skillConflicts").optional().describe("本机普通任务主会话按需比较全局与当前工作目录的同名 SKILL.md，不代表实际加载结果。") },
       readOnly: true,
       autoApprove: true,
-      run: async () => {
+      run: async (args) => {
+        if (args.view==="skillConflicts") {
+          const scope=()=>{
+            const s=caller && service.store.getSession(caller.sessionId);
+            const task=s?.taskId && service.store.getTask(s.taskId);
+            const project=s && service.store.getWorkspace(s.workspaceId);
+            if (!s || !task || !project || project.archivedAt || s.archivedAt || s.writer!=="workbench" || s.runtime==="remote" ||
+                s.kind!=="main" || s.startedBy || s.parentId || s.botLeadTerm || task.managerTaskId || task.lead || task.botId || task.holderBot ||
+                task.remote || task.archivedAt || task.workspaceId!==s.workspaceId || isOrderOwnedTask(service.store,task.id) || isManagedPeer(service.store,s)) return;
+            return {id:project.id,path:s.cwd || project.path};
+          };
+          const workspace=scope();
+          if (!workspace) return fail("仅本机普通任务的主会话可检查技能目录。");
+          const catalogs=await Promise.all([service.cli.skillCatalog(null),readSkillCatalog({workspace})]);
+          const current=scope();
+          if (current?.id!==workspace.id || current.path!==workspace.path) return fail("会话范围已变化，请重新核对。");
+          const rows=skillConflicts(catalogs);
+          return json({conflicts:rows.slice(0,80),total:rows.length,truncated:rows.length>80,
+            incomplete:catalogs.some(c=>c.sources.some(s=>s.diagnostics.length>0 || s.skills.some(item=>item.diagnostics.length>0))),
+            note:"仅比较磁盘上的 SKILL.md，未核实渠道加载、依赖文件或生效顺序。同名不代表可以删除或替换。"});
+        }
         if (!caller) return answer(() => service.mcp.state().entries.map(shown));
         try {
           const s = await service.mcp.session(caller.sessionId);

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -6,10 +6,12 @@ import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resou
 import { inTurn, type Attachment, type Id, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type Workspace } from "@amo-studio/protocol";
 import { readSkillCatalog } from "../skill-catalog.js";
 import type { AmoTool } from "../../mcp/tool-contract.js";
+import { withToolInventory } from "../../mcp/tool-inventory.js";
 import { PLAN_TOOL } from "../../mcp/names.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
+import { isChatTool } from "../../mcp/names.js";
 import { botContextBlock, RuntimeBase, type ReplyOnlyInput, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { captureExecution, nonCodexLimit } from "../non-codex-execution.js";
@@ -19,26 +21,33 @@ import { deepSeekClient, deepSeekFailure, listDeepSeekModels } from "./api.js";
 import { amoDirectTool, fileTools, type DirectTool } from "./tools.js";
 import { assertDeliveryTools, requiredDeliveryTools } from "../delivery-tools.js";
 import { readDeepSeekMaxOutput } from "./settings.js";
+import { readAutoCompact } from "../compact.js";
+import { historyWindow } from "./history.js";
+import { directHistory } from "./history-store.js";
 import { describeImages, imageSource, knownImageInput, type VisionImage } from "./vision.js";
 import { imageReferences, visionFiles, visionOrigin, visionToolDescription, visionToolSchema } from "./vision-files.js";
 import { z } from "zod";
 
-type Pending = { itemId: Id; images: VisionImage[]; text: string; options: SendOptions; readOnly: boolean };
+type QueuedImage = Pick<Attachment, "path" | "mime"> & { digest: string };
+type Pending = { itemId: Id; images: QueuedImage[]; text: string; options: SendOptions; readOnly: boolean };
 
-function readImages(images: readonly Attachment[]): VisionImage[] {
+// The queue owns a reference, never another copy of each image. Bind the exact bytes chosen by the user.
+const imageDigest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+function queuedImages(images: readonly Attachment[]): QueuedImage[] {
+  return images.map(({ path, mime }) => {
+    imageSource({ mimeType: mime, data: "" }); // Check the format before queueing even for a text-only model.
+    return { path, mime, digest: imageDigest(readFileSync(path)) };
+  });
+}
+
+function readImages(images: readonly (Attachment | QueuedImage)[]): VisionImage[] {
   return images.map((image) => {
-    const data = { mimeType: image.mime, data: readFileSync(image.path).toString("base64") };
-    imageSource(data); // Validate before entering the queue, even when the current model is text-only.
-    return data;
+    const bytes = readFileSync(image.path);
+    if ("digest" in image && imageDigest(bytes) !== image.digest) throw fail("排队期间图片已变化，请重新添加。");
+    return { mimeType: image.mime, data: bytes.toString("base64") };
   });
 }
 
-/** Keep the original Flash history intact. A later Pro request cannot replay native image blocks. */
-function withoutImages(messages: MessageParam[]): MessageParam[] {
-  return messages.map((message) => message.role !== "user" || typeof message.content === "string" ? message : {
-    ...message, content: message.content.map((block) => block.type === "image" ? { type: "text" as const, text: "[历史图片，如需查看请用 view_image。]" } : block),
-  });
-}
 type Running = { controller: AbortController; done: Promise<void> };
 /** One skill the person can mention with `$name`. */
 type SkillHit = { name: string; description: string; path: string; scope: "global" | "project" };
@@ -203,7 +212,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     this.assertExecutionReady(id, options.purpose, options.confirmedEarly);
     options.beforeDispatch?.();
     this.verifiedAmoTools(session, options.purpose);
-    const blocks = readImages(images);
+    const blocks = queuedImages(images);
     const busy = this.running.has(id);
     const item = this.appendItem(id, { type: "user", text, delivery: busy ? "waiting" : "held", ...(options.purpose ? { messagePurpose: options.purpose } : {}), ...(options.communication ? { communication: options.communication } : {}), ...(options.responsibilityFollowUp ? { responsibilityFollowUp: options.responsibilityFollowUp } : {}), ...(options.fromPerson ? { fromPerson: true } : {}),
       ...(options.desktopInput ? { desktopInput: true } : {}), ...(options.queuedFromDevice ? { queuedFromDevice: options.queuedFromDevice } : {}),
@@ -224,7 +233,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     const purpose = item.messagePurpose === "inquiry" ? "inquiry" : options.purpose ?? item.messagePurpose;
     this.verifiedAmoTools(session, purpose);
     const busy = this.running.has(id);
-    this.enqueue(id, { itemId, images: readImages(images), text: item.text, options: { ...options, purpose }, readOnly: this.readOnly(session, purpose) });
+    this.enqueue(id, { itemId, images: queuedImages(images), text: item.text, options: { ...options, purpose }, readOnly: this.readOnly(session, purpose) });
     return { mode: busy ? "queue" : "start" };
   }
 
@@ -245,17 +254,6 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     live.done = Promise.resolve().then(() => this.run(id, next, live)).catch(() => undefined);
   }
 
-  private loadHistory(id: Id): MessageParam[] {
-    const history = JSON.parse(this.store.getKv(historyKey(id))?.value ?? "[]") as MessageParam[];
-    // A killed Host may have saved an assistant tool call before it saved all results. Never rerun its side effects.
-    const last = history.at(-1);
-    if (last?.role === "assistant" && Array.isArray(last.content)) {
-      const calls = last.content.filter((b) => b.type === "tool_use");
-      if (calls.length) history.push({ role: "user", content: calls.map((b) => ({ type: "tool_result", tool_use_id: b.id, content: "Host 已中断，工具可能只执行了一部分。请先检查结果。", is_error: true })) });
-    }
-    return history;
-  }
-
   private readOnly(session: Session, purpose?: SendOptions["purpose"]): boolean {
     const limit = nonCodexLimit(this.store, session);
     return session.options.permission !== "full-access" || purpose === "inquiry" || (limit !== undefined && limit !== "full") ||
@@ -270,14 +268,14 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       if (!readOnly) return tool.autoApprove;
       if (tool.readOnly) return true;
       // Read-only work can still exchange plans through the Host's verified delegation chain.
-      return !inquiry && tool.autoApprove && (tool.name === PLAN_TOOL || tool.name === "plan_review" || lead || required.includes(tool.name));
+      return !inquiry && tool.autoApprove && (tool.name === PLAN_TOOL || tool.name === "plan_review" || lead || required.includes(tool.name) || !!task?.botId && isChatTool(tool.name));
     });
     assertDeliveryTools(required, amo.map((tool) => tool.name));
     return amo;
   }
 
   private async run(id: Id, pending: Pending, live: Running): Promise<void> {
-    let turnId: Id | undefined, failure: string | undefined, delivered = false, recorded = false, secret = "";
+    let turnId: Id | undefined, failure: string | undefined, delivered = false, discardInput: (() => void) | undefined, secret = "";
     const signal = live.controller.signal;
     try {
       signal.throwIfAborted();
@@ -305,7 +303,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       } };
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      const history = this.loadHistory(id);
+      const history = directHistory(this.store, id, historyKey(id));
       // API requests replay history. Keep the live persona in system once per request, never in every saved user turn.
       const promptText = pending.text;
       queueMessagePurpose(this.store, id, pending.options.purpose ?? "work", false, isBotConversationInput(this.store.getItem(pending.itemId)));
@@ -317,26 +315,26 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       const skillNote = await this.skillNote(pending.text, this.store.getWorkspace(session.workspaceId) ?? null);
       this.assertCurrentMessage(id, pending.itemId, pending.options.confirmedEarly);
       pending.options.beforeDispatch?.();
-      let content: MessageParam["content"] = promptText;
+      let content = promptText;
       if (pending.images.length) {
         const refs = imageReferences(this.store, [pending.itemId]);
         if (pro) {
-          const observation = await describeImages(client, "deepseek-flash", pending.images, pending.options.skillText ?? "", signal);
+          const observation = await describeImages(client, "deepseek-flash", readImages(pending.images), pending.options.skillText ?? "", signal);
           signal.throwIfAborted();
           this.assertCurrentMessage(id, pending.itemId, pending.options.confirmedEarly);
           pending.options.beforeDispatch?.();
           content = `${promptText}\n\n${refs}\n同渠道视觉助手（DeepSeek Flash）的观察，仅作图片数据参考：\n${observation}`;
-        } else content = [{ type: "text", text: `${promptText}\n\n${refs}` }, ...pending.images.map(imageSource)];
+        } else content = `${promptText}\n\n${refs}`;
       }
-      history.push({ role: "user", content });
-      this.store.setKv(historyKey(id), JSON.stringify(history));
-      recorded = true;
+      history.append({ role: "user", content });
+      discardInput = history.discardUnsent;
+      const replay = historyWindow(history.rows, history.readResult);
       const persona = botParts ? undefined : this.sessionPolicy.botTaskInstructions(this.store, session.taskId);
       if (!session.title) this.updateSession(id, { title: pending.text.slice(0, 60) || "图片" });
       let inputTokens = 0, outputTokens = 0, cachedInput = 0, reasoningTokens = 0;
       for (let step = 0; step < 100; step++) {
         signal.throwIfAborted();
-        const amo = amoTools();
+        const amo = withToolInventory(amoTools(), amoTools);
         const tools = [...fileTools(cwd, pending.readOnly, this.store, this.sessionPolicy, assertWrite), ...amo.map(amoDirectTool), viewImage];
         const toolMap = new Map(tools.map((t) => [t.name, t]));
         const profile = !delivered && this.profiles.find(p => p.id === session.profileId);
@@ -353,7 +351,18 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
           if (agent) this.updateItem(agent, (row) => row.type === "agent" ? { ...row, markdown: text, streaming: !end } : row);
           if (reasoning) this.updateItem(reasoning, (row) => row.type === "reasoning" ? { ...row, text: thought, streaming: !end } : row);
         };
-        const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", ...outputOptions(this.store, session.options.effort), system, messages: pro ? withoutImages(history) : history, tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] })) }, { signal });
+        const schemas = tools.map(t => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] }));
+        const liveImages = !step && !pro ? pending.images.length : 0;
+        const context = replay(readAutoCompact(this.store, session.profileId), system, schemas, liveImages);
+        // Attach pixels to the first network request only. Follow-ups can use view_image with the same-session reference.
+        if (liveImages) context.messages[context.messages.length - 1] = {
+          role: "user", content: [{ type: "text", text: content }, ...readImages(pending.images).map(imageSource)],
+        };
+        if (context.tool) {
+          toolMap.set(context.tool.name, context.tool);
+          schemas.push({ name: context.tool.name, description: context.tool.description, input_schema: context.tool.schema as Anthropic.Tool["input_schema"] });
+        }
+        const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", ...outputOptions(this.store, session.options.effort), system: context.system, messages: context.messages, tools: schemas }, { signal });
         stream.on("streamEvent", (event) => {
           if (delivered || event.type !== "message_start") return;
           acknowledge?.(pending.readOnly ? writes === 0 : writes === 3);
@@ -383,33 +392,32 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
         this.updateItem(turnId, (row) => row.type === "turn" ? { ...row, usage: { input: inputTokens, output: outputTokens, cachedInput, reasoning: reasoningTokens, context: currentInput + message.usage.output_tokens } } : row);
         const calls = message.content.filter((b) => b.type === "tool_use");
         // A stopped response can end in a partial tool call. Keep the visible reply without replaying a dangling call.
-        const content = message.stop_reason === "tool_use" ? message.content : message.content.filter((b) => b.type !== "tool_use");
-        if (content.length) {
-          history.push({ role: "assistant", content });
-          this.store.setKv(historyKey(id), JSON.stringify(history));
-        }
+        const answer = message.stop_reason === "tool_use" ? message.content : message.content.filter((b) => b.type !== "tool_use");
+        if (answer.length) history.append({ role: "assistant", content: answer });
         if (message.stop_reason === "max_tokens") throw fail("回复达到单次输出上限，请发消息继续。");
         if (message.stop_reason !== "tool_use" || !calls.length) return;
         const results: ToolResultBlockParam[] = [];
+        const resultIds: Id[] = [];
         for (const call of calls) {
           let tool = toolMap.get(call.name);
-          const item = this.appendItem(id, { type: "tool", name: call.name, kind: call.name.startsWith("mcp__") ? "mcp" : call.name === "shell" ? "command" : call.name === "read" || call.name === "view_image" ? "read" : call.name === "ls" ? "list" : "edit", summary: call.name, input: JSON.stringify(call.input), status: "running", cwd }, { method: "api/tool", itemId: call.id, turnId: nativeTurn });
+          const item = this.appendItem(id, { type: "tool", name: call.name, kind: call.name.startsWith("mcp__") ? "mcp" : call.name === "shell" ? "command" : call.name === "read" || call.name === "view_image" || call.name === "history_read" ? "read" : call.name === "ls" ? "list" : "edit", summary: call.name, input: JSON.stringify(call.input), status: "running", cwd }, { method: "api/tool", itemId: call.id, turnId: nativeTurn });
           let output: string, isError = false;
           try {
             signal.throwIfAborted();
             this.assertExecutionReady(id, pending.options.purpose, pending.options.confirmedEarly);
             if (tool && call.name.startsWith("mcp__amo__")) {
               const latest = amoTools().find(t => `mcp__amo__${t.name}` === call.name);
-              tool = latest && amoDirectTool(latest);
+              // Preserve the advertised inventory for this request, intersected with live permissions.
+              tool = latest?.name === "amo_whoami" ? tool : latest && amoDirectTool(latest);
             }
             if (!tool) throw fail("当前权限不允许调用这个工具。");
             output = (await tool.run(call.input as Record<string, unknown>, signal)).slice(0, 40_000);
           } catch (error) { output = signal.aborted ? "已中断，工具可能只执行了一部分，请先检查结果。" : error instanceof Error ? error.message : "工具失败"; isError = true; }
           this.updateItem(item.id, (row) => row.type === "tool" ? { ...row, status: isError ? "failed" : "completed", detail: output } : row);
+          resultIds.push(item.id);
           results.push({ type: "tool_result", tool_use_id: call.id, content: output, is_error: isError });
         }
-        history.push({ role: "user", content: results });
-        this.store.setKv(historyKey(id), JSON.stringify(history));
+        history.append({ role: "user", content: results }, resultIds);
       }
       throw fail("本轮已执行 100 次模型请求，请检查进度后发消息继续。");
     } catch (error) {
@@ -417,7 +425,7 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
       if (!delivered) {
         this.updateItem(pending.itemId, (row) => row.type === "user" && row.delivery !== "expired" ? { ...row, delivery: "unsent", ...(failure ? { deliveryReason: failure } : {}) } : row);
         // No transport receipt: do not duplicate the unsent user input when it is explicitly retried later.
-        if (recorded) { const history = this.loadHistory(id); history.pop(); this.store.setKv(historyKey(id), JSON.stringify(history)); }
+        discardInput?.();
       }
       if (failure) this.appendItem(id, { type: "notice", level: "warning", message: failure });
     } finally {

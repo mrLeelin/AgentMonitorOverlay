@@ -7,6 +7,7 @@ import { MCP_SESSION_HEADER, McpIdentities, type McpDiscovery } from "./identity
 import { AMO_MCP_NAME, botInstructions, amoInstructions, amoToolsFor, isBotCaller, leadCatalog, type McpCaller } from "./tools.js";
 import { PROMPTED_WRITE_TOOLS } from "./names.js";
 import { recordRole, roleCard } from "../features/guide/role.js";
+import { withToolInventory } from "./tool-inventory.js";
 
 // AMO MCP over Streamable HTTP, stateless (one server per request), served by the Host at /mcp. Codex sessions reach
 // it with a token that opens /mcp only, plus a per-thread header naming the session; Claude sessions get the same
@@ -23,7 +24,7 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   const tools = amoToolsFor(service, caller, botOnly, discovery).filter(t=>!dsh || !prompted.has(t.name) || (lead && t.autoApprove));
   const instructions = botOnly || isBotCaller(service, caller) ? botInstructions(service.hasTeamPlatform,tools) : dsh && caller ? dshInstructions(service, caller.sessionId, connecting) : amoInstructions(service);
   const server = new McpServer({ name: AMO_MCP_NAME, version: "0.5.0" }, { instructions });
-  for (const t of tools) {
+  for (const t of withToolInventory(tools)) {
     const annotations = { readOnlyHint: t.readOnly, destructiveHint: t.name === "task_archive" || t.name === "topic_archive", openWorldHint: t.name === "view_image" || t.name === "gorilla_people_find" || t.name === "gorilla_dm_send" || t.name === "gorilla_group_members" || t.name === "gorilla_group_send" || t.name === "gorilla_group_watch" || t.name.startsWith("team_task_") };
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>, extra) => timeSync(`MCP ${t.name}`, () => t.run(args, extra.signal)));
   }

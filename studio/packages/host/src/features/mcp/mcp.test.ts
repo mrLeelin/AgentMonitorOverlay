@@ -10,6 +10,8 @@ import { StaticCredentialReader } from "../../runtime/credentials.js";
 import { codexServerSpec } from "../../runtime/profiles.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { amoToolsFor } from "../../mcp/tools.js";
+import { readSkillCatalog } from "../../runtime/skill-catalog.js";
 import { expandVars, projectServers, userServers } from "./local.js";
 
 const PROFILES: ModelProfile[] = [{ id: "p-ds", label: "DS", runtime: "codex", provider: "amo-ds", model: "ds-model" }];
@@ -75,6 +77,33 @@ describe("the person's Claude Code config", () => {
 });
 
 describe("MCP 设置", () => {
+  it("checks only the current checkout and isolated catalog, without exporting paths, contents or inferred load order", async () => {
+    const ws=store.addWorkspace({name:"Alpha",path:project});
+    const task=store.createTask({workspaceId:ws.id,title:"检查技能"});
+    const session=store.createSession({taskId:task.id,topicId:null,parentId:null,kind:"main",runtime:"codex",profileId:"p-ds",
+      workspaceId:ws.id,title:"检查",status:"idle",runtimeRef:null,writer:"workbench"});
+    const home=join(root,"isolated"), cwd=join(root,"checkout");
+    store.updateSession(session.id,{cwd});
+    for (const [dir,name,body] of [[home,"same","A"],[cwd,"same","A"],[home,"review","B"],[cwd,"review","C"],[project,"review","D"]] as const) {
+      const path=join(dir,".agents","skills",name);
+      mkdirSync(path,{recursive:true});
+      writeFileSync(join(path,"SKILL.md"),"---\nname: "+name+"\ndescription: 私有资料\n---\n"+body);
+    }
+    const scan=vi.spyOn(service.cli,"skillCatalog").mockImplementation(()=>readSkillCatalog({home,env:{}}));
+    const list=amoToolsFor(service,{sessionId:session.id}).find(t=>t.name==="mcp_server_list")!;
+    const read=()=>list.run({view:"skillConflicts"});
+    const reply=await read();
+    const data=JSON.parse(reply.content[0]!.text);
+    expect(data.conflicts).toEqual([
+      {name:"review",copies:2,sources:["global/agents","project/agents"],comparison:"different"},
+      {name:"same",copies:2,sources:["global/agents","project/agents"],comparison:"identical"},
+    ]);
+    expect(reply.content[0]!.text).not.toMatch(/私有资料|isolated|checkout|digest/);
+    store.archiveSubtree(session.id);
+    expect((await read()).isError).toBe(true);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a retired local relay off without changing overrides, other endpoints, or local files", () => {
     const set = (url: string) => {
       const content = JSON.stringify({ mcpServers: { figmaMcpRelay: { type: "http", url }, other: { type: "http", url } } });

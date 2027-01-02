@@ -9,6 +9,8 @@ import { Store } from "../../store/store.js";
 import { saveTaskExecutionSetting } from "../../store/execution-policy.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { ClaudeRuntime } from "../../host-runtimes.js";
+import { HostService } from "../../service.js";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { writeClaudeLogin } from "./claude-login.js";
 import { ClaudeAccounts } from "./accounts.js";
 
@@ -80,6 +82,27 @@ afterAll(async () => {
 });
 
 describe("ClaudeRuntime", () => {
+  it("keeps the first personal message and response together when a native Goal read overlaps startup", async () => {
+    const isolated: ClaudeRuntime = new ClaudeRuntime({
+      store, profiles: PROFILES, providers: { mock: mockClaudeProvider(mock.baseUrl) },
+      credentials: new StaticCredentialReader({ mock: "mock-key" }), claudeHome, mcpTools: sessionId => amoToolsFor(host, { sessionId }),
+    });
+    const host: HostService = new HostService(store, isolated, PROFILES, { commonDir: join(root, "private") });
+    try {
+      const bot = host.bots.save({ name: "Test", purpose: "布局", memory: "", profileId: "claude-mock", enabled: true, workspaceId: workspace.id });
+      const s = await host.bots.home(bot.id);
+      const body = "我想看看宽屏的方案。";
+      const reading = isolated.getGoal(s.id);
+      await host.sessions.sendMessage(s.id, body, [], [], { fromPerson: true, desktopInput: true });
+      await reading;
+      await until(() => status(s.id) === "idle" && agentTexts(s.id).some(text => text.includes(body)), "first answer", 15_000);
+      const turns = items(s.id).filter(i => i.type === "turn");
+      expect(turns).toHaveLength(1);
+      expect(items(s.id).find(i => i.type === "user")?.raw?.turnId).toBe(turns[0]!.turnId);
+      expect(items(s.id).find(i => i.type === "agent")?.raw?.turnId).toBe(turns[0]!.turnId);
+    } finally { await host.stopWorkflows(); await isolated.closeAll(); }
+  }, 30_000);
+
   it("keeps the latest Bot reminder once per confirmed CLI context", async () => {
     const isolated = startRuntime();
     try {
