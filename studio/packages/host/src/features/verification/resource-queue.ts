@@ -6,6 +6,7 @@ import type { FeatureHost, HostCore } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { taskOwnership } from "../../store/task-ownership.js";
+import { taskResults } from "../../store/task-results.js";
 import { resourceCaller } from "./resource-caller.js";
 import { editorResourceId, recordEditorUsage, type EditorUsage, type WaitReason, type WaitBreakdown } from "./editor-usage.js";
 import { ResourceReceipts } from "./resource-receipts.js";
@@ -22,13 +23,13 @@ export interface QueueHost extends Pick<HostCore, "store" | "observe" | "publish
 }
 
 /** Keep services on the Studio side. Resolve the current inbox and result at the point of use. */
-export function queueHost(host: FeatureHost<"sessions" | "orchestration">): QueueHost {
+export function queueHost(host: FeatureHost<"sessions">): QueueHost {
   return Object.freeze<QueueHost>({
     store: host.store,
     observe: listener => host.observe(listener),
     publish: event => host.publish(event),
     log: line => host.log(line),
-    latestResult: taskId => host.orchestration.results(taskId).at(-1),
+    latestResult: taskId => taskResults(host.store, taskId).at(-1),
     isPaused: id => host.sessions.inbox.isPaused(id),
     remindCurrentTurn: (item, turnId) => host.sessions.inbox.remindCurrentTurn(item, turnId),
     expire: id => host.sessions.inbox.expire(id, "资源排队已结束。"),

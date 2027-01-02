@@ -97,18 +97,102 @@ it("does not reopen stale, active, tested, reported or already configured delive
 it("skips recent non-fixture receipts before applying the authorized three-commit limit", () => {
   const db = new DatabaseSync(":memory:");
   try {
-    db.exec("CREATE TABLE plane_bot_jobs(id,root_task_id,approved_plan_hash,sent_result_id,viewer_id,workspace_id,planned_project_path,start_branch); CREATE TABLE kv(key PRIMARY KEY,value)");
+    db.exec("CREATE TABLE plane_bot_jobs(id,root_task_id,approved_plan_hash,sent_result_id,viewer_id,workspace_id,planned_project_path,start_branch,item_data); CREATE TABLE kv(key PRIMARY KEY,value)");
     for (let i = 0; i < 17; i++) {
       const scope = { taskId: "task" + i, id: "job" + i, planHash: "plan", path: "repo", workspaceId: "work" };
-      db.prepare("INSERT INTO plane_bot_jobs VALUES(?,?,?,?,?,?,?,?)").run(scope.id, scope.taskId, scope.planHash, "sent", i === 4 ? "other" : "owner", "work", "repo", "main");
+      db.prepare("INSERT INTO plane_bot_jobs VALUES(?,?,?,?,?,?,?,?,NULL)").run(scope.id, scope.taskId, scope.planHash, "sent", i === 4 ? "other" : "owner", "work", "repo", "main");
       db.prepare("INSERT INTO kv VALUES(?,?)").run("plane-bot.original-review:" + scope.taskId, JSON.stringify({
-        scope, resultId: "sent", branch: "main", state: "integrated", commit: String(i).padStart(40, "0"), fixtures: i < 5 ? ["Tests"] : [],
+        scope, resultId: "sent", branch: "main", state: i < 5 ? "integrated" : "ready", commit: String(i).padStart(40, "0"),
+        fixtures: i % 2 === 0 || i < 5 ? ["Tests"] : [], deliveryPaths: ["Assets/Main.cs"],
       }));
     }
     const store = { db, getKv: (key: string) => db.prepare("SELECT value FROM kv WHERE key=?").get(key) };
     const reviews = new PlaneOriginalReviews({ store, orchestration: { results: () => [] } } as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
     const history = reviews.fixtureHistory({ workspaceId: "work", taskId: "root", id: "new", path: "repo", base: "base", planHash: "new" }, "owner", "main");
     expect(history.map(r => r.commit)).toEqual([3, 2, 1].map(n => String(n).padStart(40, "0")));
+  } finally { db.close(); }
+});
+
+it("only includes a pushed fixture with the matching accepted tree and published verification", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE plane_bot_jobs(id,root_task_id,approved_plan_hash,sent_result_id,viewer_id,workspace_id,planned_project_path,start_branch,item_data); CREATE TABLE kv(key PRIMARY KEY,value)");
+    const scope = { workspaceId: "work", taskId: "root", id: "old", path: "repo", base: "base", planHash: "approved" };
+    const title = "打开背包", commit = "e".repeat(40), file = "Assets/Tests/AmoEditMode/OrderTests.cs", method = "BagTests.Open";
+    const review = { scope, state: "ready", resultId: "sent", branch: "main", fixtures: ["Assets/Tests"], commit, deliveryPaths: [file] };
+    const tree = { baseCommit: "base", cwd: "worker", changeDigest: "digest", changedPaths: [file], workspaceId: "work" };
+    const sent = { id: "sent", taskId: "root", state: "accepted", unityTestSource: file, unityEditModeTest: { file, method }, worktrees: [tree], planePlanHash: "approved" };
+    db.prepare("INSERT INTO plane_bot_jobs VALUES(?,?,?,?,?,?,?,?,?)").run("old", "root", "approved", "sent", "owner", "work", "repo", "main", JSON.stringify({ title }));
+    const put = db.prepare("INSERT OR REPLACE INTO kv VALUES(?,?)");
+    put.run("plane-bot.original-review:root", JSON.stringify(review));
+    const store = { db, getKv: (key: string) => db.prepare("SELECT value FROM kv WHERE key=?").get(key) };
+    const reviews = new PlaneOriginalReviews({ store, orchestration: { results: () => [sent] } } as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+    const delivered = vi.fn(() => true);
+    const references = () => reviews.fixtureHistory({ ...scope, taskId: "current", id: "new" }, "owner", "main", delivered);
+    expect(references()).toEqual([]);
+    put.run("plane-delivery-push:old:sent", "other");
+    expect(references()).toEqual([]);
+    put.run("plane-delivery-push:old:sent", tree.cwd);
+    expect(references()).toEqual([{ commit, file, method, title, editMode: true }]);
+    expect(delivered).toHaveBeenCalledWith("old", sent, commit);
+    delivered.mockReturnValueOnce(false);
+    expect(references()).toEqual([]);
+    for (const change of [{ state: "submitted" }, { planePlanHash: "other" }, { worktrees: [{ ...tree, baseCommit: "stale" }] },
+      { worktrees: [{ ...tree, workspaceId: "other" }] }, { worktrees: [{ ...tree, changedPaths: [] }] }]) {
+      const saved = { ...sent };
+      Object.assign(sent, change);
+      expect(references()).toEqual([]);
+      Object.assign(sent, saved);
+    }
+  } finally { db.close(); }
+});
+
+it("can reuse a published fixture-only result pinned for the accepted plan without inventing a business push", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE plane_bot_jobs(id,root_task_id,approved_plan_hash,sent_result_id,viewer_id,workspace_id,planned_project_path,start_branch,item_data); CREATE TABLE kv(key PRIMARY KEY,value)");
+    const scope = { workspaceId: "work", taskId: "root", id: "old", path: "repo", base: "a".repeat(40), planHash: "approved" };
+    const title = "查看物品信息", commit = "e".repeat(40), dir = "Game/Assets/Client/Tests";
+    const file = dir + "/AmoEditMode/OrderTests.cs", method = "BagTests.Open", key = "plane-bot.original-review:root";
+    const review = { scope, state: "ready", resultId: "sent", branch: "main", fixtures: [dir], commit, target: "b".repeat(40), deliveryPaths: [file] };
+    const tree = { baseCommit: scope.base, cwd: "worker", changeDigest: "digest", changedPaths: [file] };
+    const sent = { id: "sent", taskId: "root", state: "accepted", unityTestSource: file, planeBotVerification: { documentId: "doc" },
+      unityEditModeTest: { file: file.slice("Game/".length), method }, worktrees: [tree], planePlanHash: scope.planHash };
+    db.prepare("INSERT INTO plane_bot_jobs VALUES(?,?,?,?,?,?,?,?,?)").run("old", "root", "approved", "sent", "owner", "work", "repo", "main", JSON.stringify({ title }));
+    const put = db.prepare("INSERT OR REPLACE INTO kv VALUES(?,?)");
+    const store = { db, getKv: (key: string) => db.prepare("SELECT value FROM kv WHERE key=?").get(key) };
+    let result = sent;
+    const reviews = new PlaneOriginalReviews({ store, orchestration: { results: () => [result] } } as unknown as ConstructorParameters<typeof PlaneOriginalReviews>[0], () => {});
+    const current = { ...scope, taskId: "current", id: "new" };
+    const delivered = vi.fn(() => true);
+    const refs = (reviewChanges = {}, resultChanges = {}) => {
+      put.run(key, JSON.stringify({ ...review, ...reviewChanges }));
+      result = { ...sent, ...resultChanges };
+      return reviews.fixtureHistory(current, "owner", "main", delivered);
+    };
+    expect(refs()).toEqual([{ commit, file, method, title, editMode: true, frozenRef: expect.stringMatching(/^refs\/amo\/plane-review\/old\/[a-f0-9]{64}$/) }]);
+    expect(delivered).toHaveBeenCalledWith("old", sent, commit);
+    expect(store.getKv("plane-delivery-push:old:sent")).toBeUndefined();
+    for (const change of [{ id: "old", taskId: "root" }, { path: "different" }, { workspaceId: "other" }])
+      expect(reviews.fixtureHistory({ ...current, ...change }, "owner", "main", delivered)).toEqual([]);
+    expect(reviews.fixtureHistory(current, "other", "main", delivered)).toEqual([]);
+    expect(reviews.fixtureHistory(current, "owner", "other", delivered)).toEqual([]);
+    expect(reviews.fixtureHistory(current, "owner", "main")).toEqual([]);
+    delivered.mockReturnValueOnce(false);
+    expect(refs()).toEqual([]);
+    for (const change of [{ target: undefined }, { target: commit }, { resultId: "other" }, { deliveryPaths: [file, "Assets/UI.cs"] },
+      { fixtures: ["Other"] }, { state: "stale" }, { integration: "pending" }, { scope: { ...scope, planHash: "old" } }])
+      expect(refs(change)).toEqual([]);
+    for (const change of [{ planeBotVerification: {} }, { withdrawn: true }, { reopened: true }, { manuallyCompletedAt: 1 },
+      { state: "submitted" }, { planePlanHash: "old" }, { unityEditModeTest: undefined }, { unityEditModeTest: { file: "Other.cs", method } },
+      { worktrees: [tree, tree] }, { worktrees: [{ ...tree, workspaceId: "other" }] }, { worktrees: [{ ...tree, changedPaths: [file, "Assets/UI.cs"] }] }])
+      expect(refs({}, change)).toEqual([]);
+    const play = dir + "/Play.cs", playEntry = { unityTestSource: play, unityEditModeTest: undefined, unityPlayModeTest: "Play.Open" };
+    const withPlay = (changedPaths: string[]) => refs({ deliveryPaths: changedPaths }, { ...playEntry, worktrees: [{ ...tree, changedPaths }] });
+    expect(withPlay([play, play + ".meta", dir + ".meta"])).toMatchObject([{ file: play, method: "Play.Open" }]);
+    for (const business of ["Assets/UI.cs", dir + "/../UI.cs", dir + "Other/UI.cs"]) expect(withPlay([play, business])).toEqual([]);
+    put.run("plane-delivery-push:old:sent", "other");
+    expect(refs()).toEqual([]);
   } finally { db.close(); }
 });
 

@@ -7,6 +7,7 @@ import { unitySnapshotInputs } from "../unity/project.js";
 import { testTreeSnapshot } from "../checkout/snapshot.js";
 import { unityEditorPresent } from "../checkout/occupancy.js";
 import { reviewBranch, reviewGit, reviewRef } from "../repository/review-repository.js";
+import { editModeAssembly } from "../verification/editor-test.js";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
 import { unityFixturePlan } from "./unity-fixtures.js";
 import { checkManualPlayMode, fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewOrigin, switchReview, integrationCommit, unchangedConflictPaths } from "./plane-original-review-git.js";
@@ -734,6 +735,63 @@ it.each([false, true])("checks the complete test folder before pinning, includin
   expect(reviewRef(repo, pin)).toBe(candidate);
 }, 60_000);
 
+it.each([false, true])("rejects named dependencies on a stripped order EditMode assembly (merged: %s)", async merged => {
+  const { repo, worker, record, write, git } = fixture();
+  const dir = "Game/Assets/QA", file = dir + "/AmoEditMode/Probe.cs", name = editModeAssembly(file);
+  for (const folder of ["Game/Packages", "Game/ProjectSettings", "Game/Assets", ".amo"]) mkdirSync(join(repo, folder), { recursive: true });
+  write("Game/Packages/manifest.json", "{}");
+  write("Game/ProjectSettings/ProjectVersion.txt", "version");
+  write("Game/Assets/Core.asmdef", JSON.stringify({ name: "Core", rootNamespace: name, references: [name + ".Other"] }));
+  git("add", "--", "Game");
+  const baseCommit = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir] }));
+  const upstream = "Game/Assets/Runtime/Shared.asmref";
+  mkdirSync(join(repo, "Game/Assets/Runtime"));
+  const target = merged ? record(upstream, '\uFEFF{"reference":"' + name.replace("Amo.", "\\u0041mo.") + '"}') : baseCommit;
+  reviewGit(worker, ["checkout", "--detach", baseCommit]);
+  mkdirSync(join(worker, dir, "AmoEditMode"), { recursive: true });
+  writeFileSync(join(worker, file), "public class Probe { [Test] public void Open() {} }");
+  const changedPaths = ["asset.bin", "release.md", file];
+  const freeze = () => prepareReviewCommit(repo, { taskId: "t", sessionId: "s", cwd: worker, baseCommit, changedPaths },
+    target, "refs/amo/test/independent", () => {}, [dir], false, undefined, { file });
+  const candidate = await freeze();
+  const definition = dir + "/AmoEditMode/" + name + ".asmdef";
+  expect(JSON.parse(git("show", candidate + ":" + definition)).name).toBe(name);
+  if (!merged) {
+    const row = { commit: candidate, method: "Probe.Open", file, editMode: true as const, title: "打开背包" };
+    const plan = await unityFixturePlan(repo, baseCommit, target, undefined, [{ ...row, frozenRef: "refs/amo/test/independent" }], "editmode");
+    expect(plan).toMatchObject({ assemblies: [], sources: [], recommendations: [{ commit: candidate, file, method: row.method, mode: "editmode", name, title: row.title, recorded: true }] });
+    expect((await unityFixturePlan(repo, baseCommit, target, undefined, [{ ...row, frozenRef: "refs/heads/dev" }])).recommendations).toEqual([]);
+    expect((await unityFixturePlan(repo, baseCommit, target, undefined, [{ ...row, method: "Probe.Other" }])).recommendations).toEqual([]);
+  }
+  if (merged) {
+    expect(() => integrationCommit(repo, target, candidate)).toThrow(/测试程序集.*Shared\.asmref/);
+  } else {
+    const business = integrationCommit(repo, target, candidate);
+    expect(git("ls-tree", "-r", "--name-only", business, "--", dir, dir + ".meta")).toBe("");
+    expect(git("show", business + ":Game/Assets/Core.asmdef")).toContain(name + ".Other");
+    const core = "Game/Assets/Core.asmdef";
+    changedPaths.push(core);
+    writeFileSync(join(worker, core), JSON.stringify({ name: "Core", references: ["Shared", name] }, null, 2));
+    const polluted = await freeze();
+    writeFileSync(join(worker, core), JSON.stringify({ name: "Core", references: [] }));
+    expect(() => integrationCommit(repo, target, polluted)).toThrow(/测试程序集.*Core\.asmdef/);
+  }
+  expect(git("rev-parse", "HEAD")).toBe(target);
+}, 30_000);
+
+it("retains named references to a tracked assembly restored from the target", () => {
+  const { repo, git, record } = fixture();
+  const dir = "Assets/QA", name = editModeAssembly(dir + "/AmoEditMode/Old.cs");
+  const file = dir + "/AmoEditMode/" + name + ".asmdef";
+  mkdirSync(join(repo, dir, "AmoEditMode"), { recursive: true });
+  record(file, JSON.stringify({ name }));
+  const target = record("Assets/Kept.asmref", JSON.stringify({ reference: name }));
+  git("rm", "--", file);
+  const candidate = record("release.md", "new");
+  const business = integrationCommit(repo, target, candidate, [dir]);
+  expect(git("diff", "--name-only", target, business)).toBe("release.md");
+});
+
 it("uses the target's fixture list, keeps unrelated Tests and detects production links to an omitted asset", async () => {
   const { repo, worker, git, record } = fixture();
   const dir = "Assets/ReviewOnly", test = dir + "/Case.cs";
@@ -1023,13 +1081,12 @@ it("ranks two attributed fixture entries across three authorized commits without
     return { commit: freeze(name), file, method: "Client.Probe." + name };
   };
   const other = entry("Other"), first = entry("ShowPanel"), second = entry("ClosePanel"), excluded = entry("ShowPanelAgain");
-  const plan = await unityFixturePlan(repo, base, base, empty, [other, first, second, excluded], "ShowPanel ClosePanel Again");
-  expect(plan.recommendations).toEqual([first, second].map(row => ({ ...row, assembly: folder + "/Panel.asmdef", name: "Panel.Tests", source: "history" })));
-  expect(plan).toMatchObject({ partial: true });
-  const current = await unityFixturePlan(repo, base, base, first.commit, [first, second], "Panel");
+  const plan = await unityFixturePlan(repo, base, base, empty, [other, first, second, excluded], "playmode");
+  expect(plan.recommendations).toEqual([other, first].map(row => ({ ...row, assembly: folder + "/Panel.asmdef", name: "Panel.Tests", source: "history", mode: "playmode", recorded: true })));
+  expect(plan).toMatchObject({ partial: true, alternatives: [{ ...second, mode: "playmode" }] });
+  expect(JSON.stringify(plan)).not.toContain(excluded.commit);
+  const current = await unityFixturePlan(repo, base, base, first.commit, [first, second]);
   expect(current.recommendations.map(r => [r.source, r.method])).toEqual([["candidate", first.method], ["history", second.method]]);
-  expect((await unityFixturePlan(repo, base, base, first.commit, [], "Inventory")).recommendations).toEqual([]);
-  expect((await unityFixturePlan(repo, base, base, first.commit, [second], "Close")).recommendations.map(r => r.method)).toEqual([second.method]);
   const missing = "a".repeat(40);
   expect(await unityFixturePlan(repo, base, base, empty, [missing, empty])).toMatchObject({ recommendations: [], unreadableCommits: [missing] });
 }, 30_000);

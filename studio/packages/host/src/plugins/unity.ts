@@ -24,6 +24,7 @@ declare module "./sdk.js" {
     "unity.planRun": PluginOperation<{
       mode?: "compile" | "test" | "visual" | "editmode";
       method: "none" | "playmode" | "editor" | "editmode";
+      orderEditMode?: true;
       hasBuildTarget: boolean;
       automated: boolean;
     }, { ok: true; recipe: UnityRecipe } | { ok: false }>;
@@ -32,6 +33,7 @@ declare module "./sdk.js" {
       waitForCompletion: boolean;
       evidence: UnityRunEvidence | null;
       expectedChecks?: number;
+      logicOnly?: true;
       runnerFailed: boolean;
     }, z.infer<typeof assessment>>;
   }

@@ -70,7 +70,10 @@ export function requestStamp(run: UnityReviewRun, dir: string, order = false) {
   try {
     if (relative(resolve(dir), realpathSync(dir))) return;
     const names = ["editor.log"];
-    if (run.mode === "editmode") names.push("tests.xml");
+    if (run.mode === "editmode") {
+      names.push("tests.xml");
+      if (run.orderTestAssembly && run.image === "gif") names.push("frame-index.tsv");
+    }
     else if (sequenceTestName(run.method)) {
       names.push("tests.xml");
       if (run.mode !== "test" && run.image !== "png") names.push("frame-index.tsv");

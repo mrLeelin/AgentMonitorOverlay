@@ -1510,22 +1510,21 @@ it("does not rebase a run over unrelated edits and revokes an interrupted claim"
   expect(existsSync(run.active)).toBe(false);
 });
 
-it("keeps an independent sibling task free of editor tools in a mixed workspace", () => {
+it("offers discovery for every wording in a mixed workspace, never grants by title", () => {
   const repo = join(root, "mixed");
   const client = join(repo, "Client");
   project(client);
   mkdirSync(join(repo, "web"));
   writeFileSync(join(repo, "web", "page.ts"), "");
   const a = worker(store.addWorkspace({ name: "mixed", path: repo }).id);
-  for (const title of ["修网页按钮", "更新 package.json", "修改 web/page.ts"]) {
+  for (const title of ["修网页按钮", "更新 package.json", "修改 web/page.ts", "Unity EditMode", "不动网页，核对客户端", "只讨论 Unity，先不启动", "不要改 Client/Assets/Panel.cs"]) {
     store.updateTask(a.taskId!, { title });
-    expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
+    expect(roleCard(host, a.id)).toContain("unity_editor_slot(action=discover");
+    expect(canUseUnityEditorSlot(store,a.id)).toBe(false);
+    expect(editorAccess(store,a.id).state).toBe("discover");
+    expect(amoToolsFor(host, { sessionId: a.id }).some(t => t.name === "unity_editor_slot")).toBe(true);
+    expect(host.editorSlots.entries()).toEqual([]);
   }
-  store.updateTask(a.taskId!, { title: "Unity EditMode" });
-  expect(roleCard(host, a.id)).toContain("unity_editor_slot");
-  store.updateTask(a.taskId!, { title: "修改 web/page.ts" });
-  expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
-  expect(amoToolsFor(host, { sessionId: a.id }).some(t => t.name === "unity_editor_slot")).toBe(false);
 });
 it("sends no installation instructions to a waiter, preserves the plan across wakeup and binds only after matching the declared files", async () => {
   const { a, slots, call, setVersion } = plannedFixture();

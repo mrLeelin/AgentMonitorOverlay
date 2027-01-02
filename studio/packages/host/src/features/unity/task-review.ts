@@ -143,6 +143,8 @@ export class UnityVerification {
       botOutcome: (...args) => r.botOutcome(...args),
       readRunLog: (...args) => r.readRunLog(...args),
       record: (...args) => r.record(...args),
+      deliveryScreenshots: (...args) => r.deliveryScreenshots(...args),
+      matchesDeliveryMedia: (...args) => r.matchesDeliveryMedia(...args),
       media: (...args) => r.media(...args),
     });
     return Object.freeze<OrderVerification>({

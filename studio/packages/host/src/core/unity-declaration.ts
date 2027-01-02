@@ -40,6 +40,6 @@ export function testDeclarations(source: string, attributedOnly = false) {
 
 export function checkTestDeclaration(source: string, method: string) {
   if (!testDeclarations(source).has(method)) {
-    throw new HostError("conflict", "测试文件中未找到指定命名空间、类或方法声明，请核对 PlayMode 入口：" + method);
+    throw new HostError("conflict", "测试文件中未找到指定命名空间、类或方法声明，请核对测试入口：" + method);
   }
 }

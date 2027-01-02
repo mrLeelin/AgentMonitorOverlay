@@ -4,6 +4,15 @@ import { isOrderWorker, isolatedOrderTask } from "./work-order-identity.js";
 import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "./plane-bot.js";
 import type { Store } from "./store.js";
 
+/** Read the test scope only while the original approval still owns this version. */
+export function approvedOrderTestScope(store: Store, jobId: Id, planHash: string) {
+  const order = store.db.prepare("SELECT j.item_data FROM plane_bot_jobs j JOIN plane_bot_approvals a ON a.job_id = j.id AND a.plan_hash = j.approved_plan_hash WHERE j.id = ? AND a.plan_hash = ?")
+    .get(jobId, planHash) as { item_data: string } | undefined;
+  if (!order) throw new HostError("conflict", "工单批准范围已变化。");
+  const { leadSelectsRunner, requiresPlayMode, requiresVisual } = JSON.parse(order.item_data);
+  return { leadSelectsRunner: !!leadSelectsRunner, requiresPlayMode: !!requiresPlayMode, requiresVisual: !!requiresVisual };
+}
+
 /** A clean aggregate cannot hide worker edits reverted before the lead submitted the report. */
 export function unchangedOrderTrees(base: string, trees: readonly TaskWorktreeEvidence[]): boolean {
   return trees.length > 0 && trees.every(tree => tree.headCommit === base && tree.baseCommit === base &&

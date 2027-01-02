@@ -20,6 +20,7 @@ const method = "Game.Tests.CoinRollAndAlignment";
 function fixtureLaunch(input: Pick<UnityLaunch, "cwd" | "commit"> & Partial<Omit<UnityLaunch, "recipe">>): UnityLaunch {
   const { mode, automated, buildTarget } = input;
   const reply = unityPlugin.handlers["unity.planRun"]({ mode, automated: !!automated, hasBuildTarget: !!buildTarget,
+    ...(input.teamCheckout && mode === "editmode" && { orderEditMode: true as const }),
     method: mode === "editmode" ? "editmode" : sequenceTestName(input.method) ? "playmode" : input.method ? "editor" : "none" });
   if (!reply.ok) throw new Error("Unity 验证模式与测试方法不匹配。");
   return { editor: "Unity.exe", seconds: 20, ...input, recipe: reply.recipe };
@@ -444,6 +445,39 @@ it.skipIf(process.platform !== "win32")("restricts standalone EditMode launches 
     await expect(check("", 0)).rejects.toThrow(/未执行/);
   } finally { removeTempDir(dir); }
 }, 25_000);
+
+it.runIf(process.platform === "win32").each(["logic", "image", "missing image", "wrong platform", "no checks", "failed check"])("verifies a frozen order EditMode receipt (%s)", async kind => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-team-edit-"));
+  try {
+    const testAssembly = "Amo.EditMode.Tests.0123456789abcdef";
+    const spec = fixtureLaunch({ cwd: dir, commit: "b".repeat(40), mode: "editmode", automated: true, teamCheckout: true,
+      expectedChecks: 1, logicOnly: kind === "image" || kind === "missing image" ? undefined : true,
+      method: "UnityTests.EditMode." + method, testAssembly });
+    expect(spec.recipe).toMatchObject({ kind: "sequence", args: expect.arrayContaining(["EditMode", "-batchmode"]) });
+    await runUnityReviewProcess(dir, { spec, signal: new AbortController().signal, async run(_, started, executing) {
+      await started(43);
+      await executing();
+      const receipt = { index: 1, passed: kind !== "failed check", observed: "measured" };
+      writeFileSync(join(dir, "editor.log"), kind === "no checks" ? "finished" : "AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK " + JSON.stringify(receipt) + "\nAMO_UNITY_RUN_COMPLETE\n");
+      const platform = kind === "wrong platform" ? "PlayMode" : "EditMode";
+      writeFileSync(join(dir, "tests.xml"), `<test-run total="1" result="Passed" passed="1"><test-suite type="Assembly" name="${testAssembly}.dll" result="Passed"><properties><property name="platform" value="${platform}"/></properties><test-case fullname="${method}" result="Passed"/></test-suite></test-run>`);
+      if (kind === "image") {
+        mkdirSync(join(dir, "frames"), { recursive: true });
+        writeFileSync(join(dir, "frames/frame-0000.png"), readFileSync(fileURLToPath(new URL("../../../../../design/icon/viewfinder-512.png", import.meta.url))));
+      }
+      return "completed";
+    } });
+    const result = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
+    const ok = kind === "logic" || kind === "image";
+    expect(result.state, result.message).toBe(ok ? "ready" : "failed");
+    if (!ok) return;
+    expect(result).toMatchObject({ verifiedAssembly: testAssembly, report: { nunit: "passed", nunitCount: 1, assertions: { state: "passed", passed: 1 } } });
+    const detail = await inspectRun(dir, { ...spec, ...result, id: "test", orderTestAssembly: testAssembly });
+    expect(detail.checks).toMatchObject([{ index: 1, passed: true }]);
+    expect(detail.report.nunit).toBe("passed");
+    expect(detail.pictures.length).toBe(kind === "image" ? 1 : 0);
+  } finally { removeTempDir(dir); }
+}, 15000);
 
 it.runIf(process.platform === "win32").each(["matching", "old"])("binds the runner receipt to the %s EditMode assembly in tests.xml", async kind => {
   const dir = mkdtempSync(join(tmpdir(), "amo-test-receipt-"));

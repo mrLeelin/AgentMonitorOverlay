@@ -60,5 +60,13 @@ export function fixturePolicy(cwd: string, target: string, sharedProject?: strin
   return { fixturePaths, ownership, source: entry ? "manifest" as const : "gitignore" as const };
 }
 
+export function orderTestPath(cwd: string, base: string, project: string, file: string) {
+  const { fixturePaths, ownership } = fixturePolicy(cwd, base, project);
+  const i = ownership.findIndex((entry, index) => unityAssetFixture(fixturePaths[index]!, project) &&
+    file.startsWith(entry.path + "/AmoEditMode/") && file.slice(entry.path.length + 1).split("/").length === 2);
+  if (i < 0) throw conflict("独立测试须位于批准的 Assets 测试专用目录下的 AmoEditMode 子目录。");
+  return fixturePaths[i]! + file.slice(ownership[i]!.path.length);
+}
+
 export const isFixtureFile = (path: string, dirs: readonly string[]) =>
   dirs.some(dir => path.startsWith(dir + "/") || path === dir + ".meta" && /(?:^|\/)Assets\//.test(dir));

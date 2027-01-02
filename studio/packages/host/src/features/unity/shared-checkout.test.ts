@@ -6,9 +6,11 @@ import { expect, it, vi } from "vitest";
 import * as repository from "../repository/git.js";
 import { reviewBranch, reviewGit, reviewRef } from "../repository/review-repository.js";
 import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import { Store } from "../../store/store.js";
 
 it("reuses a verified detached checkout, but repairs hidden edits, attached HEAD and interrupted EOL transitions", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-unity-clean-")));
+  const store=new Store(":memory:");
   const git = (...args: string[]) => reviewGit(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]);
   const calls = vi.spyOn(repository, "git");
   const checkouts = () => calls.mock.calls.filter(([, args]) => args.includes("checkout")).length;
@@ -25,7 +27,8 @@ it("reuses a verified detached checkout, but repairs hidden edits, attached HEAD
     git("checkout", "--detach", base);
     writeFileSync(cache, "keep");
     writeFileSync(join(cwd, "junk"), "remove");
-    const queue = new SharedUnityReviews(() => { throw new Error("unexpected store"); }, () => true, () => {}, () => true);
+    // Reuse checks the last task that owned the checkout, including on the very first use.
+    const queue = new SharedUnityReviews(() => store, () => true, () => {}, () => true);
     Object.assign(queue, { requireRun: () => {} });
     const clean = (commit = base, before?: string) => queue["cleanCheckout"]({ commit } as UnityReviewRun, root, cwd, join(root, "recovery"), before);
     const stamp = statSync(file).mtimeMs;
@@ -49,6 +52,7 @@ it("reuses a verified detached checkout, but repairs hidden edits, attached HEAD
     expect(readFileSync(cache, "utf8")).toBe("keep");
   } finally {
     calls.mockRestore();
+    store.close();
     removeTempDir(root);
   }
 }, 30000);

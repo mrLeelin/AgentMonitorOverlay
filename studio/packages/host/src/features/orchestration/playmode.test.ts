@@ -31,6 +31,8 @@ it("requires the named PlayMode source in the assigned directory, without treati
       expect(() => checkPlayModeSource(root, "Probe.cs", wrong)).toThrow(/入口/);
     }
     expect(checkPlayModeSource(root, "Probe.cs", "Client.Tests.Run")).toContain("未运行");
+    expect(() => checkPlayModeSource(root, "missing.cs", "Client.Tests.Run", true)).toThrow(/EditMode.*1 MiB/);
+    expect(checkPlayModeSource(root, "Probe.cs", "Client.Tests.Run", true)).toContain("EditMode 源码预检（未运行）");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -48,12 +50,10 @@ it("accepts no entry for a plain delivery and a qualified entry for a shared can
   expect(() => assertPlayModeScope(undefined, true, true)).toThrow("unityPlayModeTest");
 });
 
-it("retains one retry notice per delivery and leaves ordinary source objections alone", () => {
-  const notice = pendingRunNotice("尚无本轮共享 Unity runId", "current");
-  expect(notice?.id).toBe("i-current-unity-candidate-order");
-  expect(notice?.text).toContain("执行交付 current 仍待审核");
-  expect(pendingRunNotice("Missing shared Unity NUnit", "current")).toEqual(notice);
-  expect(pendingRunNotice("缺少录像", "next")?.id).not.toBe(notice?.id);
-  expect(pendingRunNotice("缺少测试入口，源码存在错误", "current")).toBeUndefined();
-  expect(pendingRunNotice("PlayMode failed", "current")).toBeUndefined();
+it("reminds the lead about deferred runs without interpreting review text", () => {
+  const row = { criterion: "打开", status: "unverified" as const, detail: "核对入口" };
+  expect(pendingRunNotice([{ ...row, deferTo: "shared" }])).toContain("总主控提交候选");
+  expect(pendingRunNotice([{ ...row, deferTo: "shared-unity" }])).toContain("总主控提交候选");
+  expect(pendingRunNotice([row])).toBe("");
+  expect(pendingRunNotice()).toBe("");
 });

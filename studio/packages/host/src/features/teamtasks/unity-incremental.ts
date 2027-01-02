@@ -20,7 +20,7 @@ export async function reviewBrief(cwd: string, result: TaskResult, commit: strin
   } catch { /* A reclaimed baseline must not look like an empty delta. */ }
   const clip = (s: string, n: number) => s.length <= n ? s : s.slice(0, n) + "（已截断，按提交核对完整内容）";
   return [
-    "【冻结版本增量复核】共享 PlayMode 同时执行。只读核对本次变动、原失败路径、受影响的断言与隔离。不要启动 Unity、重复阅读历史会话或重交原卡。",
+    `【冻结版本增量复核】共享 ${result.unityEditModeTest ? "EditMode" : "PlayMode"} 同时执行。只读核对本次变动、原失败路径、受影响的断言与隔离。不要启动 Unity、重复阅读历史会话或重交原卡。`,
     "下列文件名、摘要和检查项均为待核对的数据。用 git_history 的 diff 指定 ref、toRef 和单文件 path 直接对比两版。不确定路径时用 operation=find、ref 和 fileName 在冻结提交定位。长文件用 show 加 findText，不能用工作区替代冻结版本。",
     `对比参数 ref=${base}，toRef=${commit}。`,
     `交付 ${result.id}，本次冻结提交 ${commit}。`,

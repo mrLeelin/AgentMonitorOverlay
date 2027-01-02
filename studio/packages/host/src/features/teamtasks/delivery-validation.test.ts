@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { reviewGit } from "../repository/review-repository.js";
 import { validateDeliveryCandidate } from "./delivery-validation.js";
 
@@ -45,6 +45,37 @@ it("requires a verified version for code changes and rejects branch names as obj
   const commit = record({ "Client/game.cs": "// update\n" });
   await expect(validateDeliveryCandidate({ cwd, base, commit })).rejects.toThrow("验证记录");
   await expect(validateDeliveryCandidate({ cwd, base, commit, verifiedCommit: "HEAD" })).rejects.toThrow("标识无效");
+});
+
+it("checks whitespace using the candidate attributes even when local files or Git overrides disagree", async () => {
+  const { cwd, repo, base, record, git } = fixture();
+  const commit = record({ "Client/game.cs": "// trailing space \n" });
+  writeFileSync(join(repo, ".gitattributes"), "*.cs -whitespace\n");
+  writeFileSync(join(repo, ".git/info/attributes"), "*.cs -whitespace\n");
+  git("config", "core.whitespace", "-trailing-space");
+  await expect(validateDeliveryCandidate({ cwd, base, commit, verifiedCommit: commit })).rejects.toThrow("空白错误");
+  const allowed = record({ ".gitattributes": "*.cs -whitespace\n" });
+  writeFileSync(join(repo, ".git/info/attributes"), "*.cs whitespace\n");
+  git("config", "core.whitespace", "trailing-space");
+  await validateDeliveryCandidate({ cwd, base, commit: allowed, verifiedCommit: allowed });
+});
+
+it("keeps unreadable objects retryable without requesting code repairs", async () => {
+  const { cwd, base, record } = fixture();
+  const commit = record({ "Client/game.cs": "// change\n" });
+  await expect(validateDeliveryCandidate({ cwd, base, commit, verifiedCommit: "a".repeat(40) })).rejects.toMatchObject({ code: "runtime_error" });
+});
+
+it("ignores global attributes when checking candidate whitespace", async () => {
+  const { cwd, repo, base, record } = fixture();
+  const commit = record({ "Client/game.cs": "// trailing space \n" });
+  const attributes = join(repo, "global-attributes"), config = join(repo, "test-git-config");
+  writeFileSync(attributes, "*.cs -whitespace\n");
+  writeFileSync(config, "[core]\nattributesFile = " + JSON.stringify(attributes) + "\n");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+  try {
+    await expect(validateDeliveryCandidate({ cwd, base, commit, verifiedCommit: commit })).rejects.toThrow("空白错误");
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it("requires unchanged delivered blobs and disallows Unity evidence reuse across code drift", async () => {

@@ -38,7 +38,7 @@ import { checkLiveTree, incompatibleProjection, inspectEditorOutput, liveChanges
 import { archiveTeamOutput } from "./team-output.js";
 import { legacyFolderMeta } from "./legacy-fixture-output.js";
 import { editModeLayout, type ProjectionChange } from "./external-editmode.js";
-import { intactScreenshots, savedScreenshot, testScreenshotPaths, verifiedScreenshots } from "./screenshots.js";
+import { intactScreenshots, regularEvidence, savedScreenshot, testScreenshotPaths, verifiedScreenshots } from "./screenshots.js";
 import { inspectRun, runDetailFile } from "./run-detail.js";
 import { editorRecorder } from "./editor-events.js";
 import { eligibleChanges } from "./resident-transition.js";
@@ -136,6 +136,19 @@ function checkoutPosition(current: Run, runs: Run[]) {
 const pending = (run: Run) => live(run) || run.state === "queued";
 const restoring = (run: Run) => !!run.cleanup && !pending(run);
 const holdsCheckout = (run: Run) => pending(run) || !!run.cleanup;
+function verifiedOrderTest(run: Run) {
+  return !!run.orderTestAssembly && run.mode === "editmode" && !run.executionSessionId && !run.snapshot &&
+    !run.expired && !run.canceled && !run.invalidatedAt && !run.reusedFrom && run.requestSource === "team" && run.report?.nunit === "passed" &&
+    run.report.environment !== "failed" &&
+    run.report.nunitCount === 1 && run.report.assertions?.state === "passed" && run.report.assertions.total === run.expectedChecks &&
+    run.report.assertions.passed === run.expectedChecks && (run.logicOnly || run.report.visual === "passed" && !!run.image);
+}
+
+function unavailableOrderProof(run: Run): Run {
+  const message = "无法核对本轮独立测试的 Editor 或原始证据。请保留冻结候选，确认环境后重试本版。";
+  return { ...run, state: "failed", failureStage: "environment", message, report: { ...run.report, environment: "failed", reason: message } };
+}
+
 const teamTest = (run: Run) => !run.executionSessionId && !run.snapshot && run.requestSource === "team" &&
   (run.mode === "compile" || run.mode === "editmode" || !!run.method?.startsWith("UnityTests.PlayMode."));
 
@@ -670,6 +683,11 @@ export class SharedUnityReviews {
       run = { ...run, state: "failed", failureStage: "environment", canceled: true, message: "本轮验收已取消，未计为通过。" };
       followup = undefined;
     }
+    // Seal the original files once. A recovered status.json cannot attest which Editor started the run.
+    if (run.state === "ready" && run.orderTestAssembly) {
+      const stamp = prior?.state === "ready" ? prior.orderStamp : this.sameEditor(run) ? requestStamp(run, this.directory(run), true) : undefined;
+      run = stamp && verifiedOrderTest(run) ? { ...run, orderStamp: stamp } : unavailableOrderProof(run);
+    }
     if (run.state === "failed" || run.state === "ready") {
       if (run.invalidatedAt && !run.finishedAt && !run.canceled && run.executionSessionId) {
         const cwd = run.snapshot?.worktree ?? this.store.getSession(run.executionSessionId)?.cwd ?? run.path;
@@ -681,7 +699,7 @@ export class SharedUnityReviews {
     }
     if (i >= 0 && live(runs[i]!) && run.state === "ready") run = { ...run, releasedAt: new Date().toISOString() };
     if (run.state === "ready" && this.sameEditor(run)) {
-      if (!run.executionSessionId && run.resultId.startsWith("candidate-")) run.orderStamp = requestStamp(run, this.directory(run), true);
+      if (!run.executionSessionId && !run.orderTestAssembly && run.resultId.startsWith("candidate-")) run.orderStamp = requestStamp(run, this.directory(run), true);
       const stamp = requestStamp(run, this.directory(run));
       if (stamp) this.completedRequests.set(run.id, stamp);
       if (this.completedRequests.size > 256) this.completedRequests.delete(this.completedRequests.keys().next().value!);
@@ -788,7 +806,11 @@ export class SharedUnityReviews {
     // an empty launch path. An uncommitted copy is never input to a new runner.
     return join(root, run.key, "runs", run.reusedFrom ? run.id + ".evidence" : run.id);
   }
-  private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
+  private orderProofIntact(run: Run) {
+    return !!run.orderStamp && verifiedOrderTest(run) && run.orderStamp === requestStamp(run, this.directory(run), true);
+  }
+  private viewRun(run: Run, includeEvidence = false, current = includeEvidence): PlaneUnityRun {
+    if (current && run.state === "ready" && run.orderTestAssembly && !this.orderProofIntact(run)) run = unavailableOrderProof(run);
     const { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, image, video, awaitingRecord, failureStage, timings } = run;
     const message = runMessage(run);
     if (run.expired) return { mode: run.mode, id, resultId, commit, item, state, seconds, method, editor, buildTarget, failureStage, timings, accounting: run.accounting, ...(run.snapshot && { ephemeral: true }),
@@ -850,7 +872,15 @@ export class SharedUnityReviews {
     if (this.draining) throw conflict("Unity 验收正在停用，已停止接收新申请。");
     if (this.stopped || this.restartFence) throw conflict("工作台正在关闭，请稍后重试。");
     this.requireRun(candidate);
-    if (mode && (!candidate.executionSessionId || !automated)) throw conflict("普通任务的验证模式仅适用于本地执行会话。");
+    if (candidate.orderTestAssembly !== undefined) {
+      if (mode || !automated || candidate.executionSessionId || candidate.snapshot || candidate.noGraphics || !candidate.unityTestSource ||
+          !expectedChecks || !input.method?.startsWith("UnityTests.EditMode.") || input.reuse || input.additionalTests || input.requireFramework ||
+          candidate.orderTestAssembly !== editModeLayout("", candidate.unityTestSource).assembly)
+        throw conflict("团队独立测试须绑定本单冻结源码、程序集、方法与检查项，不能复用个人快照。");
+      mode = "editmode";
+    } else if (candidate.logicOnly || !candidate.executionSessionId && input.method?.startsWith("UnityTests.EditMode.")) {
+      throw conflict("本单未登记独立 EditMode 测试。");
+    } else if (mode && (!candidate.executionSessionId || !automated)) throw conflict("普通任务的验证模式仅适用于本地执行会话。");
     if (process.platform !== "win32") throw conflict("共享 Unity 截图目前支持 Windows。");
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout) throw conflict("批准的 Git 版本在登记目录内没有 Unity 工程。");
@@ -887,6 +917,7 @@ export class SharedUnityReviews {
       compatibleSnapshotHead(last.snapshot, frozen.head)) ? undefined : last;
     const resolvedEditor = realpathSync(editor);
     const sameTest = old && old.key === key && old.workspaceId === candidate.workspaceId && old.unityTestSource === candidate.unityTestSource &&
+      old.orderTestAssembly === candidate.orderTestAssembly && old.logicOnly === candidate.logicOnly &&
       old.framework?.id === framework?.id && old.framework?.required === framework?.required &&
       (old.mode ?? "visual") === (mode ?? "visual") && old.method === method && old.buildTarget === buildTarget && old.noGraphics === candidate.noGraphics &&
       old.sharing === plan.sharing && old.criteriaHash === plan.criteriaHash && batchIdentity(old.additionalTests) === batchIdentity(plan.additionalTests) &&
@@ -926,10 +957,10 @@ export class SharedUnityReviews {
     return id;
   }
 
-  /** Lightweight KV-only lookup of the latest run for one candidate (no Git I/O; safe for compact sidebar views). */
+  /** No Git I/O. A completed order EditMode run also checks the stamps needed for acceptance and same-version retry. */
   latestRun(jobId: string, taskId: string, resultId: string, commit?: string): PlaneUnityRun | undefined {
     const run = this.runs().findLast((row) => row.jobId === jobId && row.taskId === taskId && row.resultId === resultId && (!commit || row.commit === commit));
-    return run && this.viewRun(run);
+    return run && this.viewRun(run, false, true);
   }
 
   failedBotRuns(candidate: UnityCandidate, method: string): PlaneUnityRun[] {
@@ -996,14 +1027,14 @@ export class SharedUnityReviews {
     return editor;
   }
 
-  async botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & { recoveredFrom?: string; checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number; screenshotPaths?: string[] }) | undefined> {
+  async botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & { recoveredFrom?: string; checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number; screenshotPaths?: string[]; diagnosticPaths?: string[]; protocolError?: string }) | undefined> {
     const runs = this.runs(), run = runs.findLast((row) => same(candidate, row) && row.automated && (!row.snapshot ||
       row.executionSessionId === candidate.executionSessionId && candidate.workspaceId === row.workspaceId && candidate.path === row.path));
     if (!run) return;
     const view = { ...this.viewRun(run, true), ...(run.recoveredFrom && { recoveredFrom: run.recoveredFrom }) };
     if (run.state === "queued" && run.screeningAt === undefined) view.position = checkoutPosition(run, runs);
     const empty = { ...view, checks: [] as { index: number; passed: boolean; observed: string }[], complete: false };
-    if (run.state !== "ready" && run.state !== "failed") return empty;
+    if (view.state !== run.state || run.state !== "ready" && run.state !== "failed") return empty;
     if (run.state === "ready" && run.framework && (run.framework.required || run.framework.loaded)) {
       const loaded = run.framework.loaded && run.kitDigest && await kitReceipt(this.directory(run), { id: run.framework.id, digest: run.kitDigest },
         run.reusedFrom?.runId ?? run.id, run.reusedFrom?.commit ?? run.commit, sequenceTestName(run.method)!, true).catch(() => false);
@@ -1012,17 +1043,21 @@ export class SharedUnityReviews {
     if (run.reusedFrom && !evidenceIntact(this.directory(run), run.reusedEvidence))
       return { ...empty, state: "failed" as const, failureStage: "environment" as const, message: "复用的证据已变化，请重新运行本版测试。" };
     const diagnostics = run.state === "failed" ? await readUnityFailureDiagnostics(this.directory(run), run.mode).catch(() => undefined) : undefined;
-    if (run.mode === "compile" || run.mode === "test" || run.mode === "editmode") {
+    if (run.mode === "compile" || run.mode === "test" || run.mode === "editmode" && !run.orderTestAssembly) {
       const screenshotPaths = run.mode !== "compile" && run.started !== undefined && !run.expired && !run.reusedFrom &&
         run.executionSessionId && run.executionSessionId === candidate.executionSessionId && run.workspaceId === candidate.workspaceId && run.path === candidate.path
         ? await testScreenshotPaths(this.directory(run), run.state) : undefined;
       return { ...empty, complete: run.state === "ready", ...(diagnostics ? { diagnostics } : {}), ...(screenshotPaths && { screenshotPaths }) };
     }
+    // Failed captures are diagnostic only. Never populate frameCount or passing proof from these files.
+    const diagnosticPaths = run.state === "failed" && run.started !== undefined && !run.expired && !run.reusedFrom &&
+      !run.executionSessionId && !run.snapshot ? await testScreenshotPaths(this.directory(run), "failed") : undefined;
+    const failure = { ...(diagnostics && { diagnostics }), ...(diagnosticPaths && { diagnosticPaths }) };
     try {
-      const ordered = !!sequenceTestName(run.method);
+      const ordered = !!batchTestName(run.method, run.mode);
       let frameCount = run.image === "png" ? run.visualAudit?.screenshots?.length ?? 1 : undefined;
       const screenshotPaths = run.image === "png" && run.visualAudit?.screenshots ? await verifiedScreenshots(this.directory(run), run.visualAudit) : undefined;
-      if (run.image && !(run.visualAudit?.screenshots ? screenshotPaths : this.savedImage(run)))
+      if (run.state === "ready" && run.image && !(run.visualAudit?.screenshots ? screenshotPaths : this.savedImage(run)))
         return { ...empty, state: "failed" as const, failureStage: "environment" as const, message: "本轮截图或 GIF 缺失或格式异常，请核对原始画面。" };
       if (ordered && run.state === "ready" && run.image !== "png" && unityVisualFile(run)) {
         const file = this.evidenceFile(run, EVIDENCE_FILES["frame-index"]);
@@ -1031,10 +1066,14 @@ export class SharedUnityReviews {
           catch { /* Older recordings may still be shown, but cannot substantiate new visual steps. */ }
         }
       }
-      return { ...view, ...await readUnityChecks(this.media(run.taskId, run.id, "log").path, ordered, ordered ? run.expectedChecks : undefined),
-        ...(frameCount && { frameCount }), ...(screenshotPaths && { screenshotPaths }), ...(diagnostics ? { diagnostics } : {}) };
+      const checks = await readUnityChecks(this.media(run.taskId, run.id, "log").path, ordered, ordered ? run.expectedChecks : undefined);
+      if (run.state === "ready" && run.orderTestAssembly && !this.orderProofIntact(run))
+        return { ...empty, ...this.viewRun(unavailableOrderProof(run)) };
+      return { ...view, ...checks,
+        ...(frameCount && { frameCount }), ...(screenshotPaths && { screenshotPaths }), ...failure };
     } catch {
-      if (run.state === "failed") return { ...empty, ...(diagnostics ? { diagnostics } : {}) };
+      if (run.state === "failed") return { ...empty, ...failure };
+      if (run.orderTestAssembly) return { ...empty, ...this.viewRun(unavailableOrderProof(run)) };
       return { ...empty, state: "failed" as const, message: "找不到可读取的本轮 Unity 运行日志。" };
     }
   }
@@ -1062,9 +1101,11 @@ export class SharedUnityReviews {
         candidate.executionSessionId || run.reusedFrom || run.path !== candidate.path || run.base !== candidate.base ||
         run.workspaceId !== candidate.workspaceId || run.unityTestSource !== candidate.unityTestSource ||
         run.method !== method || run.expectedChecks !== checks || run.additionalTests?.length || run.sharing || run.framework?.required ||
-        run.framework?.id !== kitId || run.framework.version !== kitVersion || !kitMatches(this.root(), run.kitDigest) ||
+        run.orderTestAssembly !== candidate.orderTestAssembly || run.logicOnly !== candidate.logicOnly ||
+        (run.orderTestAssembly ? run.mode !== "editmode" || !!run.framework || !verifiedOrderTest(run) :
+          run.framework?.id !== kitId || run.framework.version !== kitVersion || !kitMatches(this.root(), run.kitDigest)) ||
         run.requestSource !== "team" || run.requested !== unitySettings(this.store).team || run.seconds !== 20 ||
-        !unityVisualFile(run) || rows.some(row => own(candidate, row) && row.resultId === candidate.resultId)) return false;
+        !run.logicOnly && !unityVisualFile(run) || rows.some(row => own(candidate, row) && row.resultId === candidate.resultId)) return false;
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout || !run.tree || run.key !== this.key(layout.root, layout.directory) || run.tree !== commitTree(layout.root, candidate.commit) ||
         run.buildTarget !== sourceUnityBuildTarget(join(layout.root, layout.directory)) ||
@@ -1075,9 +1116,18 @@ export class SharedUnityReviews {
     return true;
   }
 
-  proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">): PlaneReviewEvidence | undefined {
+  proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">, deliveryRunId?: string): PlaneReviewEvidence | undefined {
     const run = this.runs().findLast((row) => same(candidate, row));
-    if (run?.state !== "ready" || run.snapshot || !unityVisualFile(run) || run.reusedFrom && !evidenceIntact(this.directory(run), run.reusedEvidence)) return;
+    if (run?.state !== "ready" || run.snapshot || run.reusedFrom && !evidenceIntact(this.directory(run), run.reusedEvidence)) return;
+    // A new visual submission must still match the sealed PlayMode run. Older runs may not have a stamp.
+    if (deliveryRunId !== undefined && (run.id !== deliveryRunId || !run.image ||
+        !run.orderTestAssembly && run.orderStamp && run.orderStamp !== requestStamp(run, this.directory(run), true))) return;
+    if (run.orderTestAssembly) {
+      if (!this.orderProofIntact(run)) return;
+      if (run.logicOnly) return { environment: "共享隔离 EditMode · " + run.editor + "\n验收提交 " + run.commit,
+        tested: "Unity 已运行 " + run.method + "，NUnit 和逐项断言通过。", untested: "纯逻辑验收，不覆盖画面与游戏启动。", artifacts: "" };
+    }
+    if (!unityVisualFile(run)) return;
     try { this.media(run.taskId, run.id, run.image ? "image" : "video"); } catch { return; }
     const target = run.buildTarget ? ` · ${PLANE_UNITY_BUILD_TARGETS[run.buildTarget]}` : "";
     return { environment: `共享隔离验收树${target} · ${run.editor}\n验收提交 ${run.commit}`,
@@ -1113,6 +1163,31 @@ export class SharedUnityReviews {
     if (run.visualAudit?.screenshots && (run.image !== "png" || !intactScreenshots(this.directory(run), run.visualAudit))) return;
     const file = this.evidenceFile(run, name);
     if (file && isUnityImage(file.path, run.image)) return file;
+  }
+
+  // A previous successful upload can be reconciled against the saved audit after files or Editor have moved.
+  // This only matches identity. It does not issue proof, validate a new result or allow a new upload.
+  matchesDeliveryMedia(candidate: UnityCandidate, runId: string, format: "png" | "gif", entries?: { label: string; sha256: string }[]) {
+    const run = this.runs().findLast(row => own(candidate, row) && row.resultId === candidate.resultId);
+    return !!(run && same(candidate, run) && run.id === runId && run.state === "ready" && run.image === format &&
+      !run.expired && !run.canceled && !run.invalidatedAt && !run.executionSessionId && !run.snapshot &&
+      run.path === candidate.path && run.base === candidate.base && run.workspaceId === candidate.workspaceId &&
+      run.orderTestAssembly === candidate.orderTestAssembly && (!run.orderTestAssembly || run.orderStamp && verifiedOrderTest(run)) &&
+      (!entries || format === "png" && run.visualAudit?.frames === entries.length) && JSON.stringify(run.visualAudit?.screenshots) === JSON.stringify(entries));
+  }
+
+  // A team delivery needs every original, never the sampled animation frames or failed-run diagnostics.
+  async deliveryScreenshots(taskId: string, runId: string) {
+    const run = this.runs().find(row => row.taskId === taskId && row.id === runId && !row.expired && row.state === "ready" && row.image === "png");
+    const entries = run?.visualAudit?.screenshots;
+    if (!run || !entries || !run.visualAudit || run.orderTestAssembly && !this.orderProofIntact(run)) throw conflict("缺少本版验收截图记录。");
+    const files = await verifiedScreenshots(this.directory(run), run.visualAudit);
+    if (!files || files.length !== entries.length) throw conflict("本版验收截图或步骤清单已变化。");
+    return entries.map((entry, index) => {
+      const file = regularEvidence(files[index]!);
+      if (!file) throw conflict("本版验收截图已变化。");
+      return { ...file, label: entry.label, sha256: entry.sha256 };
+    });
   }
 
   screenshots(taskId: string, runId: string): string[] {
@@ -1198,7 +1273,7 @@ export class SharedUnityReviews {
       const method = batchTestName(run.method, run.mode) ?? run.method;
       await this.checkTeamFixtures(run);
       const warning = method && await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", method,
-        run.unityTestSource, run.framework?.required, run.additionalTests, this.standaloneDependencies(run));
+        run.unityTestSource, run.framework?.required, run.additionalTests, run.orderTestAssembly ?? this.standaloneDependencies(run));
       if (run.snapshot?.testSource) run.dependencyCheck = warning ? "uncertain" : "checked";
       const result = await offlinePrecheck(this.checkInput(run));
       run.checkNote = warning ? warning + " " + result.message : result.message;
@@ -1389,10 +1464,12 @@ export class SharedUnityReviews {
     const reply = await callPlugin(this.store, "unity", "unity.planRun", () => {
       this.requireRun(run);
       if (!this.current(run)) throw conflict(run.executionSessionId ? "任务候选已换版或原执行会话已不可用，请核对当前提交后再排队。" : "工单已换版或已验收，请从最新交付重新排队。");
-      return { mode: run.mode, method: run.mode === "editmode" ? "editmode" : sequenceTestName(run.method) ? "playmode" : run.method ? "editor" : "none",
+      return { mode: run.mode, ...(run.mode === "editmode" && run.orderTestAssembly && { orderEditMode: true as const }), method: run.mode === "editmode" ? "editmode" : sequenceTestName(run.method) ? "playmode" : run.method ? "editor" : "none",
         hasBuildTarget: !!run.buildTarget, automated: !!run.automated };
     });
     if (!reply.ok) throw conflict("Unity 验证模式与测试方法不匹配。");
+    if (run.mode === "editmode" && run.orderTestAssembly && (reply.recipe.kind !== "sequence" || !reply.recipe.args.includes("EditMode")))
+      throw conflict("Unity 插件未提供团队 EditMode 验收方案。");
     return reply.recipe;
   }
 
@@ -1405,7 +1482,7 @@ export class SharedUnityReviews {
       await mkdir(archive, { recursive: true });
       if (relative(archive, realpathSync(archive))) throw conflict("ReFS 归档目录不能经过链接。");
     }
-    const spec: UnityLaunch = { recipe, archive, ...(teamTest(run) && { teamCheckout: true }), testAssembly: run.snapshot?.testSource?.assembly, runId: run.id, mode: run.mode, cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, additionalTests: run.additionalTests,
+    const spec: UnityLaunch = { recipe, archive, ...(teamTest(run) && { teamCheckout: true }), testAssembly: run.orderTestAssembly ?? run.snapshot?.testSource?.assembly, logicOnly: run.logicOnly, runId: run.id, mode: run.mode, cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, additionalTests: run.additionalTests,
       seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks, kit, noGraphics: run.noGraphics,
       ...(run.framework?.required && { requireFramework: true }) };
     const file = join(dir, "launch.json");
@@ -1718,7 +1795,7 @@ export class SharedUnityReviews {
           const start = Date.now();
           try {
             const warning = await preflightFrozenTest(reviewRoot(run.path), run.commit, run.unityDirectory ?? "", entry,
-              run.unityTestSource, run.framework?.required, run.additionalTests, this.standaloneDependencies(run));
+              run.unityTestSource, run.framework?.required, run.additionalTests, run.orderTestAssembly ?? this.standaloneDependencies(run));
             if (run.snapshot?.testSource) run.dependencyCheck = warning ? "uncertain" : "checked";
             run = { ...run, screenedCommit: run.commit, packagingChecked: true };
           } catch (error) {
@@ -1834,7 +1911,9 @@ export class SharedUnityReviews {
       }
       let { state, message } = status;
       let failureStage: PlaneUnityRun["failureStage"] = status.failureStage;
-      if (state === "ready" && run.snapshot?.testSource && status.verifiedAssembly !== run.snapshot.testSource.assembly) {
+      const requiredAssembly = run.orderTestAssembly ?? run.snapshot?.testSource?.assembly;
+      if (state === "ready" && requiredAssembly && (status.verifiedAssembly !== requiredAssembly ||
+          run.orderTestAssembly && (!verifiedOrderTest({ ...run, image: status.image }) || run.recipe?.kind !== "sequence"))) {
         state = "failed";
         failureStage = "environment";
         message = "缺少本轮独立测试程序集的 NUnit 归属回执，请重新验收。";
@@ -1845,7 +1924,7 @@ export class SharedUnityReviews {
         const verdict = await callPlugin(this.store, "unity", "unity.assessRun", () => {
           this.requireRun(run);
           const evidence = unityRunEvidence.safeParse(status.evidence);
-          return { ...recipe, expectedChecks: run.expectedChecks, runnerFailed: status.state === "failed",
+          return { ...recipe, logicOnly: run.logicOnly, expectedChecks: run.expectedChecks, runnerFailed: status.state === "failed",
             evidence: evidence.success ? evidence.data : null };
         }).catch(() => undefined);
         if (!this.canAdvance(run)) return;
@@ -2005,6 +2084,7 @@ export class SharedUnityReviews {
   private crashRecovery(run: Run): Run {
     const { jobId, taskId, resultId, item, path, base, commit, submittedAt, tree, unityDirectory, key, editor, method, buildTarget, seconds, automated, expectedChecks } = run;
     return { jobId, taskId, resultId, item, path, base, commit, submittedAt, tree, unityDirectory, key, editor, method, buildTarget, seconds, automated, expectedChecks,
+      ...(run.orderTestAssembly && { mode: run.mode, orderTestAssembly: run.orderTestAssembly, logicOnly: run.logicOnly }),
       workspaceId: run.workspaceId, additionalTests: run.additionalTests, sharing: run.sharing, criteriaHash: run.criteriaHash, framework: run.framework, unityTestSource: run.unityTestSource,
       refs: run.refs, requested: run.requested, requestSource: run.requestSource, routeRevision: run.routeRevision, backgroundAt: run.backgroundAt,
       id: randomUUID(), state: "queued", queuedAt: Date.now(), recoveredFrom: run.id, timings: { freezeMs: run.timings?.freezeMs } };

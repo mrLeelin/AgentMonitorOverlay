@@ -5,7 +5,9 @@ import { existsSync, lstatSync, mkdtempSync } from "node:fs";
 import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fixturePolicy, isFixtureFile } from "../unityproject/fixture-policy.js";
-import { verifyFixtureMetas } from "../unityproject/fixture-meta.js";
+import { editorTestMeta, editModeAssembly, projectEditorTest } from "../verification/editor-test.js";
+import { EDITMODE_KIT_SOURCE, EDITMODE_KIT_VERSION } from "../verification/editmode-kit.js";
+import { FixtureMetaError, verifyFixtureMetas } from "../unityproject/fixture-meta.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 export { fixturePolicy, isFixtureFile };
 import { isAbsolute, join, posix, relative, sep } from "node:path";
@@ -13,6 +15,7 @@ import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { UNITY_PLAYMODE_TEST_NAME, type TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { withoutComments } from "../../core/unity-declaration.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
 const run = promisify(execFile);
@@ -176,7 +179,7 @@ export function fixturePaths(cwd: string, target: string, sharedProject?: string
 function checkIgnoredAdditions(cwd: string, baseline: string, tree: string | undefined, dirs: string[]) {
   const added = paths(reviewGit(cwd, ["diff", "--diff-filter=A", "--no-renames", "--name-only", "-z", baseline, ...(tree ? [tree] : []), "--"]));
   const unknown = added.filter(file => !isFixtureFile(file, dirs));
-  if (!unknown.length) return;
+  if (!unknown.length) return added;
   let ignored: string;
   try {
     ignored = execFileSync("git", [...gitConfig, "check-ignore", "--no-index", "--stdin", "-z"], {
@@ -184,10 +187,11 @@ function checkIgnoredAdditions(cwd: string, baseline: string, tree: string | und
       maxBuffer: 32 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (error) {
-    if ((error as { status?: number }).status === 1) return;
+    if ((error as { status?: number }).status === 1) return added;
     throw conflict("无法核对被忽略的交付文件。");
   }
   if (ignored) throw conflict("新增的被忽略文件未在目标版本 fixturePaths 中声明，无法确认隔离范围：" + paths(ignored)[0]);
+  return added;
 }
 
 // Match concrete relative or repo-root imports only. Computed and aliased references require project tests.
@@ -213,21 +217,58 @@ function checkSourceImports(root: string, candidate: string, dirs: string[]) {
   }
 }
 
-// Only check concrete serialized references to excluded assets. Business constants are not evidence of pollution.
-function checkFixtureReferences(root: string, candidate: string, dirs: string[]): void {
-  if (!dirs.length) return;
-  let metadata: string;
+// The Host names the generated definition after the assembly. A reference can come
+// from the merged target too, so inspect the frozen tree, not just edited files.
+function checkEditorTestReferences(root: string, candidate: string, dirs: string[], added: string[], ids: Set<string>) {
+  const names = new Set(added.flatMap(file => {
+    const match = /\/AmoEditMode\/(Amo\.EditMode\.Tests\.[a-f0-9]{16})\.asmdef$/.exec(file);
+    return match && isFixtureFile(file, dirs) ? [match[1]!.toLowerCase()] : [];
+  }));
+  if (!names.size && !ids.size) return;
+  let matches: string;
   try {
-    metadata = reviewGit(root, ["--literal-pathspecs", "grep", "-IHz", "^guid: ", candidate, "--", ...dirs, ...dirs.map(d => d + ".meta")]);
+    // A Unicode escape can split any part of the reference, including the GUID prefix and its colon.
+    // Send variable-length GUID lists through stdin to keep the Windows command line bounded.
+    matches = execFileSync("git", [...gitConfig, "--no-replace-objects", "grep", "--no-textconv", "-alziF", "-f", "-",
+      candidate, "--", ":(icase)*.asmdef", ":(icase)*.asmref"],
+      { cwd: root, input: ["\\u", ...names, ...ids].join("\n") + "\n", encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: gitEnv() });
   } catch (error) {
     if ((error as { status?: number }).status === 1) return;
-    throw conflict("无法核对验收目录的资源标识，请检查候选版本。");
+    throw new HostError("runtime_error", "无法读取冻结版本的程序集引用，请检查 Git 后重试。");
   }
-  const ids = new Set([...metadata.matchAll(/\.meta\0guid: ([\da-f]{32})\s*$/gim)].map(match => match[1]));
+  for (const match of paths(matches)) {
+    const file = match.slice(candidate.length + 1);
+    if (isFixtureFile(file, dirs)) continue;
+    const source = reviewGit(root, ["--no-replace-objects", "cat-file", "blob", candidate + ":" + file]);
+    let refs: unknown;
+    try {
+      const data = JSON.parse(withoutComments(source.replace(/^\uFEFF/, ""), true));
+      refs = /\.asmref$/i.test(file) ? [data.reference] : data.references;
+    } catch { throw conflict("无法核对程序集引用，请检查 JSON：" + file); }
+    if (Array.isArray(refs) && refs.some(ref => {
+      if (typeof ref !== "string") return false;
+      const value = ref.trim().toLowerCase();
+      return names.has(value) || value.startsWith("guid:") && ids.has(value.slice(5).trim());
+    }))
+      throw conflict("正式程序集引用了仅供验收的测试程序集，请移除引用并复测：" + file);
+  }
+}
+
+// Only check concrete serialized references to excluded assets. Business constants are not evidence of pollution.
+function checkFixtureReferences(root: string, candidate: string, dirs: string[], added: string[]): void {
+  if (!dirs.length) return;
+  let metadata = "";
+  try {
+    metadata = reviewGit(root, ["--no-replace-objects", "--literal-pathspecs", "grep", "--no-textconv", "-IHzi", "^guid:", candidate, "--", ...dirs, ...dirs.map(d => d + ".meta")]);
+  } catch (error) {
+    if ((error as { status?: number }).status !== 1) throw conflict("无法核对验收目录的资源标识，请检查候选版本。");
+  }
+  const ids = new Set([...metadata.matchAll(/\.meta\0guid:[ \t]*([\da-f]{32})[ \t]*\r?$/gim)].map(match => match[1]!.toLowerCase()));
+  checkEditorTestReferences(root, candidate, dirs, added, ids);
   if (!ids.size) return;
   let matches: string;
   try {
-    matches = execFileSync("git", [...gitConfig, "grep", "-Ilzi", "-F", "-f", "-", candidate, "--", "*.prefab", "*.unity", "*.asset", "*.mat", "*.anim", "*.controller", "*.meta", "*.asmdef", "*.asmref"],
+    matches = execFileSync("git", [...gitConfig, "--no-replace-objects", "grep", "--no-textconv", "-Ilzi", "-F", "-f", "-", candidate, "--", "*.prefab", "*.unity", "*.asset", "*.mat", "*.anim", "*.controller", "*.meta"],
       { cwd: root, input: [...ids].flatMap(id => ["guid: " + id, "GUID:" + id]).join("\n") + "\n", encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: gitEnv() });
   } catch (error) {
     if ((error as { status?: number }).status === 1) return;
@@ -241,10 +282,10 @@ export function integrationCommit(cwd: string, target: string, candidate: string
   const root = reviewRoot(cwd);
   const delta = paths(reviewGit(root, ["diff", "--name-only", "--no-renames", "-z", target, candidate, "--"]));
   const omitted = delta.filter(path => isFixtureFile(path, dirs));
-  checkIgnoredAdditions(root, target, candidate, dirs);
+  const added = checkIgnoredAdditions(root, target, candidate, dirs);
   if (dirs.length) {
     checkSourceImports(root, candidate, dirs);
-    checkFixtureReferences(root, candidate, dirs);
+    checkFixtureReferences(root, candidate, dirs, added);
   }
   if (!omitted.length) return candidate;
   if (omitted.length === delta.length) return target;
@@ -387,7 +428,56 @@ async function mergeDelivery(sandbox: string, base: string, left: string, snapsh
   return merged;
 }
 
-export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: EvidenceCheck, dirs = fixturePaths(cwd, target), remote = false, resolutions?: ReviewResolution[]): Promise<string> {
+export type OrderTestInput = { file: string; assemblyReferences?: string[]; uiKit?: string };
+
+// Add only Host-owned sidecars after the ordinary merge and exact delivery-path check.
+// The worker's index and the target branch never receive generated test files.
+async function orderTestTree(root: string, tree: string, target: string, scratch: string, dirs: string[], project: string | undefined, test: OrderTestInput) {
+  const file = test.file, folder = posix.dirname(file), dir = posix.dirname(folder);
+  if (project === undefined || !dirs.includes(dir) || !dir.startsWith(project ? project + "/Assets/" : "Assets/") ||
+      posix.basename(folder) !== "AmoEditMode" || !/^[A-Za-z_][A-Za-z0-9_]*\.cs$/.test(posix.basename(file)))
+    throw new FixtureMetaError("独立 EditMode 测试必须位于已授权的 Unity 测试目录中。");
+  const ls = (ref: string, ...paths: string[]) => asyncGit(root, ["--literal-pathspecs", "ls-tree", "-z", ref, "--", ...paths]);
+  const [entry, previous, changed, siblings] = await Promise.all([
+    ls(tree, file), ls(target, folder, folder + ".meta"),
+    asyncGit(root, ["--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z", target, tree, "--", ...dirs.flatMap(d => [d, d + ".meta"])]),
+    asyncGit(root, ["--literal-pathspecs", "ls-tree", "-z", "--name-only", tree, "--", dir + "/"]),
+  ]);
+  if (!/^100(?:644|755) blob /.test(entry) || previous || changed !== file + "\0" ||
+      paths(siblings).some(p => p !== folder && [folder.toLowerCase(), folder.toLowerCase() + ".meta"].includes(p.toLowerCase())))
+    throw new FixtureMetaError("独立 EditMode 只允许在空的 AmoEditMode 子目录中新增一个 .cs 文件。不要手写程序集或 .meta。");
+  const length = Number(await asyncGit(root, ["cat-file", "-s", tree + ":" + file]));
+  if (!length || length > 1024 * 1024) throw new FixtureMetaError("独立 EditMode 测试须为 1 MiB 以内的非空 UTF-8 文件。");
+  const { stdout } = await run("git", [...gitConfig, "cat-file", "blob", tree + ":" + file], { cwd: root, encoding: "buffer", windowsHide: true, timeout: 30000, env: gitEnv() });
+  const assembly = editModeAssembly(file);
+  if (test.uiKit !== undefined && test.uiKit !== EDITMODE_KIT_VERSION)
+    throw new FixtureMetaError("UI 预览工具版本已变化，请重新核对 plan.shared.uiKit 后提交。");
+  const { files } = projectEditorTest(test, stdout, { folder, assembly, projectedFile: file, definition: folder + "/" + assembly + ".asmdef" });
+  if (test.uiKit) {
+    // The worker's single-file contract disallows a second dot in the basename.
+    const helper = folder + "/Amo.UiPreview.cs";
+    files.set(helper, Buffer.from(EDITMODE_KIT_SOURCE));
+    files.set(helper + ".meta", editorTestMeta(helper, "MonoImporter"));
+  }
+  files.delete(file);
+  if (!await ls(tree, dir + ".meta")) files.set(dir + ".meta", editorTestMeta(dir, "DefaultImporter"));
+  const index = { GIT_INDEX_FILE: join(scratch, "editor-index") };
+  await asyncGit(root, ["read-tree", tree], index);
+  const attrs = paths(await asyncGit(root, ["check-attr", "--cached", "-z", "filter", "--", file, ...files.keys()], index));
+  if (attrs.length !== (files.size + 1) * 3 || attrs.some((v, i) => i % 3 === 2 && !["unspecified", "unset"].includes(v)))
+    throw new FixtureMetaError("独立 EditMode 测试目录不能使用自定义 Git 过滤器。");
+  const args = ["update-index", "--add"];
+  for (const [path, bytes] of files) {
+    const tmp = join(scratch, "editor-input");
+    await writeFile(tmp, bytes);
+    const oid = (await asyncGit(root, ["hash-object", "-w", "--no-filters", "--", tmp])).trim();
+    args.push("--cacheinfo", "100644," + oid + "," + path);
+  }
+  await asyncGit(root, args, index);
+  return (await asyncGit(root, ["write-tree"], index)).trim();
+}
+
+export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: EvidenceCheck, dirs = fixturePaths(cwd, target), remote = false, resolutions?: ReviewResolution[], edit?: OrderTestInput): Promise<string> {
   const inputs = "cwd" in evidence ? [evidence] : evidence;
   if (!inputs.length) throw conflict("找不到可接入的工作树交付。");
   const unityDirectory = dirs.some(dir => /(?:^|\/)Assets\//.test(dir)) ? resolveUnityLayout(cwd, target)?.directory : undefined;
@@ -398,7 +488,8 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
       // No upstream delta to merge. snapshotDelivery has verified common object storage,
       // exact paths and delivery ownership. Pin only under AMO's private namespace.
       if (!pin.startsWith("refs/amo/")) throw conflict("验收版本只能固定在 AMO 专用引用下。");
-      const tree = await snapshotDelivery(root, repository(single.cwd, "--show-toplevel"), single, target, scratch, "index-0", assertEvidence, dirs, remote);
+      let tree = await snapshotDelivery(root, repository(single.cwd, "--show-toplevel"), single, target, scratch, "index-0", assertEvidence, dirs, remote);
+      if (edit) tree = await orderTestTree(root, tree, target, scratch, dirs, unityDirectory, edit);
       const candidate = single.changedPaths?.length ? await commit(root, tree, target, "AMO Plane original project review") : target;
       await verifyFixtureMetas(root, candidate, dirs, unityDirectory);
       await assertEvidence();
@@ -420,6 +511,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
     const declared = new Set(inputs.flatMap(row => row.changedPaths ?? []));
     const extra = paths(await asyncGit(sandbox, ["diff", "--no-renames", "--name-only", "-z", target, candidate, "--"])).find(file => !declared.has(file));
     if (extra) throw conflict(`合入目标版本后会改动交付清单外的文件：${extra}。请退回重新核对。`);
+    if (edit) candidate = await commit(sandbox, await orderTestTree(sandbox, tree, target, scratch, dirs, unityDirectory, edit), target, "AMO Plane original project review");
     await verifyFixtureMetas(sandbox, candidate, dirs, unityDirectory);
     await assertEvidence();
     await asyncGit(root, ["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", sandbox, `${candidate}:${pin}`]);

@@ -15,8 +15,10 @@ import type { PlatformHost } from "../../platform-host.js";
 import { HostError, PENDING_DELIVERY_DECISION, textPreview } from "../../core/shared.js";
 import { unityCriteria, unityVisualFile } from "../../core/unity-test-plan.js";
 import { callPlugin, orderPreferences, pluginEnabled, withPluginWork } from "../../plugins/ports.js";
+import { checkedReport } from "../../core/order-report.js";
 import { buildDeliveryReport, type ReportCommit } from "./delivery-report.js";
 import type { GorillaDelivery, ReportReceipt } from "../gorilla/board.js";
+import { MAX_VISUAL_BYTES, pictureBlob, type ScreenshotIdentity } from "../gorilla/delivery-images.js";
 import type { OrderDispatchInput } from "../../plugins/orders.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
 import { readTaskCheckoutMode } from "../../store/task-worktree.js";
@@ -33,12 +35,15 @@ import type { Workspace, WorktreeCheckoutMode } from "@amo-studio/protocol";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
 import { botUnityInstruction, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
 import { verifiedRunCheck } from "../orchestration/acceptance-checks.js";
-import { bindingIssues, earlyFailures, earlyRework, failureStreak, reworkDocument, reworkInstruction, videoRequirements, videoDocument, type ReworkReview, type VideoRanges } from "./unity-rework.js";
+import { bindingIssues, earlyFailures, earlyFailureEvidence, earlyRework, failureStreak, reworkDocument, reworkInstruction, videoRequirements, videoDocument, type ReworkReview, type VideoRanges } from "./unity-rework.js";
 import { SELF_TEST_DECLARATION } from "../guide/guide.js";
 import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, PlaneUnityRun, TaskAcceptanceCheck } from "@amo-studio/protocol";
-import { deliveryPolicy, PlaneOriginalReviews, type ReviewedFile } from "./plane-original-review.js";
+import { editModeAssembly } from "../verification/editor-test.js";
+import { orderMethod } from "../verification/order-test.js";
+import { EDITMODE_KIT_VERSION } from "../verification/editmode-kit.js";
+import { deliveryPolicy, orderTestInput, PlaneOriginalReviews, type ReviewedFile } from "./plane-original-review.js";
 import { assertDeliveryBinding, type DeliveryBinding } from "./delivery-binding.js";
 import { DeliveryRepair, deliveryOrigin, deliverGit } from "./delivery-git.js";
 import { validateDeliveryCandidate } from "./delivery-validation.js";
@@ -74,8 +79,14 @@ type JobRow = {
 };
 type ApprovalRow = { plan_hash: string; operation_id: string; plan: string; base_commit: string; workspace_id: string; project_path: string; target: string };
 type WritebackRow = { result_id: string; comment_id: string | null; started_at: string; sent_at: string | null };
-type WritebackAttempt = { resultId: string; runId?: string; image?: UnityImageFormat; size?: number; submitStarted: boolean; report?: ReportReceipt; reportEnabled?: boolean; reportCode?: boolean };
-type Item = Pick<PlaneWorkItemDetail, "id" | "number" | "title" | "creator" | "creatorAvatarUrl"> & { scopeHash?: string };
+type GitReceipt = { branch: string; commit: string; unchanged: boolean };
+type WritebackAttempt = {
+  resultId: string; runId?: string; image?: UnityImageFormat; size?: number; screenshots?: ScreenshotIdentity[]; startedScreenshots?: number;
+  single?: { sha256: string; started: boolean };
+  submitStarted: boolean; report?: ReportReceipt; reportEnabled?: boolean; reportCode?: boolean;
+  recovery?: { digest: string; delivery?: GitReceipt; summary: string };
+};
+type Item = Pick<PlaneWorkItemDetail, "id" | "number" | "title" | "creator" | "creatorAvatarUrl"> & { scopeHash?: string; leadSelectsRunner?: true; requiresPlayMode?: true; requiresVisual?: true };
 type WorkerQuestions = Pick<PlaneBotJob, "decisions" | "requests" | "requestTaskIds" | "pendingOperation"> & { awaitingSession?: boolean };
 type WorkerProgress = WorkerQuestions & {
   state: "executing" | "awaiting-user" | "paused";
@@ -102,6 +113,7 @@ const LEAD_DISPATCH_INSTRUCTION = '本轮用 task_plan_propose 派工，逐项�
 const LEAD_SUMMARY_INSTRUCTION = '用 task_submit_result 提交本版候选，参数错误在本轮修正并重试。提交字段和验证步骤查 amo_guide({section:"unity-submit"})。';
 type UnityRepairPaths = { repairPaths?: string[]; newRepairPaths?: string[] };
 type BotReportReceipt = PlaneUnityBotReport & UnityRepairPaths & {
+  publicReport?: TaskResult["publicReport"];
   runId: string; documentDigest: string; acceptanceChecks?: TaskAcceptanceCheck[]; failureSignature?: string; planHash?: string;
   repairPathCorrections?: Array<Required<UnityRepairPaths> & { correctedAt: string; sessionId: string }>;
 };
@@ -110,7 +122,7 @@ type BotUnityVerification = TaskVerificationInput |
   { action: "rework-entry"; resultId: string; commit: string } |
   { action: "rework-conflicts"; resultId: string; target: string; repair?: { path: string; reason: string } } |
   { action: "resolve-conflicts"; resultId: string; target: string; files: ReviewedFile[] } |
-  ({ action: "report"; resultId?: string; runId: string; passed: boolean; verdict: string; reworkReview?: ReworkReview; videoRanges?: VideoRanges; visualReview?: string } & UnityRepairPaths) |
+  ({ action: "report"; resultId?: string; runId: string; passed: boolean; verdict: string; publicReport?: TaskResult["publicReport"]; reworkReview?: ReworkReview; videoRanges?: VideoRanges; visualReview?: string } & UnityRepairPaths) |
   ({ action: "correct-repair-paths"; runId: string } & UnityRepairPaths);
 
 type UnityDecision = Extract<BotUnityVerification, { action: "report" }>;
@@ -139,8 +151,39 @@ function allRepairPaths(paths: UnityRepairPaths): string[] {
 
 const repairBlockPrefix = (runId: string) => "上轮失败 " + runId + " 对应的返工文件没有变化，已停止重复排队";
 
-function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<OrderReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
-  if (!outcome || outcome.state !== "ready" || !outcome.complete || !unityVisualFile(outcome) || !checks.length ||
+// Public copy can exceed the topic document limit. Keep it in the receipt, bound to the review,
+// while preserving the document-only digest of existing receipts.
+function reportDocumentDigest(body: string, content?: TaskResult["publicReport"]) {
+  const hash = createHash("sha256").update(body);
+  if (content) hash.update("\0").update(JSON.stringify(content));
+  return hash.digest("hex");
+}
+
+// Bind the exact already-approved public summary, files and Git receipt to one acceptance.
+// No raw test logs, local paths or review comments need to be copied into the retry record.
+function recoveryDigest(job: JobRow, result: TaskResult, target: LockedTarget | undefined, commit: string, receipt: BotReportReceipt, attempt: WritebackAttempt) {
+  return createHash("sha256").update(JSON.stringify([job.id, job.item_id, job.source, job.viewer_id, job.workspace_id, job.base_commit,
+    job.approved_plan_hash, target, result.taskId, result.id, result.reviewedBy, result.planeWorkerResultIds, result.worktrees,
+    commit, receipt.docId, receipt.documentDigest, receipt.runId, receipt.acceptanceChecks, attempt.screenshots, attempt.report,
+    attempt.reportEnabled, attempt.reportCode, attempt.submitStarted, attempt.recovery?.delivery, attempt.recovery?.summary,
+    ...(attempt.single ? [attempt.single, attempt.image, attempt.size] : []),
+    ...((receipt.publicReport || result.publicReport) ? [receipt.publicReport, result.publicReport] : [])])).digest("hex");
+}
+
+function allPicturesStarted(attempt: WritebackAttempt) {
+  const { report, image, screenshots, single } = attempt;
+  if (attempt.reportEnabled && !report) return false;
+  if (report?.embedded) return report.embedded.runId === attempt.runId && report.embedded.format === image &&
+    report.embedded.count === (screenshots?.length ?? 1) && !!(screenshots || single);
+  if (screenshots) return image === "png" && screenshots.length > 0 && attempt.startedScreenshots === screenshots.length;
+  return single?.started === true;
+}
+
+function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<OrderReviews["botOutcome"]>>, edit?: TaskResult["unityEditModeTest"]): TaskAcceptanceCheck[] | undefined {
+  if (!outcome || outcome.state !== "ready" || !outcome.complete || !checks.length ||
+      (!edit?.logicOnly || checks.some(c => c.videoStep || c.testEvidence?.binding)) && !unityVisualFile(outcome) ||
+      edit && (outcome.mode !== "editmode" || outcome.method !== orderMethod({ unityEditModeTest: edit }) ||
+        outcome.report?.nunit !== "passed" || outcome.report.nunitCount !== 1 || outcome.ephemeral || outcome.reusedFrom) ||
       outcome.checks.length !== checks.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
   const verified: TaskAcceptanceCheck[] = [];
   for (const [index, row] of outcome.checks.entries()) {
@@ -169,7 +212,7 @@ function hashPlan(requestId: string, baseCommit: string, plan: string): string {
 
 function itemScope(item: PlaneWorkItemDetail): Item {
   return { id: item.id, number: item.number, title: item.title, creator: item.creator, creatorAvatarUrl: item.creatorAvatarUrl,
-    scopeHash: createHash("sha256").update(JSON.stringify([item.title, item.description])).digest("hex") };
+    leadSelectsRunner: true, scopeHash: createHash("sha256").update(JSON.stringify([item.title, item.description])).digest("hex") };
 }
 
 function itemPrompt(item: PlaneWorkItemDetail): string {
@@ -601,7 +644,7 @@ export class PlaneBotJobs {
     if (!value) return;
     const receipt = JSON.parse(value) as BotReportReceipt;
     const doc = this.store.getTopicDoc(receipt.docId);
-    if (doc && createHash("sha256").update(doc.body).digest("hex") === receipt.documentDigest) return receipt;
+    if (doc && reportDocumentDigest(doc.body, receipt.publicReport) === receipt.documentDigest) return receipt;
   }
 
   // Identify a comparison commit only. The new candidate still needs its own run and report.
@@ -628,6 +671,7 @@ export class PlaneBotJobs {
   private unityCandidate(job: JobRow, result: TaskResult, commit: string): UnityCandidate {
     return { jobId: job.id, workspaceId: job.workspace_id, taskId: result.taskId, path: job.planned_project_path!, base: job.base_commit!,
       item: (JSON.parse(job.item_data) as Item).number, resultId: result.id, commit, submittedAt: result.createdAt, unityTestSource: result.unityTestSource,
+      ...(result.unityEditModeTest && result.unityTestSource && { orderTestAssembly: editModeAssembly(result.unityTestSource), logicOnly: result.unityEditModeTest.logicOnly }),
       freezeMs: this.originalReviews.freezeDuration(result.taskId, result.id, commit) };
   }
 
@@ -679,7 +723,8 @@ export class PlaneBotJobs {
     if (!job || !this.earlyCurrent(job, leaf, early) || early.state !== "passed" || !early.runId || !early.pin ||
         result.submittedByLead?.termId !== early.termId || result.submittedByLead.generation !== early.generation ||
         result.planeWorkerResultIds[0] !== leaf.id || leaf.reviewedBy !== "manager" || leaf.state !== "accepted" ||
-        result.planePlanHash !== leaf.planePlanHash || result.unityPlayModeTest !== early.method || result.unityTestSource !== early.file) return;
+        result.planePlanHash !== leaf.planePlanHash || (result.unityEditModeTest?.method ?? result.unityPlayModeTest) !== early.method || result.unityTestSource !== early.file ||
+        JSON.stringify(result.unityEditModeTest) !== JSON.stringify(leaf.unityEditModeTest)) return;
     const tree = result.worktrees?.[0], source = leaf.worktrees?.[0];
     if (!source?.changeDigest || tree?.changeDigest !== source.changeDigest || tree.cwd !== source.cwd ||
         tree.headCommit !== source.headCommit || tree.baseCommit !== source.baseCommit || tree.workingTreeDirty !== source.workingTreeDirty) return;
@@ -778,7 +823,7 @@ export class PlaneBotJobs {
         if (!update({ pin })) return;
       }
       if (!this.originalReviews.earlyPinned(scope, early)) throw new HostError("conflict", "目标分支或冻结引用已变化。");
-      const candidate = this.earlyCandidate(job, leaf, early), method = "UnityTests.PlayMode." + early.method;
+      const candidate = this.earlyCandidate(job, leaf, early), method = orderMethod(leaf, early.method);
       const checks = leaf.acceptanceChecks ?? [];
       const last = () => this.unityReviews.latestRun(job.id, root, early.candidateId, candidate.commit);
       const existing = last();
@@ -787,7 +832,7 @@ export class PlaneBotJobs {
         // An NUnit failure can coexist with a checkout recovery error. Its run alone
         // may look environmental, so also consult the original worker disposition.
         const failed = this.host.orchestration.results(leaf.taskId).findLast(row => row.earlyUnity?.jobId === job.id && (row.earlyUnity.state === "failed" || row.earlyUnity.failure) &&
-          row.earlyUnity.method === early.method && row.earlyUnity.pin?.target === early.pin?.target &&
+          row.earlyUnity.method === early.method && JSON.stringify(row.unityEditModeTest) === JSON.stringify(leaf.unityEditModeTest) && row.earlyUnity.pin?.target === early.pin?.target &&
           row.worktrees?.[0]?.changeDigest === leaf.worktrees?.[0]?.changeDigest && row.planePlanHash === scope.planHash);
         if (failed?.earlyUnity?.runId) throw new UnityRetryBlocked("与失败运行 " + failed.earlyUnity.runId + " 的交付和入口相同，已停止重复排队。");
         this.checkUnityRetry(job, scope.planHash, candidate, method, !early.manualStart);
@@ -812,13 +857,15 @@ export class PlaneBotJobs {
           " 保留原卡与候选，先用 team_unity_verification(action=status) 核对。环境恢复后用 action=start 和原方法重试。" });
         return;
       }
-      const passed = passingUnityChecks(checks, outcome);
+      const passed = passingUnityChecks(checks, outcome, leaf.unityEditModeTest);
       if (!passed || checks.some(c => c.videoStep) && !outcome.frameCount) {
-        const failure = outcome.diagnostics?.summary ?? outcome.message ?? (bindingIssues(checks, outcome.checks).join("，") || "逐项断言、截图或帧索引不完整。");
-        failCheck("test", stamp + failure.slice(0, 1000), runId);
+        const failure = outcome.diagnostics?.summary ?? outcome.message ?? "逐项断言、截图或帧索引不完整。";
+        failCheck("test", stamp + earlyFailureEvidence(early, checks, outcome, failure), runId);
         return;
       }
-      update({ state: "passed", runId, message: stamp + "Unity 已完成实测。读齐本卡依据，用 team_unity_verification(action=status) 核对实测和原图。只调用一次 action=report，传 resultId=workerResultId、runId、passed、verdict，画面步骤附实际 videoRanges。Host 按此决定验收或退回原卡，同版自动汇总并生成报告。不必另调 task_review_result 或 task_submit_result。" });
+      const evidence = leaf.unityEditModeTest?.logicOnly ? "核对本轮纯逻辑断言和日志" : "核对实测和原图";
+      update({ state: "passed", runId, message: stamp + `Unity 已完成实测。读齐本卡依据，用 team_unity_verification(action=status) ${evidence}。只调用一次 action=report，传 resultId=workerResultId、runId、passed、verdict，画面步骤附实际 videoRanges。Host 按此决定验收或退回原卡，同版自动汇总并生成报告。不必另调 task_review_result 或 task_submit_result。` +
+        (orderPreferences(this.store).deliveryReport ? "通过时在同一次 report 按 order-delivery 填 publicReport，写清概览、操作与实测。有依据时附图片标题和互动步骤。" : "") });
     } catch (error) {
       if (!this.running || !this.verification) return;
       const detail = error instanceof HostError ? error.message.slice(0, 600) : "未能核实冻结版本或运行记录。";
@@ -892,7 +939,7 @@ export class PlaneBotJobs {
     }
     const latest = results.at(-1), block = job.error;
     const review = latest?.state === "returned" && latest.review === block && block?.startsWith(repairBlockPrefix(run.id)) &&
-      latest.unityPlayModeTest && run.method === "UnityTests.PlayMode." + latest.unityPlayModeTest
+      (latest.unityPlayModeTest || latest.unityEditModeTest) && run.method === orderMethod(latest)
       ? this.originalReviews.view(scope, latest.id) : undefined;
     let resumedCandidateId: string | undefined, message: string | undefined;
     if (latest && block && review?.commit && ["ready", "stale"].includes(review.state)) {
@@ -959,10 +1006,10 @@ export class PlaneBotJobs {
         !receipt?.passed || receipt.docId !== result.planeBotVerification?.documentId) return;
     const candidate = this.unityCandidate(job, result, review.commit);
     const run = (review.unity ?? this.unityReviews.view(candidate))?.current;
-    if (run?.id !== receipt.runId || run.state !== "ready" || !unityVisualFile(run)) return;
+    if (run?.id !== receipt.runId || run.state !== "ready" || !unityVisualFile(run) && !result.unityEditModeTest?.logicOnly) return;
     if (receipt.acceptanceChecks) return receipt.acceptanceChecks;
     const outcome = await this.unityReviews.botOutcome(candidate);
-    return outcome?.id === receipt.runId ? passingUnityChecks(result.acceptanceChecks ?? [], outcome) : undefined;
+    return outcome?.id === receipt.runId ? passingUnityChecks(result.acceptanceChecks ?? [], outcome, result.unityEditModeTest) : undefined;
   }
 
   private consecutiveFailures(jobId: string, taskId: string, planHash: string, pending: boolean) {
@@ -971,19 +1018,23 @@ export class PlaneBotJobs {
     return failureStreak(reports, planHash, documents, pending);
   }
 
-  private async unityFixtures(job: JobRow, scope: NonNullable<ReturnType<PlaneBotJobs["originalScope"]>>, result?: TaskResult) {
+  private async unityFixtures(job: JobRow, scope: NonNullable<ReturnType<PlaneBotJobs["originalScope"]>>, result?: TaskResult, mode?: "editmode" | "playmode") {
     const view = this.originalReviews.view(scope, result?.id);
     const target = view?.target ?? scope.base;
-    const history = this.originalReviews.fixtureHistory(scope, job.viewer_id, view?.branch || job.start_branch || undefined);
-    const context = (JSON.parse(job.item_data) as Item).title + "\n" + scope.plan;
-    return unityFixturePlan(scope.path, scope.base, target, view?.state === "ready" ? view.commit : undefined, history, context);
+    const history = this.originalReviews.fixtureHistory(scope, job.viewer_id, view?.branch || job.start_branch || undefined, (id, sent, commit) => {
+      const receipt = this.botUnityReport(id, sent.id, commit);
+      return !!sent.planeBotVerification?.documentId && !!receipt?.runId && receipt.passed && receipt.planHash === sent.planePlanHash && receipt.docId === sent.planeBotVerification?.documentId &&
+        !!this.store.db.prepare("SELECT 1 FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ? AND comment_id IS NOT NULL AND sent_at IS NOT NULL").get(id, sent.id);
+    });
+    const preferredMode = result?.unityEditModeTest ? "editmode" : result?.unityPlayModeTest ? "playmode" : undefined;
+    return unityFixturePlan(scope.path, scope.base, target, view?.state === "ready" ? view.commit : undefined, history, mode ?? preferredMode);
   }
 
   /** A stack frame identifies the fixture, never permission to change application code.
    * Keep ambiguous failures and dependent deliveries with the lead for diagnosis. */
   private failureOwner(result: TaskResult, detail: string) {
     const file = result.unityTestSource?.replaceAll("\\", "/");
-    if (!file || !result.unityPlayModeTest || result.unityReviewTaskId || !result.planeWorkerResultIds?.length ||
+    if (!file || !result.unityPlayModeTest && !result.unityEditModeTest || result.unityReviewTaskId || !result.planeWorkerResultIds?.length ||
         !detail.replaceAll("\\", "/").includes(file + ":") || !result.worktrees?.some(row => row.changedPaths?.includes(file))) return;
     const children = this.activeDescendants(result.taskId).map(t => this.host.orchestration.results(t.id).at(-1));
     const owners = children.filter((r): r is TaskResult => !!r && r.managerTaskId === result.taskId && r.state === "accepted" &&
@@ -1014,19 +1065,23 @@ export class PlaneBotJobs {
           service.deliveryDecisions(root).length) stale();
     };
     current();
+    if (leaf.unityEditModeTest && outcome?.failureStage === "environment")
+      throw new HostError("conflict", "本轮独立测试证据已失效。请用 action=status 核对，再按原入口重试，保留执行交付。");
     if (!input.passed) {
       const failures = 1 + earlyFailures(service.results(leaf.taskId).slice(0, -1), job.id, scope.planHash);
       const review = reworkDocument(failures, input.reworkReview);
       service.review(sessionId, leaf.id, false, [input.verdict, review].filter(Boolean).join("\n"), undefined, { versions: new Map(), rejectedRun: input.runId });
       return { state: "returned", workerResultId: leaf.id, runId: input.runId };
     }
-    if (outcome?.id !== input.runId || !passingUnityChecks(checks, outcome)) return stale();
+    if (outcome?.id !== input.runId || !passingUnityChecks(checks, outcome, leaf.unityEditModeTest)) return stale();
     videoDocument(checks, outcome.frameCount, input.videoRanges, outcome.visualAudit, input.visualReview);
+    checkedReport(input.publicReport, checks.length, outcome.visualAudit?.screenshots?.length);
     // Keep the ordinary evidence-read, reviewer identity and worktree checks. Only the lead can make this decision.
     await service.reviewAsync(sessionId, leaf.id, true, input.verdict, undefined, true);
     current();
     const delivery = await service.submitAsync(sessionId, leaf.summary, input.verdict, {
-      acceptanceChecks: checks, unityPlayModeTest: early.method, playModeFile: early.file, playModeCheckCount: checks.length,
+      acceptanceChecks: checks.map(({ requiredId: _workerId, ...check }) => check), ...(leaf.unityEditModeTest ? { unityEditModeTest: leaf.unityEditModeTest } :
+        { unityPlayModeTest: early.method, playModeFile: early.file, playModeCheckCount: checks.length }),
       ...(leaf.deliveryBody && { deliveryBody: leaf.deliveryBody }),
     }, async (task, session) => {
       const verify = await this.prepareOrderDelivery!(task, session);
@@ -1058,8 +1113,8 @@ export class PlaneBotJobs {
       return { startedAt, from: intake ? "intake" : "approval", approvedAt: job.approved_at, ...(sentAt && { sentAt }),
         elapsedMs: Math.max(0, (sentAt ? Date.parse(sentAt) : Date.now()) - Date.parse(startedAt)) };
     };
-    const loadFixtures = async () => {
-      const fixtures = await this.unityFixtures(job, scope, result);
+    const loadFixtures = async (mode?: "editmode" | "playmode") => {
+      const fixtures = await this.unityFixtures(job, scope, result, mode);
       this.host.botLeads.assertManagementSession(sessionId, term);
       const latest = this.host.orchestration.results(term.taskId).at(-1);
       const current = this.taskJob(term.taskId);
@@ -1069,8 +1124,20 @@ export class PlaneBotJobs {
       return fixtures;
     };
     if (input.action === "plan") {
-      const plan = previewVerification(input.request, "order");
-      const fixtures = await loadFixtures();
+      const item = JSON.parse(job.item_data) as Item;
+      const plan = previewVerification(input.request, "order", false, undefined, item.requiresPlayMode);
+      const mode = plan.shared?.mode === "editmode" ? "editmode" : "playmode";
+      const fixtures = await loadFixtures(mode);
+      if (plan.shared) Object.assign(plan.shared, { runner: mode, requiresVisual: !!item.requiresVisual || plan.visualRequested,
+        dispatch: "主控按原单和源码决定验收方式。可写实测卡填 unityScope={mode:runner,reason,visualSteps}，按 completionCriteria 的 1 起行号列需要画面的 [共享实测] 项。核对 recommendations 和 alternatives 后只传适用的入口。" });
+      if (plan.shared?.mode === "editmode") {
+        const file = "editModeFile" in fixtures ? fixtures.editModeFile : undefined;
+        if (!file) plan.blocked.push(("editModeBlocked" in fixtures && fixtures.editModeBlocked) || "未找到可授权的 Assets 测试目录，请核对项目声明。");
+        const reference = "submissionFields" in plan.shared ? plan.shared.submissionFields.unityEditModeTest : undefined;
+        if (reference && file) Object.assign(reference, { file });
+        Object.assign(plan.shared, { file, uiKit: EDITMODE_KIT_VERSION, skill: "unity-editmode",
+          guidance: "按需查 amo_guide({section:'unity-editmode'})。采用预览工具时在 unityEditModeTest.uiKit 原样填 shared.uiKit。只写单个测试 .cs，传 file、method、assemblyReferences。纯逻辑才可填 logicOnly=true。逐项输出 CHECK，保留真实图片和 videoStep。" });
+      }
       return { ...plan, fixtures, orderTiming: timing(), blocked: fixtures.blocked ? [...plan.blocked, fixtures.blocked] : plan.blocked };
     }
     const worker = (!result || result.state === "returned") && this.earlyWorker(scope.taskId);
@@ -1088,16 +1155,25 @@ export class PlaneBotJobs {
             JSON.stringify(latest.early) !== JSON.stringify(early) || !this.earlyCurrent(job, leaf, early))
           throw new HostError("conflict", "执行交付或验收状态已变化，请刷新。");
         const checks = latest.leaf.acceptanceChecks ?? [];
+        if (early.state === "passed" && leaf.unityEditModeTest && pin && outcome && outcome.id === early.runId &&
+            outcome.state === "failed" && outcome.failureStage === "environment" && this.originalReviews.earlyPinned(scope, early) &&
+            this.unityReviews.latestRun(job.id, scope.taskId, early.candidateId, pin.commit)?.id === early.runId) {
+          const message = (outcome.message ?? "本轮独立测试证据已失效。") + " 核对环境后用 action=start 和原方法重试。";
+          const blocked = this.host.orchestration.updateOrderUnity(leaf, { ...early, state: "blocked", retryable: true, message });
+          if (!blocked) throw new HostError("conflict", "提前验收记录已变化，请核对当前候选。");
+          return { state: "blocked", orderTiming: timing(), candidateId: early.candidateId, workerResultId: leaf.id, commit: pin.commit,
+            outcome, canRetry: true, method: orderMethod(leaf, early.method), message };
+        }
         if (early.state === "passed" && (!pin || !outcome || outcome.id !== early.runId || outcome.resultId !== early.candidateId || outcome.commit !== pin.commit ||
             !this.originalReviews.earlyPinned(scope, early) || this.unityReviews.latestRun(job.id, scope.taskId, early.candidateId, pin.commit)?.id !== early.runId ||
-            !passingUnityChecks(checks, outcome) || checks.some(c => c.videoStep) && !outcome.frameCount))
+            !passingUnityChecks(checks, outcome, leaf.unityEditModeTest) || checks.some(c => c.videoStep) && !outcome.frameCount))
           throw new HostError("conflict", "提前验收记录已变化，无法确认本版通过。请核对原卡及冻结版本，必要时退回原卡重新提交。");
         return { state: early.state, orderTiming: timing(), candidateId: early.candidateId, workerResultId: leaf.id, commit: pin?.commit, outcome,
           ...(early.failure && { failure: early.failure, consecutiveFailures: earlyFailures(this.host.orchestration.results(leaf.taskId), job.id, scope.planHash) }),
-          ...(early.state === "passed" && { next: "核对原执行交付和本轮画面后，仅调用 report，传本卡 resultId、runId、passed、verdict 及必要的 videoRanges。判图或实测复核不通过也用 report，传 passed=false，不用普通退回。通过后 Host 自动汇总同版交付并生成报告。",
+          ...(early.state === "passed" && { next: (leaf.unityEditModeTest?.logicOnly ? "核对原执行交付和本轮纯逻辑断言后，" : "核对原执行交付和本轮画面后，") + "仅调用 report，传本卡 resultId、runId、passed、verdict 及必要的 videoRanges。判图或实测复核不通过也用 report，传 passed=false，不用普通退回。通过后 Host 自动汇总同版交付并生成报告。" + (orderPreferences(this.store).deliveryReport ? "同次传 publicReport 组织面向发起人的概览、操作与实测，格式见 order-delivery。" : ""),
             reportFields: { resultId: leaf.id, runId: early.runId } }),
           ...(early.manualStart && early.state === "blocked" && { manualStart: true, next: "核实上轮失败和实际修复后，用 action=start 和原方法确认启动该冻结版本。" }),
-          method: "UnityTests.PlayMode." + early.method, canRetry: early.retryable === true,
+          method: orderMethod(leaf, early.method), canRetry: early.retryable === true,
           criteria: leaf.acceptanceChecks?.map(c => c.criterion), videoSteps: videoRequirements(leaf.acceptanceChecks ?? []),
           ...(outcome?.image && outcome.state === "ready" && { imagePath: outcome.screenshotPaths?.[0] ?? this.unityReviews.media(scope.taskId, outcome.id, "image").path,
             screenshotPaths: outcome.screenshotPaths }), message: early.message };
@@ -1105,9 +1181,12 @@ export class PlaneBotJobs {
       if (candidate && input.action === "log") return this.unityReviews.readRunLog(candidate, input);
       if (candidate && input.action === "start" && leaf.state === "submitted" && early.state === "blocked") {
         const last = this.unityReviews.latestRun(job.id, scope.taskId, early.candidateId, candidate.commit);
-        if (!early.retryable || last?.id !== (early.runId ?? early.retryOf) || last && last.failureStage !== "environment" ||
+        // A temporarily unavailable evidence directory can return with the original seal intact.
+        // advanceEarly will recheck that exact run, or enqueue a retry if the seal still fails.
+        const restored = leaf.unityEditModeTest && last?.state === "ready" && last.id === early.runId;
+        if (!early.retryable || last?.id !== (early.runId ?? early.retryOf) || last && last.failureStage !== "environment" && !restored ||
             input.buildTarget !== undefined && input.buildTarget !== last?.buildTarget || input.seconds !== undefined && input.seconds !== 20 ||
-            input.method !== "UnityTests.PlayMode." + early.method ||
+            input.method !== orderMethod(leaf, early.method) ||
             !this.originalReviews.earlyPinned(scope, early)) throw new HostError("conflict", "仅允许在环境恢复或主控确认修复后按原入口启动未变化的候选。");
         const resumed = this.host.orchestration.updateOrderUnity(leaf, { ...early, state: "pending", message: undefined, retryable: undefined, runId: undefined, retryOf: last?.id });
         if (!resumed) throw new HostError("conflict", "提前验收记录已变化，请核对当前候选。");
@@ -1187,7 +1266,7 @@ export class PlaneBotJobs {
     }
     const candidate = this.unityCandidate(job, result, review.commit);
     const canReworkEntry = () => !!result.planeBotVerification && result.planePlanHash === scope.planHash &&
-      !result.planeBotVerification.documentId && !result.unityPlayModeTest && !result.unityEditorMethod && !result.userReview && !result.reviewedBy &&
+      !result.planeBotVerification.documentId && !result.unityPlayModeTest && !result.unityEditModeTest && !result.unityEditorMethod && !result.userReview && !result.reviewedBy &&
       !review.evidence && !review.selfTest && !review.integrationCommit && !this.unityReviews.latestRun(job.id, result.taskId, result.id) &&
       !this.botUnityReport(job.id, result.id, candidate.commit);
     if (input.action === "rework-entry") {
@@ -1203,7 +1282,7 @@ export class PlaneBotJobs {
         throw new HostError("conflict", "验收状态已变化，请核对最新状态。");
       this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
       this.host.orchestration.recordPlaneBotVerification(scope.taskId, result.id, undefined,
-        `候选 ${candidate.commit} 缺少共享验收入口。保留业务改动与已复核的冲突，用原执行卡补齐隔离 PlayMode 主用例和验证证据。`);
+        `候选 ${candidate.commit} 缺少共享验收入口。保留业务改动与已复核的冲突，用原执行卡按 plan 补齐 EditMode 或 PlayMode 隔离测试入口和验证证据。`);
       return { state: "returned", resultId: result.id, commit: candidate.commit, fixtures,
         next: "用 task_message(purpose=reopen) 重开原实现卡，仅补验收入口。传入 plan 返回的 fixtures、检查顺序和隔离要求。核对源码与预编译，重新提交本版候选。" };
     }
@@ -1212,8 +1291,8 @@ export class PlaneBotJobs {
       if (result.unityEditorMethod && input.method !== result.unityEditorMethod)
         throw new HostError("conflict", "请使用交付时登记的 Unity Editor 静态入口。");
       if (this.botUnityReport(job.id, result.id, candidate.commit)) throw new HostError("conflict", "本版已出具验收报告，请查看 status。需更换入口或重测时请提交新版。");
-      if (result.unityPlayModeTest && input.method !== `UnityTests.PlayMode.${result.unityPlayModeTest}`) {
-        throw new HostError("conflict", "请输入这版交付固定的 PlayMode 测试。需要更换测试时先提交新版交付。");
+      if ((result.unityPlayModeTest || result.unityEditModeTest) && input.method !== orderMethod(result)) {
+        throw new HostError("conflict", `请输入这版交付固定的 ${result.unityEditModeTest ? "EditMode" : "PlayMode"} 测试。需要更换测试时先提交新版交付。`);
       }
       if (!result.unityPlayModeTest && input.method.startsWith("UnityTests.PlayMode.")) {
         await checkManualPlayMode(scope.path, candidate.commit, input.method);
@@ -1240,7 +1319,7 @@ export class PlaneBotJobs {
     const issues = outcome?.state === "ready" ? bindingIssues(result.acceptanceChecks ?? [], outcome.checks) : [];
     const failed = (outcome?.state === "failed" && outcome.failureStage !== "environment") || issues.length > 0 || input.action === "report" && !input.passed;
     const failures = failed ? this.consecutiveFailures(job.id, result.taskId, scope.planHash, !previous) : 0;
-    const fixtures = input.action === "status" && !result.unityPlayModeTest && !result.unityEditorMethod && !outcome && !previous
+    const fixtures = input.action === "status" && !result.unityPlayModeTest && !result.unityEditModeTest && !result.unityEditorMethod && !outcome && !previous
       ? await loadFixtures() : undefined;
     if (input.action === "status") return { resultId: result.id, orderTiming: timing(), commit: candidate.commit, criteria, outcome, report: previous,
       ...(outcome?.image && outcome.state === "ready" && (outcome.visualAudit?.screenshots
@@ -1253,7 +1332,7 @@ export class PlaneBotJobs {
       ...(fixtureScope ? { fixtureScope } : {}),
       ...(issues.length ? { bindingIssues: issues } : {}),
       ...(failures ? { consecutiveFailures: failures, rework: reworkInstruction(failures) } : {}),
-      ...(result.unityPlayModeTest ? { additionalTests: result.unityAdditionalTests, method: `UnityTests.PlayMode.${result.unityPlayModeTest}` } : {}) };
+      ...(result.unityPlayModeTest || result.unityEditModeTest ? { additionalTests: result.unityAdditionalTests, method: orderMethod(result) } : {}) };
     this.host.botLeads.assertManagementSession(sessionId, term);
     this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
     if (!outcome || outcome.id !== input.runId || !["ready", "failed"].includes(outcome.state) ||
@@ -1266,7 +1345,9 @@ export class PlaneBotJobs {
     if (automatic && !input.passed && (!direct || direct.file !== input.repairPaths?.[0]))
       throw new HostError("conflict", "无法确认本次失败对应的执行卡，需由主控复核。");
     const { repairPaths, newRepairPaths } = input.passed ? { repairPaths: [], newRepairPaths: [] } : this.checkedRepairPaths(candidate, input);
+    const publicReport = input.passed ? checkedReport(input.publicReport, criteria.length, outcome.visualAudit?.screenshots?.length) : undefined;
     if (previous?.runId === input.runId && previous.passed === input.passed && previous.verdict === input.verdict &&
+        JSON.stringify(previous.publicReport) === JSON.stringify(publicReport) &&
         JSON.stringify(previous.repairPaths ?? []) === JSON.stringify(repairPaths) &&
         JSON.stringify(previous.newRepairPaths ?? []) === JSON.stringify(newRepairPaths)) return previous;
     if (previous) throw new HostError("conflict", "本版已有 Unity 验收结论，如需变更请提交新版交付。");
@@ -1275,9 +1356,9 @@ export class PlaneBotJobs {
     }
     const audit = input.passed ? "" : reworkDocument(failures, input.reworkReview);
     const video = input.passed ? videoDocument(result.acceptanceChecks ?? [], outcome.frameCount, input.videoRanges, outcome.visualAudit, input.visualReview) : "";
-    const verified = input.passed ? passingUnityChecks(result.acceptanceChecks ?? [], outcome) : undefined;
+    const verified = input.passed ? passingUnityChecks(result.acceptanceChecks ?? [], outcome, result.unityEditModeTest) : undefined;
     if (input.passed && !verified) {
-      throw new HostError("conflict", "本轮游戏运行尚未实测通过全部完成条件，不能出具通过结论。动态绑定的 observed 须是含正式入口 entry 和两组 input、expected、display 的 JSON 字符串。" + issues.join("，").slice(0, 900));
+      throw new HostError("conflict", "本轮 Unity 测试尚未实测通过全部完成条件，不能出具通过结论。动态绑定的 observed 须是含正式入口 entry 和两组 input、expected、display 的 JSON 字符串。" + issues.join("，").slice(0, 900));
     }
     const failedChecks = input.passed ? [] : outcome.checks.filter((check) => !check.passed);
     const failureSignature = failedChecks.length ? createHash("sha256").update(JSON.stringify(failedChecks.map((check) =>
@@ -1296,18 +1377,18 @@ export class PlaneBotJobs {
       ...(outcome.framework ? ["**公共测试框架**　" + outcome.framework.version + (outcome.framework.loaded ? " 已核对加载及清理回执" : " 未确认加载，按原测试入口核验")] : []),
       ...(outcome.additionalTests?.length ? ["**同批 NUnit 用例**　" + outcome.additionalTests.join("、")] : []),
       ...(outcome.reusedFrom ? ["**证据来源**　复用同一代码树的实测记录 " + outcome.reusedFrom.runId + "，原提交 " + outcome.reusedFrom.commit + "。本次未重新启动 Unity。"] : []),
-      `## 运行环境\n\nUnity Editor \`${outcome.editor}\`\n\n运行入口 \`${outcome.method}\`\n\n${outcome.message ?? "游戏运行已结束。"}`,
+      `## 运行环境\n\nUnity Editor \`${outcome.editor}\`\n\n运行入口 \`${outcome.method}\`\n\n${outcome.message ?? (result.unityEditModeTest ? "独立 EditMode 测试已结束。" : "游戏运行已结束。")}`,
       `## 实测结果\n\n${checks.join("\n")}`, `## ${direct ? "自动退回依据" : "主控复核"}\n\n${input.verdict}`,
       ...(audit ? [audit] : []),
       ...(video ? [video] : []),
       ...(incremental?.itemId ? [`## 冻结版本增量复核\n\n回报 ${incremental.itemId} · ${incremental.state === "passed" ? "通过" : "有阻断问题"}\n\n${incremental.summary}`] : []),
       ...(repairPaths.length ? ["## 返工文件\n" + repairPaths.map((path) => "- " + path).join("\n")] : []),
       ...(newRepairPaths.length ? ["## 返工需新增的文件\n" + newRepairPaths.map((path) => "- " + path).join("\n")] : []),
-      unityVisualFile(outcome) ? "本版画面和 Unity 日志在工单的「共享 Unity 验收」中查看。" : "本轮未保存有效画面，请查看运行日志。"].join("\n\n");
+      result.unityEditModeTest?.logicOnly ? "本轮核对纯逻辑，不覆盖画面和完整游戏启动。" : unityVisualFile(outcome) ? "本版画面和 Unity 日志在工单的「共享 Unity 验收」中查看。" : "本轮未保存有效画面，请查看运行日志。"].join("\n\n");
     return this.host.transaction(() => {
       const doc = this.host.topicDocs.create(topicId, { title: `${candidate.item} · Unity 验收 ${candidate.commit.slice(0, 8)}`, body });
       const receipt: BotReportReceipt = { runId: outcome.id, docId: doc.id, passed: input.passed, verdict: input.verdict,
-        documentDigest: createHash("sha256").update(doc.body).digest("hex"), planHash: scope.planHash,
+        documentDigest: reportDocumentDigest(doc.body, publicReport), planHash: scope.planHash, ...(publicReport && { publicReport }),
         ...(repairPaths.length ? { repairPaths } : {}), ...(newRepairPaths.length ? { newRepairPaths } : {}),
         ...(failureSignature ? { failureSignature } : {}), ...(verified ? { acceptanceChecks: verified } : {}) };
       this.store.setKv(this.unityReportKey(job.id, result.id, candidate.commit), JSON.stringify(receipt));
@@ -1506,14 +1587,14 @@ export class PlaneBotJobs {
       }
     }
     const preparation = result.planeBotVerification?.resumedAt ? "resume-" + result.planeBotVerification.resumedAt : "prepare";
-    const needsEntry = !run && !result.unityPlayModeTest && !result.unityEditorMethod;
+    const needsEntry = !run && !result.unityPlayModeTest && !result.unityEditModeTest && !result.unityEditorMethod;
     const id = `plane-unity-notice:${result.id}:${candidate.commit}:${run?.id ?? preparation}:${sessionId}` + (needsEntry ? ":entry" : "");
     if (this.store.getItem(id)) return;
     let startError: string | undefined;
     let retryBlocked = false;
-    if (!run && result.unityPlayModeTest) {
+    if (!run && (result.unityPlayModeTest || result.unityEditModeTest)) {
       try {
-        await this.verifyUnityByBot(sessionId, { action: "start", method: `UnityTests.PlayMode.${result.unityPlayModeTest}` }, true);
+        await this.verifyUnityByBot(sessionId, { action: "start", method: orderMethod(result) }, true);
         if (review.target) await this.parallelReview(job, result, candidate.commit, review.target, sessionId);
         return;
       } catch (error) {
@@ -1536,6 +1617,7 @@ export class PlaneBotJobs {
     await this.host.sessions.inbox.put(sessionId, run
       ? run.state === "ready"
         ? "【Unity 测试完成，等待主控复核】调用 team_unity_verification(action=status) 核对本版提交、运行 ID 和逐项实测，再调用 action=report。业务断言失败时在原执行树修复。" +
+          (orderPreferences(this.store).deliveryReport ? "同一次 report 可传 publicReport，按 order-delivery 撰写对外导览，verdict 仅供内部复核。" : "") +
           (result.unityReviewTaskId ? "核对 incrementalReview。waiting 时结束本轮等待回报，blocked 或 failed 时记录未通过及原因，退回修复。复核与实测均通过才可报告成功。" : "") +
           (result.acceptanceChecks?.some(c => c.videoStep) ? "逐项核对 status.videoSteps 的实际可见操作和结果，在通过报告中填写 videoRanges。单张 PNG 填 0–0，独立截图按 screenshotPaths 从 0 编号，GIF 按本轮 frame-index.tsv 填写。不得推算或填造帧号。" : "") +
           (issues.length ? "\n动态绑定证据未通过：" + issues.join("，").slice(0, 700) + "\n" + escalation : "")
@@ -1546,7 +1628,7 @@ export class PlaneBotJobs {
             : `【Unity 测试未通过】运行 ${run.id} 失败。\n${(run.message?.includes("验收上报格式错误") ? run.message : run.diagnostics?.summary ?? run.message ?? "").slice(0, 700)}\n${escalation}\n${UNITY_REWORK_INSTRUCTION}\n${PLANE_REPAIR_INSTRUCTION}`
       : startError ? retryBlocked
         ? `【共享 Unity 验收已阻止重复空转】${startError}\n若失败报告列错文件，用 team_unity_verification(action=correct-repair-paths, runId=失败运行ID) 订正，无需重新提交已有修复。`
-        : `【共享 Unity 验收未能自动排队】${startError}。排除阻塞后用 team_unity_verification(action=start, method=UnityTests.PlayMode.${result.unityPlayModeTest}) 重试。`
+        : `【共享 Unity 验收未能自动排队】${startError}。排除阻塞后用 team_unity_verification(action=start, method=${orderMethod(result)}) 重试。`
       : needsEntry
         ? "【Unity 验收版本已准备】先调用 team_unity_verification(action=status) 核对 fixtures 和本单入口。有已核实的 Editor 静态入口或完整 PlayMode 主用例时用 action=start 和 method 运行。确认没有可用入口且 canReworkEntry 为真时，调用 action=rework-entry，传入 status 的 resultId 和 commit。收到 returned 后重开原实现卡，仅补齐隔离用例。不要要求用户提供 Host 已识别的目录、程序集或方法名。"
         : `【Unity 验收版本已准备】用 team_unity_verification(action=start) 和已登记的 method 运行游戏并保存截图。检查以本版 acceptanceChecks 顺序为准。入口 ${result.unityEditorMethod}`, undefined, id, { purpose: "notification", afterTurn: true });
@@ -1605,7 +1687,7 @@ export class PlaneBotJobs {
           if (!job || !early.pin || !early.runId) return;
           try {
             this.unityReviews.bindCandidate(this.unityCandidate(job, result, early.pin.commit), early.candidateId, early.runId,
-              "UnityTests.PlayMode." + early.method, result.acceptanceChecks!.length);
+              orderMethod(result, early.method), result.acceptanceChecks!.length);
           } catch { this.host.log("提前验收证据无法绑定，按整单重新运行。"); }
         },
       });
@@ -3031,7 +3113,7 @@ export class PlaneBotJobs {
       !["idle", "error", "interrupted"].includes(session.status) || !activeManagementTerm(this.store, session) || session.goal?.status === "active" ||
       this.host.sessions.inbox.isPaused(session.id) || this.managedQuestions(job, rootId, true)) return;
     const latest = this.host.orchestration.results(rootId).at(-1);
-    if (latest?.state === "accepted" || latest?.state === "submitted" && (!latest.unityPlayModeTest || !this.canVerifyUnity(session.id) ||
+    if (latest?.state === "accepted" || latest?.state === "submitted" && (!latest.unityPlayModeTest && !latest.unityEditModeTest || !this.canVerifyUnity(session.id) ||
       latest.planeBotVerification?.documentId) || this.leadSummary(job)) return;
     if (!latest && !this.store.db.prepare("SELECT 1 FROM plane_bot_managed_members WHERE job_id = ? AND plan_hash = ? LIMIT 1").get(job.id, planHash)) return;
     const [turn] = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
@@ -3487,13 +3569,32 @@ export class PlaneBotJobs {
     const original = scope ? this.originalReviews.view(scope, result.id) : undefined;
     const target = this.target(job);
     const pushed = this.originalReviews.pushedCommit(taskId, result.id);
+    const attemptKey = writebackAttemptKey(taskId);
+    const saved = this.store.getKv(attemptKey)?.value;
+    const previousAttempt = saved ? JSON.parse(saved) as WritebackAttempt : undefined;
+    const recovery = previousAttempt?.resultId === result.id && previousAttempt.recovery ? previousAttempt : undefined;
+    const reportReceipt = original?.commit && result.planeBotVerification?.documentId ? this.botUnityReport(job.id, result.id, original.commit) : undefined;
     const currentResult = () => {
       const current = this.running ? this.findJob(job.id) : undefined;
       if (current && target) this.checkTarget(current, target);
       if (result.reportOnly && current && !this.sameAccount(current)) return false;
-      return !!current && this.accepted(current)?.id === result.id;
+      const accepted = current && this.accepted(current);
+      if (!current || !accepted || accepted.id !== result.id) return false;
+      if (!recovery) return true;
+      const commit = original?.commit;
+      const receipt = commit && this.botUnityReport(current.id, accepted.id, commit);
+      return !!(commit && receipt && receipt.passed && receipt.planHash === current.approved_plan_hash &&
+        receipt.docId === accepted.planeBotVerification?.documentId && receipt.runId === recovery.runId && this.sameAccount(current) &&
+        recovery.recovery!.digest === recoveryDigest(current, accepted, this.target(current), commit, receipt, recovery) &&
+        recovery.image && this.unityReviews.matchesDeliveryMedia(this.unityCandidate(current, accepted, commit), receipt.runId, recovery.image, recovery.screenshots));
     };
-    let delivery: { branch: string; commit: string; unchanged: boolean } | undefined;
+    // Recovery only reads back files that were already sent. Posting a summary still requires live proof in beforeSubmit.
+    if (recovery && (!allPicturesStarted(recovery) || original?.resultId !== result.id || !["ready", "integrated"].includes(original.state) ||
+        !this.store.db.prepare("SELECT 1 FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ? AND sent_at IS NULL").get(job.id, result.id) || !currentResult()))
+      throw new HostError("conflict", "原单、实测回执或已发附件身份已变化，请核对后再对账。");
+    const measured = recovery ? reportReceipt?.acceptanceChecks : reportReceipt ? await this.unityChecksForDelivery(job, result, original, reportReceipt) : undefined;
+    if (result.planeBotVerification?.documentId && !measured) throw new HostError("conflict", "找不到本版 Unity 逐项实测回执，请核对运行和验收文档。");
+    let delivery = recovery?.recovery?.delivery;
     if (target && !result.reportOnly) {
       const check = () => {
         if (!currentResult() || this.findJob(job.id)?.sent_result_id === result.id) throw new HostError("conflict", "工单交付已变化，停止推送。");
@@ -3509,7 +3610,18 @@ export class PlaneBotJobs {
       const readOnlyOrder = result.independentVerification && unchangedOrderTrees(scope.base, trees);
       const previous = !readOnlyOrder && job.sent_result_id && this.store.getKv(pushKey(job.id, job.sent_result_id))?.value;
       const previousResultId = previous && previous === tree.cwd ? job.sent_result_id! : undefined;
-      if (tree.changedPaths?.length || previousResultId) {
+      if (recovery) {
+        this.originalReviews.assertPushComplete(taskId, result.id);
+        if (tree.changedPaths?.length || previousResultId) {
+          if (!delivery || delivery.branch !== target.branch || !delivery.unchanged && this.store.getKv(pushKey(job.id, result.id))?.value !== tree.cwd ||
+              await deliveryOrigin(target.path) !== target.origin)
+            throw new HostError("conflict", "交付仓库或推送回执已变化，已停止对账。");
+          const head = await reviewOrigin(target.path, target.branch);
+          if (!head || head !== delivery.commit && (await git(target.path, ["--no-replace-objects", "merge-base", head, delivery.commit]).catch(() => "")).trim() !== delivery.commit)
+            throw new HostError("conflict", "远端不再包含本版交付，已停止对账。");
+          check();
+        }
+      } else if (tree.changedPaths?.length || previousResultId) {
         const strict = this.requiresSharedUnityEvidence(taskId, result);
         if (strict) this.assertSharedUnityAcceptance(taskId, result);
         if (!this.store.getKv(pushKey(job.id, result.id))) {
@@ -3519,7 +3631,7 @@ export class PlaneBotJobs {
         }
         try {
           delivery = await deliverGit({ repo: target.path, evidence: tree, branch: target.branch, origin: target.origin,
-            resultId: result.id, previousResultId, check, fixtures: deliveryPolicy(scope, scope.base, result),
+            resultId: result.id, previousResultId, check, fixtures: deliveryPolicy(scope, scope.base, result), edit: orderTestInput(result),
             candidate: strict || original?.evidence ? original?.commit : undefined,
             validate: (cwd, commit, base, verifiedCommit) => validateDeliveryCandidate({ cwd, commit, base, verifiedCommit, strict }) });
         } catch (error) {
@@ -3541,9 +3653,16 @@ export class PlaneBotJobs {
     const evidence = original?.state === "integrated" ? original.evidence : undefined;
     const prefs = orderPreferences(this.store);
     const item = JSON.parse(job.item_data) as Item;
-    const { text, html } = await callPlugin(this.store, "orders", "orders.delivery", () => ({
-      summary: result.summary, verification: result.verification, acceptanceChecks: result.acceptanceChecks,
+    // Early submissions copy the worker's pre-test text and the lead's private review. Neither is a public summary.
+    const early = measured && result.planeWorkerResultIds?.length === 1 && this.earlyWorker(taskId)?.leaf;
+    const automaticSummary = early && early.id === result.planeWorkerResultIds?.[0] && early.summary === result.summary;
+    const verifiedText = measured && (result.unityEditModeTest?.logicOnly ? "本版已通过 Unity 纯逻辑测试，不覆盖画面或完整游戏启动。" :
+      "本版 Unity 实测已通过，共 " + measured.length + " 项。");
+    const { text, html } = recovery ? { text: recovery.recovery!.summary, html: undefined } : await callPlugin(this.store, "orders", "orders.delivery", () => ({
+      summary: automaticSummary && verifiedText ? verifiedText : result.summary, verification: verifiedText ?? result.verification,
+      acceptanceChecks: measured ? measured.map(({ criterion, status }) => ({ criterion, status, detail: "" })) : result.acceptanceChecks,
       ...(prefs.deliveryReport && { report: { title: item.title, number: String(item.number) } }),
+      publicReport: measured ? reportReceipt?.publicReport : result.publicReport,
       ...(result.reportOnly && { incompleteReport: true }),
       limit: GORILLA_SUMMARY_LIMIT, bound: target ? { automatic: result.reviewedBy === "automation", branch: target.branch } : undefined,
       pushed: delivery ?? (pushed && original ? { branch: original.branch, commit: pushed } : undefined),
@@ -3553,19 +3672,26 @@ export class PlaneBotJobs {
     }));
     const current = this.running ? this.findJob(job.id) : undefined;
     if (!current || current.sent_result_id === result.id || !currentResult() || this.host.platformUnavailable(taskId)) return;
-    const attemptKey = writebackAttemptKey(taskId);
     const attempt = this.host.transaction((): WritebackAttempt => {
       const fresh = this.store.db.prepare("INSERT OR IGNORE INTO plane_bot_writebacks (job_id, result_id, started_at) VALUES (?, ?, ?)")
         .run(job.id, result.id, new Date().toISOString()).changes > 0;
       this.store.db.prepare("UPDATE plane_bot_jobs SET error = NULL WHERE id = ?").run(job.id);
       const saved = this.store.getKv(attemptKey)?.value;
+      if (recovery && (fresh || saved !== JSON.stringify(recovery))) throw new HostError("conflict", "回写记录已变化，请重新核对。");
       const previous = saved && JSON.parse(saved) as WritebackAttempt;
-      if (!fresh && previous && previous.resultId === result.id) return previous;
+      if (!fresh && previous && previous.resultId === result.id) {
+        if (reportReceipt && previous.runId && reportReceipt.runId !== previous.runId)
+          throw new HostError("conflict", "实测回执与首次回写的验收版本不一致，请重新核对。");
+        return previous;
+      }
       const run = original?.commit && original.resultId === result.id
         ? this.verification?.reviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
+      if (reportReceipt && (reportReceipt.runId !== run?.id || run.state !== "ready" || !result.unityEditModeTest?.logicOnly && !unityVisualFile(run)))
+        throw new HostError("conflict", "实测回执与当前验收版本不一致，请重新核对。");
       // 旧版仅保留回写行，沿用原来的对账方式。新版单独记录是否已经开始提交摘要。
       // Only attach pictures from this exact run. Keep legacy recordings available locally.
-      const pending = { resultId: result.id, ...(run?.state === "ready" && run.image && { runId: run.id, image: run.image }), submitStarted: !fresh,
+      const pending = { resultId: result.id, ...(run?.state === "ready" && run.image && { runId: run.id, image: run.image,
+        ...(fresh && run.image === "png" && run.visualAudit?.screenshots && { screenshots: run.visualAudit.screenshots }) }), submitStarted: !fresh,
         ...(fresh && prefs.deliveryReport && { reportEnabled: true, reportCode: !!prefs.reportCode }) };
       this.store.setKv(attemptKey, JSON.stringify(pending));
       return pending;
@@ -3575,17 +3701,59 @@ export class PlaneBotJobs {
     let comment: string;
     try {
       const { runId, size, image: format } = attempt;
-      const image = runId && format ? { runId, format, size, media: () => {
+      const image: GorillaDelivery["image"] = runId && format ? { runId, format, size, media: () => {
         const file = this.unityReviews.media(taskId, runId, "image");
-        if (!file.path.endsWith("." + format) || size !== undefined && size !== file.size) throw new HostError("conflict", "本机验收图片格式或大小已变更，请核对后重试。");
-        if (size === undefined) {
-          attempt.size = file.size;
-          this.store.setKv(attemptKey, JSON.stringify(attempt));
-        }
+        if (!file.path.endsWith("." + format) || attempt.size !== undefined && attempt.size !== file.size) throw new HostError("conflict", "本机验收图片格式或大小已变更，请核对后重试。");
         return file;
       } } : undefined;
+      const entries = attempt.screenshots;
       let report: GorillaDelivery["report"] = attempt.report ? { identity: attempt.report } : undefined;
-      if (!report && !attempt.submitStarted && attempt.reportEnabled && prefs.deliveryReport) {
+      // Persist the last outgoing attachment before its POST. An embedded group ends with the HTML itself.
+      const rememberUpload = () => {
+        if (report) attempt.report = report.identity;
+        if (original?.commit && reportReceipt?.passed && reportReceipt.acceptanceChecks?.length &&
+            reportReceipt.runId === runId && reportReceipt.planHash === job.approved_plan_hash && allPicturesStarted(attempt)) {
+          attempt.recovery = { delivery, summary: text, digest: "" };
+          attempt.recovery.digest = recoveryDigest(job, result, target, original.commit, reportReceipt, attempt);
+        }
+        this.store.setKv(attemptKey, JSON.stringify(attempt));
+      };
+      if (image && entries) {
+        // Reconcile already uploaded files even after local retention has removed the originals.
+        let files: ReturnType<OrderReviews["deliveryScreenshots"]> | undefined;
+        image.screenshots = { entries, started: attempt.startedScreenshots ?? 0, media: async index => {
+          if (recovery) throw new HostError("conflict", "本次仅核对已发送的原单截图。");
+          files ??= this.unityReviews.deliveryScreenshots(taskId, image.runId);
+          const originals = await files;
+          if (originals.length !== entries.length || originals.some((file, i) => file.label !== entries[i]?.label || file.sha256 !== entries[i]?.sha256))
+            throw new HostError("conflict", "本版验收截图与首次回写记录不一致，请重新核对。");
+          return originals[index]!;
+        }, beforeSend: count => {
+          if (recovery || !currentResult()) throw new HostError("conflict", "交付已变化，不能补传验收截图。");
+          attempt.startedScreenshots = count;
+          rememberUpload();
+        } };
+      } else if (image) {
+        if (!attempt.single && !(size && size > MAX_VISUAL_BYTES)) {
+          const file = image.media();
+          attempt.size = image.size = file.size;
+          if (file.size <= MAX_VISUAL_BYTES) {
+            const { sha256 } = await pictureBlob(file, image.format);
+            if (!currentResult()) throw new HostError("conflict", "图片核对期间交付版本已变化。");
+            // Older HTML builds saved size even before an image upload. Recheck the board before filling any gap.
+            attempt.single = { sha256, started: attempt.submitStarted };
+          }
+          this.store.setKv(attemptKey, JSON.stringify(attempt));
+        }
+        image.sha256 = attempt.single?.sha256;
+        image.started = attempt.single?.started;
+        image.beforeSend = () => {
+          if (recovery || !attempt.single || attempt.single.started || !currentResult()) throw new HostError("conflict", "交付已变化或图片已发送，请核对原单。");
+          attempt.single.started = true;
+          rememberUpload();
+        };
+      }
+      if (!recovery && !report && !attempt.submitStarted && attempt.reportEnabled && prefs.deliveryReport) {
         if (!html) throw new HostError("conflict", "团队工单插件未返回 HTML 报告，请核对插件版本。");
         let commit: ReportCommit | undefined;
         if (scope && prefs.reportCode && attempt.reportCode && !result.reportOnly) {
@@ -3598,16 +3766,23 @@ export class PlaneBotJobs {
           const latest = orderPreferences(this.store);
           if (!latest.deliveryReport || commit && !latest.reportCode || !currentResult())
             throw new HostError("conflict", "交付版本或报告分享设置已变化，请重新核对。");
-          attempt.report = identity;
-          this.store.setKv(attemptKey, JSON.stringify(attempt));
+          rememberUpload();
         } } };
       }
       comment = await this.board.finishPlaneBotItem({ taskId, source: job.source, viewerId: job.viewer_id, itemId: job.item_id, report,
         resultId: result.id, summary: text, current: currentResult, image, reconcile: attempt.submitStarted,
         beforeSubmit: () => {
           if (result.reportOnly) this.host.orchestration.assertCurrentOrderReport(taskId, result.id);
+          // A verified remote copy can confirm a previous submission after local retention, but cannot authorize a new one.
+          if (entries || attempt.single) {
+            const run = original?.commit && this.unityReviews.latestRun(job.id, taskId, result.id, original.commit);
+            if (!run || run.id !== runId || run.state !== "ready" || run.image !== format ||
+                JSON.stringify(run.visualAudit?.screenshots) !== JSON.stringify(entries) ||
+                !this.unityReviews.proof(this.unityCandidate(job, result, run.commit), run.id))
+              throw new HostError("conflict", "本机验收证据已变化，仅核对了原单附件，未提交送审。请核对本版实测后重试。");
+          }
           attempt.submitStarted = true;
-          this.store.setKv(attemptKey, JSON.stringify(attempt));
+          rememberUpload();
         } });
     } catch (error) {
       if (!this.recoveryRetriesStopped && this.store.db.isOpen && currentResult() && this.writebackRetryDelaysMs.length &&
@@ -3822,7 +3997,7 @@ export class PlaneBotJobs {
     const verifying = !managedIdle && view.state === "review" && usesBotVerification && (!receipt?.passed || !review || !["ready", "integrating"].includes(review.state));
     if (this.verification && originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
       base: originalScope.base, item: number, resultId: originalReview.resultId, commit: originalReview.commit ?? "" });
-    if (originalReview?.unity && latest && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresVisual = true;
+    if (originalReview?.unity && latest && !latest.unityEditModeTest?.logicOnly && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresVisual = true;
     if (originalReview?.unity && usesBotVerification) {
       originalReview.unity.botVerification = true;
       if (receipt) originalReview.unity.botReport = { docId: receipt.docId, passed: receipt.passed, verdict: receipt.verdict };
@@ -3840,7 +4015,9 @@ export class PlaneBotJobs {
     const activity = !compact && !archived && job.approved_at && (managedState.state ?? view.state) === "executing"
       ? { startedAt: job.approved_at, workers: this.workerActivity(job, approved.plan_hash),
           ...(early && { earlyUnity: { state: early.state, run: earlyRun && { state: earlyRun.state, waitReason: earlyRun.waitReason, failureStage: earlyRun.failureStage } } }),
-          consecutiveFailures: this.verification && usesBotVerification && latest ? this.consecutiveFailures(job.id, job.root_task_id, approved.plan_hash, !!unityFailure && !receipt) : 0 }
+          consecutiveFailures: earlyWorker && earlyWorker.early.state !== "deferred"
+            ? earlyFailures(this.host.orchestration.results(earlyWorker.leaf.taskId), job.id, approved.plan_hash)
+            : this.verification && usesBotVerification && latest ? this.consecutiveFailures(job.id, job.root_task_id, approved.plan_hash, !!unityFailure && !receipt) : 0 }
       : undefined;
     return {
       ...view, mode: "managed", taskId: null, rootTaskId: job.root_task_id, planHash: job.plan_hash ?? approved.plan_hash, baseCommit: job.base_commit ?? approved.base_commit,

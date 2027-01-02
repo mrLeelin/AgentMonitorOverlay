@@ -6,7 +6,7 @@ import { recommendLead } from "./intake-recommend.js";
 
 const answer = '{"leadBotId":"lead"}';
 function setup() {
-  const dispatcher = { id: "dispatcher", enabled: true, profileId: "local", model: "model", effort: "high", permission: "full" };
+  const dispatcher = { id: "dispatcher", name:"分派助手",purpose:"分析工单",enabled: true, profileId: "local", model: "model", effort: "high", permission: "full" };
   const lead = { id: "lead", name: "UI", purpose: "a".repeat(600), enabled: true, memory: "private" };
   const profile = { id: "local", runtime: "codex", hidden: false, unavailable: "" };
   const replyOnly = vi.fn(async (_: ReplyOnlyInput) => answer);
@@ -16,7 +16,7 @@ function setup() {
   return { dispatcher, lead, profile, replyOnly, getKv, run };
 }
 
-it.each(["codex", "claude"])("isolates the %s dispatcher and limits its input", async (runtime) => {
+it.each(["codex", "claude", "deepseek"])("isolates the %s dispatcher and limits its input", async (runtime) => {
   const { run, profile, replyOnly } = setup();
   profile.runtime = runtime;
   let files: string[] | undefined;
@@ -26,6 +26,10 @@ it.each(["codex", "claude"])("isolates the %s dispatcher and limits its input", 
   expect(files).toEqual([]);
   expect(existsSync(input.cwd)).toBe(false);
   expect(input.profileId).toBe("local");
+  expect(input.instructions).toMatch(/^## amo_whoami/);
+  expect(input.instructions).toContain("分派助手");
+  expect(input.instructions).toContain("提供配置草案和人选建议");
+  expect(input.instructions).not.toContain("private");
   expect(input.options).toEqual({ model: "model", effort: "high" });
   expect(JSON.parse(input.text)).toEqual({ title: "UI fix", candidates: [{ id: "lead", name: "UI", purpose: "a".repeat(500) }] });
 });
@@ -45,7 +49,7 @@ it.each(["global", "dispatcher", "lead", "hidden", "unavailable", "remote", "uns
   if (reason === "hidden") profile.hidden = true;
   if (reason === "unavailable") profile.unavailable = "offline";
   if (reason === "remote") profile.id = dispatcher.profileId = "remote:device:local";
-  if (reason === "unsupported") profile.runtime = "deepseek";
+  if (reason === "unsupported") profile.runtime = "dsh";
   expect(await run()).toBeNull();
   expect(replyOnly).not.toHaveBeenCalled();
 });

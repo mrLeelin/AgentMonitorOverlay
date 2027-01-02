@@ -16,6 +16,13 @@ export const TEAM_SETTINGS = platformKeys([
 ]);
 
 export const ORDER_JOBS = platformKeys([
+  { key: "plane-board-return:", scope: "operation", owner: "features/teamtasks/plane-bot-feedback.ts", what: "看板退回的工单和交付版本" },
+  { key: "plane-report-submit:", scope: "operation", owner: "features/teamtasks/plane-bot-jobs.ts", what: "本地报告按工单和版本提交的回执" },
+  { key: "plane-report-reopen:", scope: "operation", owner: "features/teamtasks/plane-bot-jobs.ts", what: "本地报告按工单和版本重开的回执" },
+  { key: "plane-intake-at:", scope: "operation", owner: "features/teamtasks/plane-bot-jobs.ts", what: "按工单登记的接单时间" },
+  { key: "plane-delivery-target:", scope: "operation", owner: "features/teamtasks/plane-bot-jobs.ts", what: "工单交付目标" },
+  { key: "plane-delivery-push:", scope: "operation", owner: "features/teamtasks/plane-bot-jobs.ts", what: "工单交付版本对应的推送记录" },
+  { key: "plane-delivery-repair:", scope: "operation", owner: "features/teamtasks/plane-bot-jobs.ts", what: "按工单保存的交付返工状态" },
   { key: "plane-bot.intake-retries", scope: "global", owner: "features/teamtasks/plane-bot-jobs.ts", what: "未创建执行根的 Plane 接单恢复次数，按原请求隔离" },
   { key: "plane-bot.ticket-chat-archive-repaired", scope: "global", owner: "features/teamtasks/plane-bot-jobs.ts", what: "历史猩球工单聊天已完成补归档" },
   { key: "plane-bot.writeback-retry:", scope: "task", owner: "features/teamtasks/plane-bot-jobs.ts", what: "当前人工验收版本的回写恢复次数，重启后保留" },

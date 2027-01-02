@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { relative } from "node:path";
-import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
+import { inTurn, isObjectId, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { PlatformHost } from "../../platform-host.js";
 import { HostError, PENDING_DELIVERY_DECISION } from "../../core/shared.js";
 import { git } from "../repository/git.js";
@@ -10,6 +10,8 @@ import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/re
 import { fixturePaths, integrateReview, integrateReviewAsync, isFixtureFile, prepareReviewCommit, pushReview, reviewOrigin, ReviewBaseChanged, ReviewMergeConflict, type ReviewResolution, scanReview, switchReviewAsync, unchangedConflictPaths } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
 import { independentChanges, resolveUnityLayout } from "../unityproject/unity-layout.js";
+import { literalDirectory } from "../unityproject/unity-project.js";
+import type { FixtureHistory } from "./unity-fixtures.js";
 
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);
@@ -83,12 +85,18 @@ function ordinaryVerification(scope: Scope, target: string, result: TaskResult) 
     independentChanges(scope.path, scope.base, changedPaths(result), target);
 }
 
+export function orderTestInput(result: TaskResult) {
+  if (!result.unityEditModeTest) return;
+  if (!result.unityTestSource) throw conflict("缺少本版独立测试文件。");
+  return { file: result.unityTestSource, assemblyReferences: result.unityEditModeTest.assemblyReferences, uiKit: result.unityEditModeTest.uiKit };
+}
+
 export function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
   const layout = resolveUnityLayout(scope.path, scope.base, target);
   const files = changedPaths(result);
   const ordinary = !!result.independentVerification && ordinaryVerification(scope, target, result);
   if (result.independentVerification && !ordinary) throw conflict("工程范围或外部依赖已变化，请重新提交并验证。");
-  const required = !!layout && !ordinary && (!!result.planeBotVerification || !!result.unityPlayModeTest || files.some(file =>
+  const required = !!layout && !ordinary && (!!result.planeBotVerification || !!result.unityEditModeTest || !!result.unityPlayModeTest || files.some(file =>
     file.startsWith(layout.directory ? layout.directory + "/" : "") && /^(Assets|Packages|ProjectSettings)\//.test(file.slice(layout.directory ? layout.directory.length + 1 : 0))));
   return fixturePaths(scope.path, target, required ? layout?.directory : undefined, files);
 }
@@ -156,7 +164,7 @@ export class PlaneOriginalReviews {
     const branch = saved.branch, local = reviewRef(scope.path, branchRef(branch));
     if (!local) throw conflict("读不到开发分支。");
     const remote = await reviewOrigin(scope.path, branch), target = remote ?? local;
-    const projected = { ...result, unityPlayModeTest: early.method };
+    const projected = result.unityEditModeTest ? result : { ...result, unityPlayModeTest: early.method };
     const fixtures = deliveryPolicy(scope, target, projected);
     if (remote && target !== scope.base && JSON.stringify(fixtures) !== JSON.stringify(deliveryPolicy(scope, scope.base, projected)))
       throw conflict("远端的验收专用目录已变化。");
@@ -167,7 +175,7 @@ export class PlaneOriginalReviews {
           reviewRef(scope.path, branchRef(branch)) !== local) throw conflict("目标开发分支或接入状态已变化。");
     };
     verify();
-    const commit = await prepareReviewCommit(scope.path, result.worktrees ?? [], target, candidateRef(scope, early.candidateId, target), verify, fixtures, !!remote);
+    const commit = await prepareReviewCommit(scope.path, result.worktrees ?? [], target, candidateRef(scope, early.candidateId, target), verify, fixtures, !!remote, undefined, orderTestInput(result));
     verify();
     return { commit, target, local, branch, remote: !!remote };
   }
@@ -204,27 +212,56 @@ export class PlaneOriginalReviews {
     return row ? JSON.parse(row.value) as SavedReview : undefined;
   }
 
-  fixtureHistory(scope: Scope, viewer: string, branch?: string) {
+  fixtureHistory(scope: Scope, viewer: string, branch?: string, delivered?: (id: string, sent: TaskResult, commit: string) => boolean) {
     if (!scope.workspaceId || !branch) return [];
     // Filter out deliveries without fixtures before limiting the metadata lookup.
-    const orders = this.host.store.db.prepare(`SELECT id, root_task_id, approved_plan_hash, sent_result_id FROM plane_bot_jobs
+    const orders = this.host.store.db.prepare(`SELECT id, root_task_id, approved_plan_hash, sent_result_id,
+      CASE WHEN json_valid(item_data) THEN json_extract(item_data, '$.title') END AS title FROM plane_bot_jobs
       WHERE viewer_id = ? AND workspace_id = ? AND planned_project_path = ? AND start_branch = ?
       AND id <> ? AND sent_result_id IS NOT NULL AND root_task_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM kv WHERE key = '${REVIEW_KEY}' || plane_bot_jobs.root_task_id
-        AND json_valid(value) AND json_extract(value, '$.state') = 'integrated' AND json_array_length(value, '$.fixtures') > 0)
+        AND json_valid(value) AND json_array_length(value, '$.fixtures') > 0
+        AND (json_extract(value, '$.state') = 'integrated' OR (json_extract(value, '$.state') = 'ready'
+          AND EXISTS (SELECT 1 FROM json_each(kv.value, '$.fixtures') AS dir, json_each(kv.value, '$.deliveryPaths') AS file
+            WHERE instr(file.value, dir.value || '/') = 1))))
       ORDER BY rowid DESC LIMIT 12`)
-      .all(viewer, scope.workspaceId, scope.path, branch, scope.id) as Array<{ id: string; root_task_id: string; approved_plan_hash: string; sent_result_id: string }>;
-    const commits: Array<{ commit: string; file?: string; method?: string }> = [];
+      .all(viewer, scope.workspaceId, scope.path, branch, scope.id) as Array<{ id: string; root_task_id: string; approved_plan_hash: string; sent_result_id: string; title?: string }>;
+    const commits: FixtureHistory[] = [];
     for (const job of orders) {
       const record = this.read(job.root_task_id);
-      if (record?.state === "integrated" && record.commit && record.fixtures?.length && record.branch === branch &&
+      if ((record?.state === "integrated" || record?.state === "ready") && isObjectId(record.commit) && record.fixtures?.length && record.branch === branch &&
           record.scope.id === job.id && record.scope.taskId === job.root_task_id && record.scope.workspaceId === scope.workspaceId &&
           record.scope.path === scope.path && record.scope.planHash === job.approved_plan_hash && record.resultId === job.sent_result_id &&
           !commits.some(row => row.commit === record.commit)) {
         // A newer delivery on the same card may name a different fixture.
         const sent = this.host.orchestration.results(job.root_task_id).find(row =>
           row.id === job.sent_result_id && row.taskId === job.root_task_id && row.planePlanHash === job.approved_plan_hash);
-        commits.push({ commit: record.commit, file: sent?.unityTestSource?.replaceAll("\\", "/"), method: sent?.unityPlayModeTest });
+        // Automatic Git delivery keeps the frozen review ready. Only the exact accepted, published
+        // result can supply a reference. Never use it as a receipt for the new order.
+        const file = sent?.unityTestSource?.replaceAll("\\", "/");
+        const method = sent?.unityEditModeTest?.method ?? sent?.unityPlayModeTest;
+        let frozenRef: string | undefined;
+        if (record.state === "ready") {
+          if (!sent || sent.state !== "accepted" || sent.managerTaskId || sent.withdrawn || sent.reopened || sent.manuallyCompletedAt ||
+              record.integration || !record.scope.base || !file || !isFixtureFile(file, record.fixtures) || !record.deliveryPaths?.includes(file)) continue;
+          const pushed = this.host.store.getKv(`plane-delivery-push:${job.id}:${sent.id}`);
+          const tree = sent.worktrees?.find(t => t.changeDigest && t.baseCommit === record.scope.base && (!t.workspaceId || t.workspaceId === scope.workspaceId) &&
+            t.changedPaths?.includes(file) && !!t.cwd && (!pushed || pushed.value === t.cwd));
+          if (!tree) continue;
+          // A fixture-only delivery leaves the branch unchanged and has no push marker.
+          // Check its private ref asynchronously with the other bounded Git reads.
+          if (!pushed) {
+            const paths = new Set(record.deliveryPaths);
+            if (sent.worktrees?.length !== 1 || !method || !sent.planeBotVerification?.documentId ||
+                !isObjectId(record.target) || record.target === record.commit ||
+                paths.size !== new Set(tree.changedPaths).size || !tree.changedPaths?.every(p => literalDirectory(p) && paths.has(p) && isFixtureFile(p, record.fixtures!)) ||
+                (sent.unityEditModeTest && (sent.unityPlayModeTest || paths.size !== 1 || !("/" + file).endsWith("/" + sent.unityEditModeTest.file)))) continue;
+            frozenRef = candidateRef(record.scope, sent.id, record.target);
+          }
+          if (!delivered?.(job.id, sent, record.commit)) continue;
+        }
+        commits.push({ commit: record.commit, file, method, ...(frozenRef && { frozenRef }),
+          ...(sent?.unityEditModeTest && { editMode: true }), ...(typeof job.title === "string" && { title: job.title.slice(0, 180) }) });
       }
       if (commits.length === 3) break;
     }
@@ -562,7 +599,7 @@ export class PlaneOriginalReviews {
       const returnedByUser = exact?.confirmedBy && saved?.resultId !== resultId && this.host.orchestration.results(scope.taskId).at(-2)?.userReview;
       const confirmed = confirmation && exact ? { ...exact, confirmedBy: confirmation.sessionId, evidence: confirmation.files } : exact?.confirmedBy && !returnedByUser ? exact : undefined;
       try {
-        next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, assertEvidence, next.fixtures, !!remote, confirmed?.files);
+        next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, assertEvidence, next.fixtures, !!remote, confirmed?.files, orderTestInput(result));
       } catch (error) {
         if (remote && result.planeBotVerification && inputs.length === 1 && error instanceof ReviewMergeConflict &&
             error.files.length && error.files.every(file => inputs[0]!.changedPaths?.includes(file.path))) {

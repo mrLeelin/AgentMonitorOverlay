@@ -25,7 +25,7 @@ export type OrderDispatchInput = {
   capacity: number;
   rows: { id: string; queued: boolean; sameAccount: boolean; approved: boolean; failedLead: boolean }[];
 };
-export type OrderDeliveryInput = Pick<TaskResult, "summary" | "verification" | "acceptanceChecks"> & {
+export type OrderDeliveryInput = Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "publicReport"> & {
   limit: number;
   report?: { number: string; title: string };
   pushed?: { branch: string; commit: string };

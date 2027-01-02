@@ -10,7 +10,7 @@ import { batchTestName, encodeSequence, FrameSamplingError, NUnitInspectionError
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./generated.js";
 import { KitError, kitReceipt, verifyKit, type Kit } from "./acceptance-kit.js";
 
-export type UnityLaunch = { archive?: string; teamCheckout?: boolean; testAssembly?: string; recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
+export type UnityLaunch = { archive?: string; teamCheckout?: boolean; logicOnly?: true; testAssembly?: string; recipe: UnityRecipe; kit?: Kit; requireFramework?: true; mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; additionalTests?: string[]; seconds: number; commit: string; automated?: true; expectedChecks?: number; noGraphics?: true };
 export type UnityProcessState = { verifiedAssembly?: string; state: "opening" | "recording" | "playing" | "ready" | "failed"; kitLoaded?: boolean; visualAudit?: PlaneUnityRun["visualAudit"]; editorPid?: number; image?: UnityImageFormat; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; visualFailure?: "sampling"; onlyOversizeChecks?: true; timings?: PlaneUnityTimings; evidence?: UnityRunEvidence; report?: UnityRunReport };
 export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
   const timings: PlaneUnityTimings = {};
@@ -137,7 +137,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
     report.nunit = "unverified";
     try {
       const xml = join(dir, "tests.xml");
-      if (spec.testAssembly) await verifySequenceResults(xml, test, spec.additionalTests, false, "EditMode", spec.testAssembly);
+      if (spec.testAssembly) await verifySequenceResults(xml, test, spec.additionalTests, spec.recipe.kind === "sequence", "EditMode", spec.testAssembly);
       else await verifySequenceResults(xml, test, spec.additionalTests, spec.recipe.kind === "sequence", spec.mode === "editmode" ? "EditMode" : "PlayMode");
       evidence.nunitPassed = true;
       report.nunit = "passed";
@@ -154,6 +154,9 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
     const test = batchTestName(spec.method, spec.mode);
     if (spec.mode && (spec.mode === "compile" ? !!spec.method : !test)) throw new Error("Unity 验证模式与测试方法不匹配。");
     const recipe = spec.recipe;
+    if (spec.mode === "editmode" && spec.teamCheckout && (!spec.testAssembly || !spec.expectedChecks || recipe.kind !== "sequence" || !recipe.args.includes("EditMode")))
+      throw new Error("工单 EditMode 缺少独立测试程序集、正式断言或运行方案。");
+    if (spec.logicOnly && (!spec.teamCheckout || spec.mode !== "editmode")) throw new Error("无效的纯逻辑验收请求。");
     if (!recipe) throw new Error("本轮缺少已授权的 Unity 执行方案，请重新排队。");
     const batch = recipe.kind === "compile" || recipe.kind === "test" || recipe.kind === "sequence";
     if (!batch || !recipe.args.includes("-batchmode")) {
@@ -188,12 +191,13 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       await verifyNunit(test);
       if (spec.kit) kitLoaded = await kitReceipt(dir, spec.kit, spec.runId!, spec.commit, test, !!spec.requireFramework);
     }
-    if (recipe.kind !== "sequence") {
+    if (recipe.kind !== "sequence" || spec.logicOnly) {
       if (!(await stat(log)).size) throw new Error("本轮没有可核对的 Editor 日志。");
       const diagnostics = await readUnityFailureDiagnostics(dir, spec.mode);
       if (diagnostics?.category === "compile" || diagnostics?.category === "environment") throw new Error(diagnostics.summary);
       evidence.logVerified = true;
-    } else {
+    }
+    if (recipe.kind === "sequence") {
       const outcome = parsedChecks = await readRunnerChecks(log, true, spec.expectedChecks);
       report.assertions = summarizeAssertions(outcome, spec.expectedChecks);
       evidence.assertions = { complete: outcome.complete, count: outcome.checks.length, passed: outcome.checks.every(row => row.passed) };
@@ -207,11 +211,13 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row) => !row.passed)) {
         throw new Error(outcome.protocolError ?? "本轮 Editor 日志缺少完整且通过的逐项实测回执。");
       }
-      sequenceEncoding = true;
-      await write({ state: "recording", message: "正在核对本轮渲染的截图并生成图片证据。" });
-      const encodingAt = Date.now();
-      try { image = await encodeSequence(dir, audit => { visualAudit = audit; }, dir, managed?.signal); } finally { encodingMs = Date.now() - encodingAt; }
-      report.visual = "passed";
+      if (!spec.logicOnly) {
+        sequenceEncoding = true;
+        await write({ state: "recording", message: "正在核对本轮渲染的截图并生成图片证据。" });
+        const encodingAt = Date.now();
+        try { image = await encodeSequence(dir, audit => { visualAudit = audit; }, dir, managed?.signal); } finally { encodingMs = Date.now() - encodingAt; }
+        report.visual = "passed";
+      }
     }
   } catch (error) {
     searchStartup = error instanceof UnitySearchStartupFailure && testReadyMs === undefined && sequenceStarted;
@@ -242,7 +248,7 @@ export async function runUnityReviewProcess(dir: string, managed?: ManagedUnityR
       }
       // Keep the images for diagnosis even when the verifier could not start. The run stays failed.
       const inspectFailed = error instanceof NUnitInspectionError;
-      if (outcome?.complete && (report.environment === "failed" || outcome.checks.some((row) => !row.passed) ||
+      if (!spec.logicOnly && outcome?.complete && (report.environment === "failed" || outcome.checks.some((row) => !row.passed) ||
           inspectFailed && outcome.checks.length > 0 && outcome.checks.length === spec.expectedChecks)) {
         try {
           await write({ state: "recording", report, message: report.environment === "failed" ? "环境恢复异常，正在核对诊断图片。" :

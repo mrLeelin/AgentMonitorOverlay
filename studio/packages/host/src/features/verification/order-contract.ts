@@ -1,7 +1,7 @@
 import type { UnityTestPlan, PlaneReviewEvidence, PlaneUnityBuildTarget, PlaneUnityEvidenceFile, PlaneUnityReview, PlaneUnityReviewInput, PlaneUnityRun } from "@amo-studio/protocol";
 
 export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string; submittedAt?: string;
-  executionSessionId?: string; workspaceId?: string; freezeMs?: number; unityTestSource?: string };
+  executionSessionId?: string; workspaceId?: string; freezeMs?: number; unityTestSource?: string; orderTestAssembly?: string; logicOnly?: true };
 
 export type UnityFailureCategory = "compile" | "environment" | "nunit" | "unknown";
 export type UnityFailureDiagnostics = {
@@ -30,7 +30,7 @@ export interface OrderReviews {
   prepareWorker?(workspaceId: string, path: string, base: string): void;
   /** Bind an existing, sealed team run once, without copying evidence or changing its commit. */
   bindCandidate(candidate: UnityCandidate, candidateId: string, runId: string, method: string, checks: number): boolean;
-  proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">): PlaneReviewEvidence | undefined;
+  proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">, deliveryRunId?: string): PlaneReviewEvidence | undefined;
   view(candidate: UnityCandidate): PlaneUnityReview | undefined;
   enqueue(candidate: UnityCandidate, input: PlaneUnityReviewInput, automated?: true, expectedChecks?: number, mode?: PlaneUnityRun["mode"]): string;
   latestRun(jobId: string, taskId: string, resultId: string, commit?: string): PlaneUnityRun | undefined;
@@ -42,10 +42,13 @@ export interface OrderReviews {
   botEditor(candidate: UnityCandidate): string;
   botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & {
     checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics; frameCount?: number; screenshotPaths?: string[];
+    diagnosticPaths?: string[]; protocolError?: string;
   }) | undefined>;
   readRunLog(candidate: Pick<UnityCandidate, "jobId" | "taskId" | "resultId" | "commit" | "executionSessionId">, input: RunLogInput):
     Promise<RunLogPage & Pick<PlaneUnityRun, "resultId" | "commit" | "state"> & { runId: string; file: NonNullable<RunLogInput["file"]> }>;
   record(taskId: string, runId: string): Promise<void>;
+  deliveryScreenshots(taskId: string, runId: string): Promise<{ path: string; size: number; label: string; sha256: string }[]>;
+  matchesDeliveryMedia(candidate: UnityCandidate, runId: string, format: "png" | "gif", entries?: { label: string; sha256: string }[]): boolean;
   media(taskId: string, runId: string, kind: "image" | "video" | "log" | "capture" | PlaneUnityEvidenceFile): { path: string; size: number };
 }
 

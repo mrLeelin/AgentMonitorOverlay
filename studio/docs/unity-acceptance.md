@@ -1,6 +1,6 @@
 # AMO Unity 验收手册
 
-**适用范围**　个人任务、受管执行卡和采用共享 Unity 验收的团队工单。按 2026 年 12 月 27 日的 Host 实现核对。其他项目按各自批准的验收方式执行。
+**适用范围**　个人任务、受管执行卡和采用共享 Unity 验收的团队工单。团队派工与共享验收流程更新于 2027 年 1 月 1 日。其他项目按各自批准的验收方式执行。
 
 [验收插件和隔离设计](../plans/unity-isolated-verification.md) · [优化路线图](../plans/unity-acceptance-roadmap.md) · [机器人操作技能](../../.agents/skills/amo-unity-acceptance/SKILL.md) · [原工程 EditMode](../plans/unity-editmode-automation.md) · [插件框架](../plans/unity-acceptance-plugin.md)
 
@@ -234,8 +234,9 @@
 
 **多卡工单**　执行卡提交 → 主控逐卡验收和汇总 → Host 冻结整单并实测 → 主控出报告 → 终验和授权接入
 
-1. 主控把要求拆成有序的 `acceptanceChecks`。涉及交互时提前声明 `videoStep`，写清要看到的动作和变化。执行卡核对已有入口、测试程序集、依赖、资源和 GUID。原项目零修改要求下缺少必要入口应报告缺口。
-2. 执行卡用 `task_submit_result` 交付。待共享验证项提供 `playModeFile`、`playModeMethod` 和输出计划。只有一张直属可写执行卡、共用已批准的 Unity 执行树时，Host 等执行回合结束后用独立的 `candidateId` 冻结工单版本。执行卡无权自行启动或签发正式报告。多卡、旧交付和待合并冲突仍走汇总后验收。
+1. 主控依据原单、源码和项目依赖决定验收范围。先查 `amo_guide({section:"unity-plan"})`，再用 `team_unity_verification(action=plan)` 核对入口与授权目录。局部逻辑、Prefab、界面和交互优先选 `editmode`，需启动游戏、跨场景或依赖运行时生命周期时选 `test`（PlayMode）。需要画面或交互时加 `visual`。规划不启动实测。
+   可写实测卡在 `completionCriteria` 每行列一项，实测行标 `[共享实测]`。用 `unityScope` 记录 `mode`（沿用 `shared.runner`）、`reason`（选择依据）和 `visualSteps`（需要画面的实测行号，从 1 起计所有非空行）。一单使用同一种模式，独立 EditMode 测试由一张执行卡交付。纯静态只读复核只核对已派检查，卡外实测缺口写入说明。
+2. 执行卡用 `task_submit_result` 交付。按 `requiredChecks` 逐项原样填写 `requiredId` 和 `criterion`，实测项标 `unverified`、`deferTo=shared`，画面步骤填 `videoStep` 和预期变化。提交入口见下文。只有一张直属可写执行卡、共用已批准的 Unity 执行树时，Host 等执行回合结束后用独立的 `candidateId` 冻结工单版本。执行卡无权自行启动或签发正式报告。多卡、旧交付和待合并冲突仍走汇总后验收。
 3. `earlyUnity.state` 为 `pending` 时等通知。断言或夹具失败直接退回原卡，环境受阻保留候选，由总主控查 `team_unity_verification(action=status)`，恢复后用原方法 `action=start` 重试。运行通过后，主控读齐原卡依据，核对源码、完整断言和实际画面。使用 `status.reportFields` 中的 `resultId` 和 `runId` 调一次 `action=report`，填写 `passed`、`verdict` 和必要的画面帧段、观察结果。否决直接退回原卡，通过则由 Host 沿用原条件、入口、源码与检查数量汇总，最终版本一致时自动出报告。无需再接收一次或手写整单检查表。
    Host 核对批准范围、主控任期、执行卡版本、目标分支基线、最终合并树、测试入口和源码、绑定样本、画面步骤、平台、Editor、框架和原始证据。全部一致才将同一轮 `runId` 绑定到整单 `resultId`。附加用例、强制加载框架、另行指定跨任务复用或上述任一条件变化时，按整单重新验收。不要为同一候选重复手动排队。
 4. 多卡和换版后的整单仍由主控核对最终运行。能从失败栈定位到本次修改的测试文件，且有唯一的直属负责卡、没有其他交付依赖该卡时，Host 自动记录失败并退回原卡。第三次连续失败、归属不清或涉及独立增量复核时交主控处理。主控收到通知后查 `status`，核对 `resultId`、完整 `commit`、最新 `runId`、NUnit、断言和画面，确认必要的独立复核通过后用 `action=report` 提交结论。
@@ -252,8 +253,10 @@
 总主控派工前先调 `team_unity_verification(action=plan)`。将 `fixturePaths`、`assemblies`、检查顺序和隔离要求交给原实现卡。从 `fixtures.ownedPaths` 选出本次所需目录及同级的 `.meta`，一起明确列入该卡写入范围。缺少方法名时，规划不会启动 Unity，主控应先查找或安排实现本单的测试。
 
 - `fixtures.target` 是核对目录的提交。目录按 Git 根目录列出。优先采用该提交的 `.amo/acceptance.json`。没有清单时，仅在目标版本明确忽略唯一的项目测试目录且目录及配对元数据均未跟踪时，沿用旧工程规则。目录无法核实时检查 `fixtures.blocked`，不得自行猜测。
-- `fixtures.recommendations` 按批准计划和标题核对当前候选或目标、同一账号、工作区、登记路径及分支下最多三个已接入的历史提交，最多推荐两个相关的测试声明。优先传递已核实的业务入口、相关文件和每条推荐的提交、程序集、源码文件及完整方法名。没有可靠匹配时可以为空。`partial` 表示只检查了部分文件，`unreadableCommits` 列出不可读提交。`assemblies` 和 `sources` 只提供同一版本的线索。标为 `history` 的文件仅供按给出的提交与路径只读核对。确认本版依赖、GUID 和入口后只补缺项，仍须实际运行。
-- 机器人汇总共享工单时必须提前登记 `unityPlayModeTest`、`playModeFile` 和 `playModeCheckCount`，静态检查也计入输出数量。后台验收不能启动普通可见 Editor 或手动试玩窗口，旧静态入口需换为可批处理的测试。普通项目的独立交付沿用原有验证流程。
+- Host 在已有权限内核对目标版本及最多三个历史候选。历史范围限同一账号、工作区、登记路径和分支，包含已验收并完成回写的纯测试交付。`fixtures.recommendations` 最多给出两个已核实的测试声明。主控结合 `alternatives` 和本单目标判断适用性，将已核实的源码入口、文件、方法、依赖和缺口交给执行卡。`history` 仅供按提交和路径只读核对，旧结果不能代替本版实测。`partial` 表示只检查了部分文件，`unreadableCommits` 列出不可读提交。
+- **独立 EditMode**　先读 `amo_guide({section:"unity-editmode"})`，优先复用已有夹具。仅在 `shared.file` 写一个测试脚本，执行卡与总主控使用相同的 `unityEditModeTest`，提供 `file`、`method`、`assemblyReferences`。可选的 `uiKit` 取 `shared.uiKit`，用于隔离预览、射线点击、断言和截图。Host 仅在冻结测试程序集中补入工具、引用与元数据。业务窗口仍走项目正式入口。只有不含界面、交互或运行流程的纯逻辑才填 `logicOnly=true`。
+- **PlayMode**　执行卡提供 `playModeFile`、`playModeMethod` 和 `playModeCheckCount`，总主控汇总时用 `unityPlayModeTest` 登记测试方法，保留文件和数量。不得启动普通可见 Editor 或手动试玩窗口。
+- 两种模式都要逐项输出真实 CHECK，静态检查也计入数量。交互按步骤核对实际操作和同版画面。独立截图按 `screenshotPaths` 顺序逐张查看，`videoRanges` 使用从 0 起的图片序号。报告保留多步图片，超出内嵌大小时按清单查看工单附件。测试失败时的截图与部分断言只用于定位问题。
 - 旧候选缺少可用入口时先读 `status`。仅当 `canReworkEntry` 为真，现任总主控可用 `action=rework-entry` 并传入最新 `resultId` 与 `commit`。收到 `returned` 后用 `task_message(purpose=reopen)` 重开原实现卡补测，保留业务成果与仍然有效的冲突复核。重提后以新候选实测，仍由用户终验。已经排队、运行或有报告时，查原运行记录，不重复退回。
 
 ### 远端冲突怎么复核

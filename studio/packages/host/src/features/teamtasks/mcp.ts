@@ -6,6 +6,7 @@ import { fail, json, type AmoTool } from "../../mcp/tool-kit.js";
 import type { ModuleToolContext } from "../../module-ports.js";
 import { verification, previewFields } from "../verification/unity-input.js";
 import { additionalTests } from "../../core/unity-test-plan.js";
+import { publicReport } from "../../core/order-report.js";
 import { reworkReview, videoRanges } from "./unity-rework.js";
 import { readBoardMedia } from "./board-media.js";
 import type { BoardPost, BoardTarget } from "../gorilla/board.js";
@@ -37,6 +38,7 @@ const ticketVerification = verification.extend({
     .describe("For rework-conflicts on a repeated conflict only after identifying a specific missing change in that file."),
   reworkReview: reworkReview.optional(),
   videoRanges: videoRanges.optional(),
+  publicReport: publicReport.optional(),
   visualReview: z.string().trim().min(1).max(2000).optional().describe("If outcome.visualAudit flags bright or blank frames or a step lacks motion, inspect those frames. Explain intentional visuals with frame indices. Return broken or missing UI."),
 });
 
@@ -80,7 +82,7 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
     ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
       name: "team_unity_verification",
       title: "安排共享 Unity 验收与生成报告",
-      description: "Current team ticket root lead only. For a single implementation, read the worker evidence and inspect status. If status supplies reportFields, send one report with its resultId and runId, verdict, passed and any visual ranges. The Host reviews the child according to that decision, files a matching order and generates the report. Skip separate acceptance and submission. End the turn while pending. Retry a blocked environment only when canRetry using start with the original method. Submit ordered acceptanceChecks and unityPlayModeTest in task_submit_result. The Host binds the same run if the final candidate matches or queues a fresh run. Use status and log to inspect editor.log or tests.xml. Check incrementalReview if requested. Review imagePath. For visual steps the legacy fields videoSteps and videoRanges refer to actual PNG or GIF frame indices. For other orders, after root submission use report with runId, passed and verdict. On failure use exact existing repairPaths or explicitly declare newRepairPaths. Correct mistaken paths with correct-repair-paths, runId and complete path lists. The Host preserves the report and resumes eligible candidates. A passing report requires actual game assertions and a screenshot or GIF. The user performs final acceptance.",
+      description: "Current team ticket root lead only. For a single implementation, read the worker evidence and inspect status. If status supplies reportFields, send one report with its resultId and runId, verdict, passed and any visual ranges. The Host reviews the child according to that decision, files a matching order and generates the report. Skip separate acceptance and submission. End the turn while pending. Retry a blocked environment only when canRetry using start with the original method. For local logic, UI and animation, plan checks with editmode and use the returned shared.file for a single unityEditModeTest. For startup, scene transitions, cross-system execution or real runtime lifecycle checks include test and use unityPlayModeTest. For shared test assignments set unityScope with shared.runner, rationale in reason, and 1-based visualSteps. See amo_guide unity-editmode for shared.uiKit. Only use query with log. Both modes require ordered acceptanceChecks. The Host binds the same run if the final candidate matches or queues a fresh run. Use status and log to inspect editor.log or tests.xml. Check incrementalReview if requested. Review all screenshotPaths or the single imagePath. For visual steps the legacy fields videoSteps and videoRanges refer to actual PNG or GIF frame indices. For other orders, after root submission use report with runId, passed and verdict. On failure use exact existing repairPaths or explicitly declare newRepairPaths. Correct mistaken paths with correct-repair-paths, runId and complete path lists. The Host preserves the report and resumes eligible candidates. A passing report requires actual assertions and, except for explicitly pure logic tests, a screenshot or GIF. The user performs final acceptance.",
       inputSchema: ticketVerification.shape,
       readOnly: false,
       autoApprove: true,
@@ -117,7 +119,7 @@ export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks
           return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "correct-repair-paths", runId: input.runId, repairPaths: input.repairPaths, newRepairPaths: input.newRepairPaths });
         }
         if (input.action === "report" && input.runId && input.passed !== undefined && input.verdict) {
-          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "report", resultId: input.resultId, runId: input.runId, passed: input.passed, verdict: input.verdict, repairPaths: input.repairPaths, newRepairPaths: input.newRepairPaths, reworkReview: input.reworkReview, videoRanges: input.videoRanges, visualReview: input.visualReview });
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "report", resultId: input.resultId, runId: input.runId, passed: input.passed, verdict: input.verdict, publicReport: input.publicReport, repairPaths: input.repairPaths, newRepairPaths: input.newRepairPaths, reworkReview: input.reworkReview, videoRanges: input.videoRanges, visualReview: input.visualReview });
         }
         throw new HostError("bad_request", "启动需填写 Unity 入口，报告需填写运行 ID、通过与否和结论。");
       }),

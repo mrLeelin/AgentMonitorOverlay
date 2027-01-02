@@ -8,7 +8,7 @@ import { HostError } from "../../core/shared.js";
 // The two tools share validation without importing each other's MCP handlers.
 export const verification = z.object({
   action: z.enum(["status", "start", "report", "log", "correct-repair-paths"]),
-  method: z.string().trim().max(250).optional().describe("Unity Editor entry point, or UnityTests.PlayMode.<fully qualified test method> for a PlayMode test that exports a PNG screenshot or a series of rendered PNGs for a GIF."),
+  method: z.string().trim().max(250).optional().describe("Use the exact NUnit method for plan. For start use the full method returned by status, including the EditMode or PlayMode selector."),
   seconds: z.number().int().min(3).max(600).optional().describe("Legacy field. Omit for new screenshot and GIF checks."),
   buildTarget: z.enum(Object.keys(PLANE_UNITY_BUILD_TARGETS) as [PlaneUnityBuildTarget, ...PlaneUnityBuildTarget[]]).optional()
     .describe("If omitted, Studio uses the original project's saved active build target when it can read it."),
@@ -31,7 +31,7 @@ export const verification = z.object({
 export const previewFields = {
   logic: logicPreview.optional(),
   checks: z.array(z.enum(["source", "editmode", "compile", "test", "visual"])).min(1).max(5).optional()
-    .describe("For action=plan only. Include every applicable requirement. Source checks and offline logic are preliminary only."),
+    .describe("For action=plan only. For orders choose editmode for local tests or test for full PlayMode. Include visual when screenshots or interaction are required. Source checks and offline logic are preliminary only."),
 };
 
 const sourceFile = z.string().trim().min(1).max(1024).regex(/^(?![\\/])(?!.*(?:^|[\\/])\.{1,2}(?:[\\/]|$))[^:\x00-\x1f]+\.cs$/i).optional();
@@ -53,33 +53,35 @@ export function unityMethod(name: string, edit: boolean, exact = false) {
   return { method, qualified: prefix + method };
 }
 
-export function previewVerification(args: unknown, target: "order" | "original" | "worktree" | "unavailable", dirty = false, selection?: UnityAcceptanceMode) {
+export function previewVerification(args: unknown, target: "order" | "original" | "worktree" | "unavailable", dirty = false, selection?: UnityAcceptanceMode, fullRuntime = false) {
   const parsed = previewInput.safeParse(args);
   if (!parsed.success) throw new HostError("bad_request", "请核对 checks、logic、method、additionalTests 和个人任务的快照路径与测试源码。用例必须明确输入和预期。");
   const { checks = [], logic, method, additionalTests: extra, playModeFile, editModeFile, snapshotPaths, testSource, businessSource } = parsed.data;
   const scoped = !!(snapshotPaths || businessSource || testSource);
   const order = target === "order";
   if (order && (scoped || playModeFile || editModeFile)) throw new HostError("bad_request", "团队入口和版本由正式交付确定，不能使用个人快照或源码声明。");
+  const orderEdit = order && !fullRuntime && !checks.includes("test") && !method?.startsWith("UnityTests.PlayMode.") && !extra?.length;
   const edit = checks.includes("editmode") || !!editModeFile || !!testSource;
   const editOnly = !!(selection || scoped || editModeFile) && !order && edit && !checks.includes("visual") && !checks.includes("test");
   validatePersonalInputs(parsed.data, editOnly);
   if (playModeFile && (!method || editOnly)) throw new HostError("bad_request", "playModeFile 需要匹配的 PlayMode 方法。");
   if (editModeFile && (!method || !editOnly)) throw new HostError("bad_request", "editModeFile 需要匹配的 EditMode 方法。");
-  const name = method ? unityMethod(method, editOnly, !!testSource) : undefined;
+  const name = method ? unityMethod(method, orderEdit || editOnly, orderEdit || !!testSource) : undefined;
   const primary = name?.method;
   const names = !order && selection ? extra?.map(value => unityMethod(value, editOnly, !!testSource).method) : extra;
   const { methods } = parseUnityPlan(primary, names, undefined);
-  const requested = order || checks.includes("visual") ? "visual" : editOnly ? "editmode" : primary || checks.includes("test") ? "test" : checks.includes("compile") ? "compile" : undefined;
+  const requested = orderEdit ? "editmode" : order || checks.includes("visual") ? "visual" : editOnly ? "editmode" : primary || checks.includes("test") ? "test" : checks.includes("compile") ? "compile" : undefined;
   const local = !order && !scoped && !editModeFile && selection === "foreground" && target === "original" && (requested === "compile" || requested === "editmode");
   const mode = local ? undefined : requested;
   const blocked: string[] = [];
-  if (edit && target !== "original" && selection !== "background" && !editOnly) blocked.push("当前会话不能使用原工程 EditMode，不能用其他测试替代。");
+  if (order && edit && !orderEdit) blocked.push("本次需要 PlayMode，不能用独立 EditMode 替代。");
+  if (!order && edit && target !== "original" && selection !== "background" && !editOnly) blocked.push("当前会话不能使用原工程 EditMode，不能用其他测试替代。");
   if (mode && !order && dirty && !scoped) blocked.push("工作区有未提交改动。请用 snapshotPaths 只声明本任务要验证的改动，未声明文件沿用 HEAD。");
   if (mode && mode !== "compile" && !primary) blocked.push(mode === "editmode" ? "缺少完整的 EditMode 主用例。" : "缺少完整的 PlayMode 主用例。");
   if (mode && selection === "foreground") blocked.push("前台无法直接核实本次候选或所需证据。发起后需由本机用户选用后台，不能自行切换。");
   if (!checks.length && !logic && !primary && !order) blocked.push("请先明确验证要求，不默认启动 Unity。");
   const canBatch = mode && (mode === "compile" || primary) && (order || !dirty || scoped);
-  return { previewOnly: true, target, blocked, launches: 0,
+  return { previewOnly: true, target, blocked, launches: 0, ...(order && { visualRequested: checks.includes("visual") }),
     ...(logic && { logic: { powershell: logicCommands(logic), cases: logic.cases.length,
       note: "在分配目录内用独立 Windows PowerShell 进程运行。仅限已审核的无副作用源码，不是沙箱。结果仅代表指定文件的 .NET 逻辑预检。" } }),
     ...(local && { foreground: { tool: "unity_editor_slot", ...(requested === "compile" ? { purpose: "compile" } : { methods: [primary, ...(methods ?? [])].filter(Boolean) }) } }),
@@ -87,7 +89,7 @@ export function previewVerification(args: unknown, target: "order" | "original" 
     ...(edit && selection === "background" && !editOnly && { editMode: "另用 mode=editmode 申请独立的 EditMode 批次，不能由 PlayMode 代替。" }),
     ...(mode && { shared: { mode, tests: primary ? [primary, ...(methods ?? [])] : [], plannedLaunches: canBatch && selection !== "foreground" ? 1 : 0,
       ...(!order && mode !== "compile" && { sourcePreflight: testSource || editModeFile || playModeFile ? "pending" : "undeclared" }),
-      ...((canBatch || scoped) && (order ? { submissionFields: { unityPlayModeTest: primary, unityAdditionalTests: methods } }
+      ...((canBatch || scoped) && (order ? { submissionFields: orderEdit ? { unityEditModeTest: { method: primary } } : { unityPlayModeTest: primary, unityAdditionalTests: methods } }
         : { startFields: { mode, method: testSource ? primary : name?.qualified, additionalTests: methods, ...(snapshotPaths && { snapshotPaths }),
           ...(businessSource && { businessSource }), ...(testSource && { testSource }),
           ...(editModeFile && { editModeFile }), ...(playModeFile && { playModeFile }) } })) } }),

@@ -1,5 +1,35 @@
 import { expect, it } from "vitest";
-import { bindingIssues, earlyFailures, earlyRework, failureStreak, reworkDocument, reworkInstruction, videoDocument, videoRequirements } from "./unity-rework.js";
+import { bindingIssues, earlyFailures, earlyFailureEvidence, earlyRework, failureStreak, reworkDocument, reworkInstruction, videoDocument, videoRequirements } from "./unity-rework.js";
+
+it("returns the actual fixture, partial assertions, stack and diagnostic captures without asserting a pass", () => {
+  const entry = { file: "Assets/Tests/Probe.cs", method: "Tests.Open" };
+  const row = { criterion: "点击", status: "unverified" as const, detail: "待实测" };
+  const checks = [{ index: 1, passed: true, observed: "面板已打开" }, { index: 2, passed: false, observed: "未关闭" }];
+  const message = earlyFailureEvidence(entry, [row, row, row], { checks, complete: false, protocolError: "缺少 COMPLETE",
+    diagnostics: { category: "nunit", summary: "清理失败", details: ["Probe.cs:72", "token=private"] },
+    diagnosticPaths: ["frames/001.png"] }, "清理失败");
+  for (const part of ["Tests.Open", "通过 1，失败 2，无有效回执 3", "未关闭", "缺少 COMPLETE", "Probe.cs:72", "同轮诊断图", "frames/001.png"])
+    expect(message).toContain(part);
+  expect(message).not.toContain("private");
+  const cleanup = earlyFailureEvidence(entry, [row], { checks: checks.slice(0, 1), complete: true }, "Shutdown");
+  expect(cleanup).toContain("本轮未通过");
+  expect(cleanup).toContain("Shutdown");
+  expect(cleanup).toContain("无可核实");
+});
+
+it("distinguishes a passing assertion from incomplete binding evidence even with a nonempty run message", () => {
+  const entry = { file: "Assets/Tests/Probe.cs", method: "Tests.Open" };
+  const check = { criterion: "绑定", status: "unverified" as const, detail: "待实测", testEvidence: {
+    isolation: "离线", diffReview: "已核对", binding: { entry: "Panel.Bind", samples: [] } } };
+  const observed = JSON.stringify({ entry: "Panel.Bind", samples: [{ input: "A" }] });
+  const message = earlyFailureEvidence(entry, [check], { checks: [{ index: 1, passed: true, observed }], complete: true,
+    screenshotPaths: ["steps/1.png"] }, "运行结束");
+  expect(message).toContain("运行断言 CHECK 通过 1");
+  expect(message).toContain("绑定证据未通过 CHECK 1 samples 仅 1 组");
+  expect(message).toContain("缺 expected、display");
+  expect(message).toContain("steps/1.png");
+  expect(message).toContain("运行结束");
+});
 
 it("keeps an escalated failure across manager returns without counting an environmental hold or duplicate", () => {
   const base = { jobId: "job", termId: "term", generation: 1, method: "Panel.Show", file: "Panel.cs" };

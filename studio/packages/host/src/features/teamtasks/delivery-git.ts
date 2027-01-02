@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { realpath } from "node:fs/promises";
+import { relative, sep } from "node:path";
 import type { TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { treeChanges } from "../checkout/snapshot.js";
-import { git } from "../repository/git.js";
-import { gitConfig, repository, reviewRef } from "../repository/review-repository.js";
-import { cloneReviewCandidate, fixturePaths, integrationCommit, prepareReviewCommit, pushReview, reviewOrigin } from "./plane-original-review-git.js";
+import { git, GitError } from "../repository/git.js";
+import { gitConfig, gitEnv, repository, reviewRef } from "../repository/review-repository.js";
+import { type OrderTestInput, fixturePaths, integrationCommit, prepareReviewCommit, pushReview, reviewOrigin } from "./plane-original-review-git.js";
 
 export interface GitDelivery {
   repo: string;
@@ -18,8 +17,10 @@ export interface GitDelivery {
   previousResultId?: string;
   candidate?: string;
   fixtures?: string[];
+  edit?: OrderTestInput;
   check: () => void;
-  validate: (candidateDir: string, commit: string, remoteBase: string, frozenCommit: string) => Promise<void>;
+  /** Read immutable Git objects by ID. The registered project may have unrelated edits. */
+  validate: (repo: string, commit: string, remoteBase: string, frozenCommit: string) => Promise<void>;
 }
 
 /** Only failures known to precede a push may be routed back to the lead. */
@@ -68,26 +69,27 @@ function checkEvidence({ evidence, check }: GitDelivery) {
   }
 }
 
-async function validateCheckout(input: GitDelivery, commit: string, target: string, baseline: string) {
-  const dir = await mkdtemp(join(tmpdir(), "amo-git-delivery-"));
+async function validateObjects(input: GitDelivery, root: string, project: string, commit: string, target: string, baseline: string) {
+  // All three objects were created or resolved in this repository. Copying their
+  // reachable history into a second repository can take minutes on a Unity project.
+  input.check();
+  const type = (object: string) => git(root, [...gitConfig, "--no-replace-objects", "cat-file", "-t", object],
+    undefined, 30_000, gitEnv({ GIT_NO_LAZY_FETCH: "1" })).then(value => value.trim());
+  const versions = [...new Set([commit, target, baseline])];
+  if (versions.some(id => !oid.test(id)) || (await Promise.all(versions.map(type))).some(kind => kind !== "commit"))
+    throw conflict("交付版本必须是完整的 Git 提交。");
+  if (project && await type(commit + ":" + project.split(sep).join("/")) !== "tree")
+    throw conflict("待交付版本中没有登记的项目目录。");
   try {
-    const cwd = await cloneReviewCandidate(input.repo, dir, commit);
-    if (!reviewRef(cwd, baseline)) {
-      await run(dir, "-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", repository(input.repo, "--show-toplevel"), baseline);
-    }
-    input.check();
-    try { await input.validate(cwd, commit, target, baseline); }
-    catch (error) {
-      if (error instanceof HostError && error.code === "conflict") throw new DeliveryRepair(error.message);
-      throw error;
-    }
-    if (reviewRef(cwd) !== commit || await run(dir, "status", "--porcelain=v1", "--untracked-files=no")) throw conflict("验证期间候选版本发生变化，已停止推送。");
-  } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await input.validate(input.repo, commit, target, baseline);
+  } catch (error) {
+    if (error instanceof HostError && error.code === "conflict") throw new DeliveryRepair(error.message);
+    throw error;
   }
 }
 
-async function deliver(input: GitDelivery): Promise<Receipt> {
+async function deliver(input: GitDelivery, stage: (name: string) => void): Promise<Receipt> {
+  stage("核对仓库和分支");
   const { repo, branch, evidence, origin, resultId, previousResultId, candidate } = input;
   const root = repository(repo, "--show-toplevel");
   const base = evidence.baseCommit;
@@ -100,18 +102,22 @@ async function deliver(input: GitDelivery): Promise<Receipt> {
     const sent = reviewRef(root, key + "/sending");
     return sent && await contains(head, sent) ? { commit: sent, branch, unchanged: false } : undefined;
   };
+  stage("核对远端和已有推送");
   let head = await remoteHead(input);
   // A lost response can outlive the worker directory. Never replay a push already present in remote history.
   const existing = await received(head);
   if (existing) return existing;
   if (!await contains(head, base)) throw conflict("验收分支不含工单开工基准，已阻止推送本地未发布的提交。");
+  stage("核对执行工作树");
   const worker = repository(evidence.cwd, "--show-toplevel");
+  const project = relative(root, await realpath(repo));
   if (!relative(root, worker) || relative(repository(root, "--git-common-dir"), repository(worker, "--git-common-dir")) ||
-      relative(root, await realpath(repo)) !== relative(worker, await realpath(evidence.cwd))) {
+      project !== relative(worker, await realpath(evidence.cwd))) {
     throw conflict("验收只接受同一仓库、同一项目目录下的独立工作树。");
   }
+  stage("冻结交付并核对测试隔离");
   const dirs = input.fixtures ?? fixturePaths(repo, base);
-  const snapshot = await prepareReviewCommit(repo, evidence, base, key + "/snapshot", () => checkEvidence(input), dirs);
+  const snapshot = await prepareReviewCommit(repo, evidence, base, key + "/snapshot", () => checkEvidence(input), dirs, false, undefined, input.edit);
   const source = integrationCommit(repo, base, snapshot, dirs);
   const baseline = candidate && candidate !== base ? integrationCommit(repo, await run(root, "rev-parse", candidate + "^"), candidate, dirs) : source;
   // A reopened ticket may still use its original checkout. Replay only the delta since the last delivered snapshot.
@@ -126,6 +132,7 @@ async function deliver(input: GitDelivery): Promise<Receipt> {
   await run(root, "update-ref", "--no-deref", key + "/source", source);
   const allowed = new Set((await run(root, "diff", "--name-only", "--no-renames", "-z", mergeBase, source, "--")).split("\0"));
   for (let attempt = 0; attempt < 3; attempt++) {
+    stage("合并并核对交付范围");
     input.check();
     const expectedHead = head;
     if (JSON.stringify(fixturePaths(repo, head)) !== JSON.stringify(fixturePaths(repo, base))) throw conflict("验收分支的测试专用目录已变化，请重新核对交付范围。");
@@ -136,7 +143,9 @@ async function deliver(input: GitDelivery): Promise<Receipt> {
     if (paths.some(path => !allowed.has(path))) throw conflict("合并会改动交付范围之外的文件，请重新核对。");
     const commit = paths.length ? await run(root, "-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false",
       "commit-tree", tree, "-p", head, "-m", `AMO 工单交付 ${resultId}`) : head;
-    await validateCheckout(input, commit, head, baseline);
+    stage("校验交付对象");
+    await validateObjects(input, root, project, commit, head, baseline);
+    stage("复查远端和执行版本");
     const next = await remoteHead(input);
     if (next === head) {
       checkEvidence(input);
@@ -149,6 +158,7 @@ async function deliver(input: GitDelivery): Promise<Receipt> {
         input.check();
       };
       // Pin after validation but before the transport, so a restarted Host can reconcile an ambiguous response.
+      stage("推送并确认远端");
       await run(root, "update-ref", "--no-deref", key + "/sending", commit);
       try {
         await pushReview(repo, branch, head, commit, beforePush, undefined, input.check);
@@ -170,15 +180,22 @@ async function deliver(input: GitDelivery): Promise<Receipt> {
 
 /** One publisher per shared repository and destination, including callers using different registered subdirectories. */
 export async function deliverGit(input: GitDelivery): Promise<Receipt> {
-  const key = JSON.stringify([repository(input.repo, "--git-common-dir"), input.branch]);
-  const result = (queues.get(key) ?? Promise.resolve()).then(() => deliver(input));
-  const settled = result.then(() => {}, () => {});
-  queues.set(key, settled);
-  try { return await result; }
-  catch (error) {
-    if (error instanceof HostError) throw error;
-    throw conflict("无法核对 Git 交付，请检查工单工作树、验收分支和远端访问权限。");
-  } finally {
-    if (queues.get(key) === settled) queues.delete(key);
+  let phase = "定位仓库", started = performance.now();
+  const stage = (name: string) => { phase = name; started = performance.now(); };
+  try {
+    const key = JSON.stringify([repository(input.repo, "--git-common-dir"), input.branch]);
+    const result = (queues.get(key) ?? Promise.resolve()).then(() => deliver(input, stage));
+    const settled = result.then(() => {}, () => {});
+    queues.set(key, settled);
+    try { return await result; }
+    finally { if (queues.get(key) === settled) queues.delete(key); }
+  } catch (error) {
+    // Git transport errors can include URLs and credentials. Only expose known diagnostics.
+    const elapsed = Math.round(performance.now() - started);
+    const detail = error instanceof HostError ? error.message : error instanceof GitError && error.kind === "timeout" ? "Git 操作超时。" : "请检查 Git 对象和仓库状态。";
+    const message = `Git 交付在“${phase}”阶段失败（耗时 ${elapsed} 毫秒）。${detail}`;
+    if (error instanceof DeliveryRepair) throw new DeliveryRepair(message);
+    if (error instanceof HostError) throw new HostError(error.code, message, error.details);
+    throw conflict(message);
   }
 }

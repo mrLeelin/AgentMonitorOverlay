@@ -1,6 +1,9 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { ForkOptions } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { gorillaBoardSource } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
@@ -8,6 +11,7 @@ import { InternalPluginManager } from "../../plugins/manager.js";
 import { bindPluginManager } from "../../plugins/ports.js";
 import { Store } from "../../store/store.js";
 import { TeamBoardHost } from "./board.js";
+import { buildDeliveryReport } from "./delivery-report.js";
 import { GORILLA_BOARD_CREDENTIAL, GORILLA_REPLY_MERGE_MS, GORILLA_UNSURE_REPOST_MS, GorillaTeamBoard, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail } from "../gorilla/board.js";
 
 const workers = vi.hoisted(() => [] as Array<{
@@ -216,8 +220,9 @@ function imageDelivery(format: "png" | "gif" = "png") {
   const path = fileURLToPath(new URL("../../../../../design/" + (format === "gif" ? "claude-runner-preview/preview.gif" : "icon/viewfinder-512.png"), import.meta.url));
   const bytes = readFileSync(path);
   const media = vi.fn(() => ({ path, size: bytes.length }));
-  const image = { format, runId: "run-2", size: bytes.length, media };
-  const file = { id: "bf_1", name: "AMO-Unity-run-2." + format, size: bytes.length, mime: "image/" + format };
+  const image = { format, runId: "run-2", size: bytes.length, media, sha256: createHash("sha256").update(bytes).digest("hex"), started: false,
+    beforeSend: vi.fn(() => { image.started = true; }) };
+  const file = { id: "bf_1", name: "AMO-Unity-run-2." + format, size: bytes.length, mime: "image/" + format, uploader: robot };
   const beforeSubmit = vi.fn();
   const delivery = { itemId: "cd_1", projectId: "pj_1", robotId: robot.id, resultId: "result", summary: "交付",
     reconcile: false, image, check: vi.fn(), beforeSubmit };
@@ -225,33 +230,150 @@ function imageDelivery(format: "png" | "gif" = "png") {
     gorilla.submitCardForRobot({ ...delivery, ...changes });
   const post = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "ok" }));
   onTestFinished(() => post.mockRestore());
-  return { send, detail, post, image, file, bytes, beforeSubmit, switchRobot: () => { key = "other"; } };
+  return { send, detail, post, image, file, bytes, beforeSubmit, gorilla, switchRobot: () => { key = "other"; } };
 }
 
-it.each(["png", "gif"] as const)("uploads the exact %s before the summary and reuses the attachment without opening a deleted local file", async format => {
+function stepDelivery() {
+  const fixture = imageDelivery();
+  const { image, detail, post, file, bytes } = fixture;
+  const path = fileURLToPath(new URL("../../../../../design/icon/mascot-blue/01-idle.png", import.meta.url));
+  const originals = [bytes, readFileSync(path)];
+  const files = [{ ...file, uploader: robot }, { ...file, id: "bf_2", name: "AMO-Unity-run-2-0001.png", size: originals[1]!.length, uploader: robot }];
+  const entries = ["首次打开", "再次打开"].map((label, i) => ({ label, sha256: createHash("sha256").update(originals[i]!).digest("hex") }));
+  const first = image.media();
+  const screenshots = { entries, started: 0, media: vi.fn(async (index: number) => index ? { path, size: files[1]!.size } : first),
+    beforeSend: vi.fn((count: number) => { screenshots.started = count; }) };
+  const options = { image: { ...image, screenshots } };
+  const uploads: string[] = [];
+  let disconnect = false;
+  post.mockImplementation(async (url, init) => {
+    if (String(url).endsWith("/submit")) return Response.json({ id: "ok" });
+    if (init?.method === "POST") {
+      const name = new URL(String(url)).searchParams.get("name")!;
+      uploads.push(name);
+      const index = files.findIndex(file => file.name === name);
+      expect(screenshots.started).toBe(index + 1);
+      expect(Buffer.from(await (init.body as Blob).arrayBuffer()).equals(originals[index]!)).toBe(true);
+      (detail.files ??= []).push(files[index]!);
+      if (disconnect && index === 1) throw new Error("timeout");
+      return Response.json({});
+    }
+    return new Response(originals[files.findIndex(file => String(url).endsWith("/" + file.id))]!);
+  });
+  return { ...fixture, options, screenshots, files, originals, uploads, interrupt: () => { disconnect = true; } };
+}
+
+it("reconciles all originals after a lost upload receipt and requires fresh authorization on a doing card", async () => {
+  const { send, options, uploads, screenshots, files, interrupt, beforeSubmit, detail, post } = stepDelivery();
+  interrupt();
+  await expect(send(options)).rejects.toThrow("无法连接");
+  expect(beforeSubmit).not.toHaveBeenCalled();
+  expect(uploads).toEqual(files.map(file => file.name));
+  screenshots.media.mockRejectedValue(new Error("removed"));
+  beforeSubmit.mockImplementationOnce(() => { throw new Error("本机验收证据已变化"); });
+  await expect(send(options)).rejects.toThrow("本机验收证据已变化");
+  expect(post.mock.calls.filter(([url]) => String(url).endsWith("/submit"))).toHaveLength(0);
+  await expect(send(options)).resolves.toBe("ok");
+  expect(JSON.parse(String(post.mock.calls.at(-1)![1]!.body)).summary).toContain("共 2 张");
+  detail.card.role = "review";
+  await expect(send(options)).rejects.toThrow("尚未提交");
+  await expect(send({ ...options, reconcile: true })).resolves.toBe("gorilla-submit:result");
+  expect(uploads).toHaveLength(2);
+  expect(screenshots.media).toHaveBeenCalledTimes(2);
+  expect(beforeSubmit).toHaveBeenCalledTimes(2);
+});
+
+it("rechecks the assignee before uploading after a long local group validation", async () => {
+  const { send, options, uploads, screenshots, beforeSubmit, detail, image } = stepDelivery();
+  screenshots.media.mockImplementationOnce(async () => {
+    detail.card.assignee = other;
+    return image.media();
+  });
+  await expect(send(options)).rejects.toThrow("负责人");
+  expect(uploads).toEqual([]);
+  expect(screenshots.beforeSend).not.toHaveBeenCalled();
+  expect(beforeSubmit).not.toHaveBeenCalled();
+});
+
+it("never re-posts an unconfirmed screenshot or accepts missing, duplicated, foreign or altered originals", async () => {
+  const { send, options, uploads, screenshots, files, beforeSubmit, detail, originals } = stepDelivery();
+  screenshots.started = 2;
+  detail.files = [files[0]!];
+  await expect(send(options)).rejects.toThrow("缺少");
+  detail.card.role = "done";
+  const retry = { ...options, reconcile: true };
+  await expect(send(retry)).rejects.toThrow("缺少");
+  detail.files = [...files, files[1]!];
+  await expect(send(retry)).rejects.toThrow("记录");
+  detail.files = [files[0]!, { ...files[1]!, uploader: other }];
+  await expect(send(retry)).rejects.toThrow("记录");
+  detail.files = [...files];
+  originals[1]![10] = 123;
+  await expect(send(retry)).rejects.toThrow("内容");
+  expect(uploads).toEqual([]);
+  expect(beforeSubmit).not.toHaveBeenCalled();
+});
+
+it.each(["png", "gif"] as const)("verifies the embedded %s by report hash without posting a second attachment on initial send or retry", async format => {
+  const { send, detail, post, image, beforeSubmit } = imageDelivery(format);
+  const { identity, body } = await buildDeliveryReport("<!doctype html><!--amo-evidence-->", "result", undefined, image);
+  const beforeSend = vi.fn(), report = { identity, upload: { body, beforeSend } };
+  const file = { id: "bf_1", name: identity.name, size: body.size, mime: "text/html", uploader: robot };
+  let uploaded = 0, submitted = 0, corrupted = false;
+  post.mockImplementation(async (url, init) => {
+    if (String(url).endsWith("/submit")) {
+      submitted++;
+      expect(JSON.parse(String(init?.body)).summary).toContain("内嵌");
+      return Response.json({ id: "ok" });
+    }
+    if (init?.method === "POST") {
+      uploaded++;
+      expect(init.body).toBe(body);
+      detail.files = [file];
+      return Response.json({});
+    }
+    return new Response(corrupted ? new Uint8Array(body.size) : body);
+  });
+  await expect(send({ report, image: { ...image, runId: "other" } })).rejects.toThrow("不一致");
+  await expect(send({ report })).resolves.toBe("ok");
+  expect(beforeSend).toHaveBeenCalledOnce();
+  detail.card.role = "review";
+  const retry = { report: { identity }, reconcile: true };
+  corrupted = true;
+  await expect(send(retry)).rejects.toThrow("内容与本版不一致");
+  corrupted = false;
+  await expect(send(retry)).resolves.toBe("gorilla-submit:result");
+  expect(image.media).toHaveBeenCalledTimes(2);
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  expect([uploaded, submitted]).toEqual([1, 1]);
+});
+
+it.each(["png", "gif"] as const)("reconciles a lost %s upload and prevents a second send or a new submission without local proof", async format => {
   const { send, detail, post, image, file, bytes, beforeSubmit } = imageDelivery(format);
-  post.mockResolvedValueOnce(Response.json({})).mockRejectedValueOnce(new Error("timeout"));
+  post.mockRejectedValueOnce(new Error("timeout"));
   await expect(send()).rejects.toThrow("无法连接");
   const [url, init] = post.mock.calls[0]!;
   expect(String(url)).toContain("/tasks/cd_1/files?name=AMO-Unity-run-2." + format);
   expect(init).toMatchObject({ method: "POST", headers: { "content-type": "image/" + format } });
   expect(Buffer.from(await (init!.body as Blob).arrayBuffer())).toEqual(bytes);
-  expect(String(post.mock.calls[1]![0])).toContain("/tasks/cd_1/submit");
-  expect(beforeSubmit).toHaveBeenCalledTimes(1);
+  await expect(send()).rejects.toThrow("不重复上传");
+  expect(post).toHaveBeenCalledOnce();
+  expect(image.beforeSend).toHaveBeenCalledOnce();
+  expect(beforeSubmit).not.toHaveBeenCalled();
   post.mockClear();
-  image.media.mockImplementation(() => { throw new Error("removed"); });
   detail.files = [file];
-  await expect(send({ reconcile: true })).resolves.toBe("ok");
-  expect(post).toHaveBeenCalledTimes(1);
-  expect(String(post.mock.calls[0]![0])).toContain("/submit");
+  post.mockImplementation(async url => String(url).endsWith("/submit") ? Response.json({ id: "ok" }) : new Response(bytes));
+  await expect(send()).resolves.toBe("ok");
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  image.media.mockImplementation(() => { throw new Error("removed"); });
+  await expect(send({ reconcile: true })).rejects.toThrow("removed");
   detail.card.role = "review";
   await expect(send({ reconcile: true })).resolves.toBe("gorilla-submit:result");
-  expect(image.media).toHaveBeenCalledTimes(1);
-  expect(post).toHaveBeenCalledTimes(1);
+  expect(post.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 });
 
 it.each(["review", "done"])("does not accept a manual move to %s after a failed upload or with a missing attachment", async (role) => {
-  const { send, detail, post, file, beforeSubmit } = imageDelivery();
+  const { send, detail, post, file, beforeSubmit, bytes } = imageDelivery();
   post.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await expect(send()).rejects.toThrow("503");
   detail.card.role = role;
@@ -261,9 +383,53 @@ it.each(["review", "done"])("does not accept a manual move to %s after a failed 
   await expect(send({ reconcile: true })).rejects.toThrow("图片");
   detail.files = [file];
   await expect(send()).rejects.toThrow("尚未提交");
+  post.mockResolvedValueOnce(new Response(bytes));
   await expect(send({ reconcile: true })).resolves.toBe("gorilla-submit:result");
   expect(beforeSubmit).not.toHaveBeenCalled();
-  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("blocks a reassigned card and verifies unique, current single-image attachments and local content", async () => {
+  const { send, detail, post, image, file, beforeSubmit, bytes } = imageDelivery();
+  detail.card.assignee = other;
+  await expect(send()).rejects.toThrow("负责人");
+  detail.card.assignee = robot;
+  for (const files of [[file, file], [{ ...file, uploader: other }], [{ ...file, mime: "text/plain" }]]) {
+    detail.files = files;
+    await expect(send()).rejects.toThrow("记录");
+  }
+  expect(post).not.toHaveBeenCalled();
+  detail.files = [file];
+  post.mockResolvedValueOnce(new Response(new Uint8Array(bytes.length)));
+  await expect(send()).rejects.toThrow("内容");
+  post.mockResolvedValueOnce(new Response(bytes));
+  image.media.mockImplementationOnce(() => {
+    const path = fileURLToPath(new URL("../../../../../design/icon/mascot-blue/01-idle.png", import.meta.url));
+    return { path, size: readFileSync(path).length };
+  });
+  await expect(send()).rejects.toThrow("本机验收图片内容");
+  post.mockImplementationOnce(async () => { detail.card.assignee = other; return new Response(bytes); });
+  await expect(send()).rejects.toThrow("负责人");
+  expect(beforeSubmit).not.toHaveBeenCalled();
+  expect(post.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+it("stops when the image is replaced during the final card refresh", async () => {
+  const { send, gorilla, image, file, detail, post, bytes, beforeSubmit } = imageDelivery();
+  const dir = mkdtempSync(join(tmpdir(), "amo-single-picture-")), path = join(dir, "test.png");
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path, bytes);
+  image.media.mockReturnValue({ path, size: bytes.length });
+  detail.files = [file];
+  post.mockResolvedValueOnce(new Response(bytes));
+  vi.mocked(gorilla.readCardForRobot).mockResolvedValueOnce({ robot, detail }).mockImplementationOnce(async () => {
+    const replacement = Buffer.from(bytes);
+    replacement[100] = 255 - replacement[100]!;
+    writeFileSync(path, replacement);
+    return { robot, detail };
+  });
+  await expect(send()).rejects.toThrow("核对附件期间");
+  expect(beforeSubmit).not.toHaveBeenCalled();
 });
 
 it("stops writes if the robot key changes before or during the upload", async () => {
@@ -285,7 +451,7 @@ it("checks the original robot key after resolving the image and before uploading
 it("keeps text-only deliveries and counts the oversize notice against the full summary limit", async () => {
   const { send, detail, post, image } = imageDelivery();
   await send({ image: undefined });
-  const tooLarge = { ...image, size: 100 * 1024 * 1024 + 1 };
+  const tooLarge = { ...image, sha256: undefined, size: 100 * 1024 * 1024 + 1 };
   await send({ image: tooLarge, summary: "摘".repeat(40_100) });
   expect(post).toHaveBeenCalledTimes(2);
   const [plain, limited] = post.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).summary);

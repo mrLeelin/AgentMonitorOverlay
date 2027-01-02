@@ -1,56 +1,41 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { splitFileRefItems } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { childDirectories, inside, physicalProject, projectInputs, projectMarkers, unityRoots } from "../unityproject/unity-project.js";
+import { childDirectories, inside, physicalProject, projectInputs, unityRoots } from "../unityproject/unity-project.js";
 export { unitySnapshotInputs } from "../unityproject/unity-project.js";
 
-// Use file references as discovery hints, never as write authority. A shared dependency keeps the editor available.
+// Only a structured file attachment can narrow discovery. Prose can quote any project or exclude a particular file.
 export function taskProjects(path: string, task?: { title: string; description?: string | null; firstMessage?: string | null } | null, allowAmbiguous = false): string[] {
   const root = realpathSync.native(path);
-  const refs = ((task?.title ?? "") + "\n" + (task?.description ?? "") + "\n" + (task?.firstMessage ?? "")).replaceAll("\\", "/");
-  const targets = new Set<string>(), matches = new Set<string>();
-  for (const m of refs.matchAll(/(?:^|[\s"'`(（，：])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_.-]+\.[a-z0-9]+)\b/gimu)) {
-    if (targets.size >= 32) break;
-    let dir = resolve(root, m[1]!);
-    if (!inside(root, dir) || !existsSync(dir)) continue;
-    dir = realpathSync.native(dir);
-    if (!inside(root, dir)) continue;
-    targets.add(dir);
-    for (let parent = dirname(dir); inside(root, parent); parent = dirname(parent)) {
-      const project = physicalProject(root, parent);
+  const roots = unityRoots(root, true);
+  if (!task) return roots;
+  const matches = new Set<string>();
+  for (const ref of splitFileRefItems(task.firstMessage ?? "").refs.slice(0,32)) {
+    const file = resolve(root,ref.path);
+    if (!inside(root,file) || !existsSync(file)) continue;
+    const real = realpathSync.native(file);
+    if (!inside(root,real)) continue;
+    for (let dir=dirname(real);inside(root,dir);dir=dirname(dir)) {
+      const project=physicalProject(root,dir);
       if (project) {
-        if (project !== root || projectInputs.includes(relative(project, dir).split(sep)[0]!)) matches.add(project);
+        if (projectInputs.includes(relative(project,real).split(sep)[0]!)) matches.add(project);
         break;
       }
-      if (parent === root) break;
+      if (dir===root) break;
     }
   }
-  if (matches.size) return [...matches];
-  const roots = unityRoots(root, true);
-  if (!task || !roots.length || /\b(?:Unity|EditMode|PlayMode)\b|\.(?:prefab|unity|asmdef|asmref)\b/i.test(refs)) return roots;
-  // A project marker is not a declaration that every sibling application needs its editor.
-  const applications = ["package.json", "go.mod", "pyproject.toml", "Cargo.toml", "pom.xml", "project.godot"];
-  const app = (dir: string) => applications.some(marker => existsSync(join(dir, marker)));
-  if (roots.includes(root) && [...targets].some(target => projectInputs.includes(relative(root, target).split(sep)[0]!))) return roots;
-  if (!targets.size) {
-    const mixed = roots.length > 1 || app(root) || childDirectories(root).some(name => {
-      const child = join(root, name);
-      return !roots.includes(child) && (app(child) || /^(web|frontend|server|backend|website|desktop)$/i.test(name));
-    });
-    if (/(?:^|[\s"'`])package\.json\b/i.test(refs)) return [];
-    if (mixed && /网页|网站|前端|后端|服务端|服务器|小程序|\b(?:web|frontend|backend|server|HTML|CSS|TypeScript|React|Vue|npm|node\.js)\b/i.test(refs)) return [];
-    // No reliable reference: expose discovery only, never assume the first sibling is the target.
-    if (mixed && !allowAmbiguous) return [];
-    return roots;
-  }
-  if (roots.includes(root) && ![...targets].every(path => app(join(root, relative(root, path).split(sep)[0]!)))) return roots;
-  const shared = roots.some(project => {
-    try {
-      const manifest = JSON.parse(readFileSync(join(project, projectMarkers[1]), "utf8").replace(/^\uFEFF/, ""));
-      return Object.values(manifest.dependencies ?? {}).some(dep => typeof dep !== "string" || dep.startsWith("file:"));
-    } catch { return true; }
-  });
-  return shared ? roots : [];
+  if (matches.size===1) return [...matches];
+  if (allowAmbiguous) return [...new Set([...roots,...matches])];
+  if (roots.length!==1 || matches.size) return [];
+  // A sibling app can share this checkout. Keep discovery available until the model identifies its actual target.
+  const manifests = ["package.json", "go.mod", "pyproject.toml", "Cargo.toml", "pom.xml", "project.godot"];
+  const app = (dir: string) => manifests.some(marker => existsSync(join(dir, marker)));
+  if (app(root) || childDirectories(root).some(name=>{
+    const child=join(root,name);
+    return !inside(child,roots[0]!) && (roots[0]!==root || app(child));
+  })) return [];
+  return roots;
 }
 
 export function hasUnityEditorProject(path: string, task?: Parameters<typeof taskProjects>[1]) {

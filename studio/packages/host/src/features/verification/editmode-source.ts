@@ -13,6 +13,17 @@ export const externalTestSource = z.object({
 }).strict();
 export type ExternalTestSource = z.infer<typeof externalTestSource>;
 
+// Teams only use the fixture root granted by the order. No personal snapshots or arbitrary destinations.
+export const orderEditModeTest = z.object({
+  file: z.string().max(512).regex(/^(?:[^/\\:\x00-\x1f]+\/)+AmoEditMode\/[A-Za-z_][A-Za-z0-9_]*\.cs$/)
+    .refine(path => !path.split("/").some(p => p.startsWith(".") || p.endsWith(".") || p.endsWith(" ")))
+    .describe("One new C# file under the assigned fixture root/AmoEditMode/. Use the worktree-relative file returned by plan. Stage only the script."),
+  method: z.string().trim().min(1).max(230),
+  assemblyReferences: externalTestSource.shape.assemblyReferences,
+  uiKit: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("Optional SHA-256 from plan.shared.uiKit for Amo.EditMode.UiPreview. Host supplies the helper and UnityEngine.UI reference in the frozen candidate."),
+  logicOnly: z.literal(true).optional().describe("Only for pure logic without any UI, interaction, visual or runtime flow requirement."),
+}).strict();
+
 export const personalInputs = {
   businessSource: z.literal("head").optional().describe("Explicitly test committed HEAD only, excluding all workspace edits. Cannot combine with snapshotPaths."),
   testSource: externalTestSource.optional().describe("Personal background EditMode only. Freeze one standalone test independently of business files. Provide its exact C# method name. Defaults to HEAD when snapshotPaths is omitted."),

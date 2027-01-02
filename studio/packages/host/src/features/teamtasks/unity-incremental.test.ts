@@ -12,6 +12,8 @@ it("narrows a repeat review to the frozen delta without treating an unavailable 
   const brief = () => reviewBrief("isolated", result, "current", "base", prior, "原断言未通过");
   try {
     const changed = await brief();
+    expect(changed).toContain("共享 PlayMode");
+    result.unityEditModeTest = { file: "Assets/Tests/AmoEditMode/OrderTests.cs", method: "Probe.Test" };
     expect(changed).toContain("最早异常");
     expect(changed).toContain("下次实测");
     expect(changed).toContain("必需证据缺失");
@@ -20,6 +22,7 @@ it("narrows a repeat review to the frozen delta without treating an unavailable 
     expect(changed).not.toContain("earlier.cs");
     expect(changed).toContain("不要重读附件");
     const same = await brief();
+    expect(same).toContain("共享 EditMode");
     expect(same).toContain("文件无变化");
     expect(same).toContain("原断言未通过");
     expect(same).toContain("AMO_REVIEW_BLOCK current");

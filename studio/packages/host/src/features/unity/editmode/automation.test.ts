@@ -1,3 +1,4 @@
+import { withFileRefs } from "@amo-studio/protocol";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -36,7 +37,8 @@ it("selects an accessible test assembly for the target and offers a separate Edi
   marker(join(root, "other"));
   const file = "one/nested/Assets/Code/Panel.cs";
   writeFileSync(join(root, file), "");
-  const roots = taskProjects(root, { title: "Check " + file });
+  expect(taskProjects(root, {title:"Check " + file})).toEqual([]);
+  const roots = taskProjects(root, { title: "Check", firstMessage:withFileRefs("请核对",[file]) });
   expect(roots.map(p => p.toLowerCase())).toEqual([project.toLowerCase()]);
   expect(discoverTests(root, file)).toMatchObject({ kind: "inspect" });
   writeFileSync(join(project, "Assets/Code/Client.asmdef"), '{"name":"Client"}');

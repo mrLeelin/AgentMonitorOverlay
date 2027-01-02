@@ -434,7 +434,7 @@ export class ResidentUnity {
       } finally { this.active = undefined; }
     }
     const mode = spec.mode === "editmode" ? "EditMode" : "PlayMode";
-    const kind = spec.mode === "editmode" || spec.mode === "test" ? "test" : "sequence";
+    const kind = spec.mode === "editmode" && !spec.teamCheckout || spec.mode === "test" ? "test" : "sequence";
     if (spec.recipe.kind !== kind || !spec.recipe.args.includes("-batchmode") || !spec.recipe.args.includes(mode) ||
       !spec.recipe.args.includes("$test") || !spec.runId || !isAbsolute(dir) || basename(dir) !== spec.runId || basename(dirname(dir)) !== "runs")
       throw new UnityBuildFailure("本轮常驻验收参数无效。");

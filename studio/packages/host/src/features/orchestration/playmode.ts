@@ -37,10 +37,11 @@ export function checkPlayModeReport(checks: readonly TaskAcceptanceCheck[], plan
   }
 }
 
-/** Cheap source preflight only. NUnit still decides whether the selected test is runnable. */
-export function checkPlayModeSource(cwd: string | undefined, file: unknown, method: unknown): string {
+/** Shared source preflight only. NUnit still decides whether the selected test is runnable. */
+export function checkPlayModeSource(cwd: string | undefined, file: unknown, method: unknown, edit = false): string {
   if (!cwd || typeof file !== "string" || file.length > 1024 || !/\.cs$/i.test(file) ||
       /[:\0]/.test(file) || file.split(/[\\/]/).some(part => !part || part === "." || part === ".." || /^\.git$/i.test(part)) || !method) {
+    if (edit) throw new HostError("bad_request", "请核对 unityEditModeTest 的测试文件和完整方法名。");
     throw new HostError("bad_request", "共享运行项请填写 playModeFile（工作树相对 .cs 路径）和完整测试名（执行卡 playModeMethod，总主控 unityPlayModeTest）。尚未写好夹具请先补齐，技术阻塞请告知主控。");
   }
   assertPlayModeEntry(method, true);
@@ -49,13 +50,14 @@ export function checkPlayModeSource(cwd: string | undefined, file: unknown, meth
     const root = realpathSync(cwd), path = join(root, file);
     const local = relative(root, realpathSync(path));
     const stat = lstatSync(path);
-    if (isAbsolute(local) || /^\.\.(?:[\\/]|$)/.test(local) || !stat.isFile() || stat.size > 4 * 1024 * 1024) throw new Error();
+    if (isAbsolute(local) || /^\.\.(?:[\\/]|$)/.test(local) || !stat.isFile() || stat.size > (edit ? 1 : 4) * 1024 * 1024) throw new Error();
     source = readFileSync(path, "utf8");
   } catch {
+    if (edit) throw new HostError("conflict", "无法读取当前工作树内的独立 EditMode 测试文件，请核对相对路径和文件是否已落盘（上限 1 MiB）。");
     throw new HostError("conflict", "无法读取当前工作树内的 PlayMode 测试文件，请核对相对路径和文件是否已落盘（上限 4 MiB）。");
   }
   checkTestDeclaration(source, method as string);
-  return "PlayMode 源码预检（未运行） " + file + " · " + method;
+  return (edit ? "EditMode" : "PlayMode") + " 源码预检（未运行） " + file + " · " + method;
 }
 
 /** The wire format keeps unityPlayModeTest for existing tools and saved deliveries. */
@@ -67,14 +69,12 @@ export function assertPlayModeEntry(entry: unknown, hasChecks: boolean): void {
 }
 
 export function assertPlayModeScope(entry: string | undefined, rootCandidate: boolean, deferred: boolean): void {
-  if (rootCandidate && deferred && !entry) throw new HostError("bad_request", "汇总含待正式验证项，请指定本版共享验收的 unityPlayModeTest。");
+  if (rootCandidate && deferred && !entry) throw new HostError("bad_request", "汇总含待正式验证项，请指定本版共享验收的 unityEditModeTest 或 unityPlayModeTest。");
   if (entry && !rootCandidate) throw new HostError("bad_request", "只有共享 Unity 工单的总主控交付可以指定自动排队的 PlayMode 测试。");
 }
 
-/** Only called for an unverified child before its root can run the candidate. */
-export function pendingRunNotice(review: string, resultId: string) {
-  const missing = /(?:尚无|尚未|没有|缺少|未提供|未生成)\s*(?:同轮|本轮|正式|真实|实际)?\s*(?:共享\s*)?(?:Unity\s*)?(?:run\s*Id|PlayMode|NUnit|截图|GIF|录像|帧回放|frame-index)|\b(?:missing|no|without)\s+(?:shared\s+)?(?:Unity\s+)?(?:run\s*id|PlayMode|NUnit|screenshot|GIF|recording)\b/i.test(review);
-  if (!missing) return;
-  const message = "共享 Unity 必须由总主控先提交候选才会启动。请核对执行卡的可冻结源码、测试入口和静态证据；如果具备这些证据，验收本次源码交付，再由总主控提交含 unityPlayModeTest 的候选。各项实测暂记未验证。若有源码或静态证据问题，请指出执行卡能直接修正的具体问题。";
-  return { id: `i-${resultId}-unity-candidate-order`, message, text: `【Studio 自动纠正共享 Unity 交付顺序】\n执行交付 ${resultId} 仍待审核。\n${message}` };
+export function pendingRunNotice(checks?: readonly TaskAcceptanceCheck[]) {
+  return checks?.some(row => row.deferTo)
+    ? "\n待共享实测项由总主控提交候选后运行。先核对源码、测试入口和静态证据，暂缺运行号无需退回。"
+    : "";
 }
