@@ -23,6 +23,8 @@ function resultLabel(result: TaskResult) {
   if (result.reportOnly && result.state === "manual") return "本地已结束";
   if (result.state === "manual" && result.botDelivery?.status === "discarded") return "已放弃";
   if (result.state === "accepted" && result.botDelivery?.status === "adopted") return "已采用";
+  if (result.state === "delivered" && result.recognizedAt) return "已认可";
+  if (result.state === "returned" && result.chatRevision) return "已提出修改";
   return RESULT_LABEL[result.state];
 }
 
@@ -142,7 +144,7 @@ export function TaskWorkflow({ link, task, tasks, directory, onOpenTask, onRevie
         {onOpenDiagnostics && <button type="button" className="link-btn" onClick={onOpenDiagnostics}>到「诊断与日志」查看</button>}
       </div>}
       {result.userReview && result.userReview.review !== result.review && <p className="workflow-text">上次验收意见 · {result.userReview.review}</p>}
-      {result.review && <><strong>{reopenedCompletion(result) ? "重开记录" : "验收意见"}</strong><p className="workflow-text">{result.review}</p></>}
+      {result.review && <><strong>{reopenedCompletion(result) ? "重开记录" : result.chatRevision ? "聊天中提出的修改要求" : "验收意见"}</strong><p className="workflow-text">{result.review}</p></>}
       {inSidebar ? createPortal(review, inSidebar) : review}
       {!planeBot && <button type="button" className="link-btn" onClick={() => onOpenTask(result.taskId)}>进入任务</button>}
     </details>; })}
@@ -284,7 +286,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
 
   return <div className="workflow-user-review" data-testid="workflow-user-review" data-has-hint={!!hint}>
     {waitingForBot ? <p className="side-note">需要修改时，可填写原因并退回。</p> : !planeBot && <><strong>等待你审核最终交付</strong>
-    <p className="side-note">核对产出与验证记录后点击验收；需要修改请填写原因并退回。AI 不能自行通过这项审核。</p></>}
+    <p className="side-note">核对产出与验证记录后可点击验收。需要继续修改时，也可以在这里填写意见并退回。AI 不能代你验收。</p></>}
     <div className="workflow-review-field">
       <div className="workflow-review-label-row">
         <label htmlFor={reviewId}>验收意见或退回原因</label>

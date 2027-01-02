@@ -89,7 +89,7 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   const folder = studio.workspace("lead-initialization");
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: folder });
   const topicTitle = "DarkEvil-Story分支交叉检查：定位缺陷并交付合并风险报告";
-  const promote = { summary: "组织两名执行者交叉检查 DarkEvil-Story 分支，定位代码和资源缺陷，交付合并风险报告。", topicTitle, evidence };
+  const promote = { confirm:false, summary: "组织两名执行者交叉检查 DarkEvil-Story 分支，定位代码和资源缺陷，交付合并风险报告。", topicTitle, evidence };
   const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "DarkEvil-Story 分支交叉检查",
     workspaceId: ws.id,
@@ -165,7 +165,7 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
 test("an already read-only Codex conversation can still prove it reloaded before becoming lead", async () => {
   const evidence = "你开一个主控吧";
   studio = await launchStudio({ mockScript: request => request.lastUserText.endsWith(evidence)
-    ? defaultScript({ ...request, lastUserText: `[[mcp: task_set_lead ${JSON.stringify({ evidence, summary: "协调既有只读调研的后续工作" })}]]` }) : defaultScript(request) });
+    ? defaultScript({ ...request, lastUserText: `[[mcp: task_set_lead ${JSON.stringify({ evidence, confirm:false, summary: "协调既有只读调研的后续工作" })}]]` }) : defaultScript(request) });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("already-read-only") });
   const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "只读交接验证", workspaceId: ws.id,

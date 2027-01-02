@@ -27,7 +27,7 @@ export function deliveryGaps({ root, latestRootResult, childLatest, workflow }: 
       continue;
     }
     if (result.state === "returned" || stale.has(result.id)) {
-      add("需重新核对", result.state === "returned" ? "已退回，等待重新提交" : "交付依据已变化");
+      add("需重新核对", result.state === "returned" ? result.chatRevision ? "已提出修改，等待新版" : "已退回，等待重新提交" : "交付依据已变化");
       continue;
     }
     const checks = result.planeBotVerification?.acceptanceChecks ?? result.acceptanceChecks;

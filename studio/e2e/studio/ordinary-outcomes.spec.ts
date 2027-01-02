@@ -4,9 +4,18 @@ import { test, expect } from "@playwright/test";
 import type { BotWorkBoard, OutcomePreview, OutcomeVersion, Session, SessionItem, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 import { project as fixtureProject } from "../support/bot-lead-local.js";
+import { assign, composerModel } from "../support/bot-composer.js";
 
 test("new bot requires explicit separate permission and resumes work after completion with commissioned review turned off", async () => {
-  const studio = await launchStudio();
+  const draft = "请修复登录按钮，使用原项目目录";
+  const team = "请开发一套完整的商城系统";
+  const checkout = "请修复结算图标";
+  const studio = await launchStudio({ mockScript: composerModel(({ 本人 }) => {
+    if (本人 === draft) return assign(本人, "修复登录按钮", { useWorktree: false });
+    if (本人 === team) return assign(本人, "开发一套完整的商城系统", { kind: "lead" });
+    if (本人 === checkout) return assign(本人, "修复结算图标", { useWorktree: false });
+    return { action: "chat" };
+  }) });
   const { app, page } = studio;
   try {
     const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("ShopStudio") });
@@ -30,7 +39,6 @@ test("new bot requires explicit separate permission and resumes work after compl
     await expect(page.getByText(/MOCK: 只讨论商城功能/).first()).toBeVisible();
     expect(await tasks()).toHaveLength(0);
     // This test turns commissioned review off. An isolated checkout must keep its adoption gate.
-    const draft = "请修复登录按钮，使用原项目目录";
     await input.fill(draft);
     await expect(page.locator(".bot-home-work-bar")).toHaveCount(0);
     await screenshot(app, "studio", "bot-home-intent", page);
@@ -56,8 +64,8 @@ test("new bot requires explicit separate permission and resumes work after compl
     expect(ordinary.finalDelivery).toBeUndefined();
     await expect(input).toHaveText("");
     await input.fill("请修复结算图标，使用原项目目录");
-    await expect(page.locator(".bot-home-work-hint")).toContainText("发送后创建任务，由它独立执行");
-    await send("请开发一套完整的商城系统");
+    await expect(page.locator(".bot-home-work-hint")).toHaveCount(0);
+    await send(team);
     await expect(confirm.getByText(/由它带队分工/)).toBeVisible();
     await expect(confirm.getByText(/由它独立执行/)).toHaveCount(0);
     await expect(confirm.getByText("选择工作方式")).toHaveCount(0);
@@ -73,7 +81,7 @@ test("new bot requires explicit separate permission and resumes work after compl
     await page.keyboard.press("Escape");
     if (await page.getByTestId("bot-action").isVisible()) await page.keyboard.press("Escape");
     await expect(page.getByTestId("bot-action")).toHaveCount(0);
-    await send("请修复结算图标");
+    await send(checkout);
     await expect(confirm.getByText(/由它独立执行/)).toBeVisible();
     await confirm.getByText("取消", { exact: true }).click();
     await expect.poll(async () => (await tasks())[0]?.column, { timeout: 20_000 }).toBe("review");
@@ -103,11 +111,20 @@ test("new bot requires explicit separate permission and resumes work after compl
   } finally { await studio.close(); }
 });
 
-// Only the worker should be slow. These cases exercise the local preview fallback
-// for channels that return plain text instead of an isolated routing decision.
-const slowWorker=(activity:string)=>({lastUserText}:{lastUserText:string})=>lastUserText.includes('"单聊意图":true')
-  ? {kind:"text" as const,text:"没有结构化判断"}
-  : {kind:"text" as const,text:activity.repeat(100),chunks:200,delayMs:230};
+const unclear = "你想改商城页面还是背包图标？";
+const additions = ["再加一个限时折扣", "商品列表改成两列"];
+// Slow only the worker. The main chat still receives immediate model decisions while it is running.
+const slowWorker = (activity: string) => composerModel(({ 本人, 近期交办 }) => {
+  if (本人 === "请开发商城页面") return assign(本人, "开发商城页面");
+  if (本人 === "请修复背包图标") return assign(本人, "修复背包图标");
+  if (本人 === "请修复登录按钮") return assign(本人, "修复登录按钮");
+  if (本人 === "在 AmoStudio 项目里，整理一份项目目录结构说明，仅读取文件。")
+    return assign(本人, "项目目录结构说明", { changesAllowed: false, useWorktree: false });
+  if (additions.includes(本人)) return { action: "append", job: 近期交办.find(job => job.标题 === "开发商城页面")?.编号,
+    changesAllowed: true, evidence: 本人 };
+  if (本人 === "把界面改漂亮点" && 近期交办.length === 2) return { action: "clarify", question: unclear };
+  return { action: "chat" };
+}, () => ({ kind: "text", text: activity.repeat(100), chunks: 200, delayMs: 230 }));
 
 test("home chat continues the adjacent task and asks before routing ambiguous changes", async () => {
   const studio = await launchStudio({mockScript:slowWorker("正在核对界面。")});
@@ -126,11 +143,12 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
     await page.getByRole("button", { name: "创建并开始" }).click();
     await expect(input).toHaveText("");
     const hint = page.locator(".bot-home-work-hint");
-    for (const draft of ["再加一个限时折扣", "商品列表改成两列"]) {
+    for (const draft of additions) {
       await input.fill(draft);
-      await expect(hint).toContainText("发送到原任务「开发商城页面」");
+      await expect(hint).toHaveCount(0);
       await input.press("Enter");
       await expect(input).toHaveText("");
+      await expect(page.getByTestId("bot-conversation-reply").filter({ hasText: draft })).toContainText("开发商城页面");
       expect(await cards()).toHaveLength(1);
     }
     await input.fill("请修复背包图标");
@@ -139,16 +157,12 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
     await expect(input).toHaveText("");
     await input.fill("把界面改漂亮点");
     await input.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "继续哪个任务？" });
-    await expect(dialog.getByRole("searchbox", { name: "搜索原任务" })).toHaveValue("");
-    const choices = dialog.getByRole("group", { name: "原任务" });
-    await expect(choices.getByRole("button", { pressed: false })).toHaveCount(2);
-    await expect(choices.getByRole("button", { pressed: true })).toHaveCount(0);
-    await expect(dialog.getByRole("button", { name: "发送到原任务" })).toHaveCount(0);
+    const reply = page.getByTestId("bot-conversation-reply").filter({ hasText: "把界面改漂亮点" });
+    await expect(reply).toContainText(unclear);
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     await expect(page.locator(".toast")).toHaveCount(0, { timeout: 20_000 });
     await screenshot(app, "studio", "bot-home-select-original", page);
-    await dialog.getByRole("button", { name: "取消" }).click();
-    await expect(input).toHaveText("把界面改漂亮点");
+    await expect(input).toHaveText("");
     expect(await cards()).toHaveLength(2);
   } finally { await studio.close(); }
 });

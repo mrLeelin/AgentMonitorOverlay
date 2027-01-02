@@ -56,7 +56,6 @@ export function FocusEntry({
   avatar,
   leadRole,
   meta,
-  plainQuestion,
   open,
   finished,
   toReview,
@@ -73,7 +72,6 @@ export function FocusEntry({
   leadRole?: string | undefined;
   /** Compact inline metadata (project · owner · wait time · reminder), rendered inside the card. */
   meta?: string | undefined;
-  plainQuestion?: boolean;
   open: boolean;
   finished: boolean;
   toReview: boolean;
@@ -86,7 +84,7 @@ export function FocusEntry({
   /** Its subagents cut off since the person last looked (2026-10-28): said in red. */
   cut?: number;
 }) {
-  const status = plainQuestion ? "awaiting-answer" : session.status;
+  const status = session.status;
   const look = toReview ? TO_REVIEW : SESSION_LOOK[status];
   const word = sessionWord(status, { toReview });
   const leadMeta = leadRole ? (
@@ -141,9 +139,9 @@ export function FocusEntry({
         </button>
         {pin && <span className="focus-row-controls">{pin}</span>}
       </div>
-      {open && (toReview && !plainQuestion
+      {open && (toReview
         ? <ReviewActions onOpen={onOpen} {...(finished ? { onDone } : {})} />
-        : <FocusDetail link={link} session={session} onOpen={onOpen} {...(plainQuestion ? { onDone } : {})} />)}
+        : <FocusDetail link={link} session={session} onOpen={onOpen} />)}
     </div>
   );
 }
@@ -159,7 +157,7 @@ function ReviewActions({ onOpen, onDone }: { onOpen(): void; onDone?(): void }) 
 }
 
 /** The session's latest content and what can be done about it; `children` adds actions (取消置顶). */
-export function FocusDetail({ link, session, onOpen, onDone, children }: { link: HostLink; session: Session; onOpen(): void; onDone?(): void; children?: ReactNode }) {
+export function FocusDetail({ link, session, onOpen, children }: { link: HostLink; session: Session; onOpen(): void; children?: ReactNode }) {
   // Its latest only: what is pending sits at the end (a long session's whole log was 10 MB, 2026-10-24).
   const { items } = useSessionItems(link, session.id, FOCUS_TAIL);
   const { text, approval } = latestSnippet(items);
@@ -194,14 +192,14 @@ export function FocusDetail({ link, session, onOpen, onDone, children }: { link:
             批准
           </button>
         )}
-        <SessionActions onOpen={onOpen} onDone={onDone} />
+        <SessionActions onOpen={onOpen} />
         {children}
       </div>
     </div>
   );
 }
 
-function SessionActions({ onOpen, onDone, primaryOpen = false }: { onOpen(): void; onDone: (() => void) | undefined; primaryOpen?: boolean }) {
+function SessionActions({ onOpen, onDone, primaryOpen = false }: { onOpen(): void; onDone?(): void; primaryOpen?: boolean }) {
   return (
     <>
         <button

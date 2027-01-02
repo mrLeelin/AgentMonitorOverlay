@@ -3,7 +3,6 @@ import { statSync } from "node:fs";
 import { leadTreeOwner, leadTreeRoot } from "../../store/lead-tree.js";
 import { HostError } from "../../core/shared.js";
 import { worktreePathKey } from "../../core/worktree-path.js";
-import { DELIVERY_MODE_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { taskResults } from "../../store/task-results.js";
 import { TASK_WORKTREE_PREFIX, leadTreeKey } from "../../store/task-worktree.js";
@@ -19,8 +18,8 @@ export function registerBotDelivery(store: Store, rootId: Id) {
   const task = store.getTask(rootId);
   const workspace = task && store.getWorkspace(task.workspaceId);
   if (!task || task.managerTaskId || !workspace || workspace.archivedAt) throw changed();
+  // Isolating writes must preserve the task's own delivery preference. Only an explicit adoption can change the project.
   if (!store.getKv(KEY + rootId)) store.setKv(KEY + rootId, JSON.stringify({ rootId, workspaceId: workspace.id, project: workspace.path }));
-  store.setKv(DELIVERY_MODE_PREFIX + rootId, task.lead ? "appointed:strict" : "independent:strict");
 }
 
 export function isBotDelivery(store: Store, id: Id) {

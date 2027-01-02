@@ -175,7 +175,7 @@ it.each(["peer", "local", "promoted", "bot"] as const)("delivers %s work and its
     const lead = store.listSessions({ taskId: root })[0]!;
     if (route === "promoted") {
       expect(store.getTask(root)?.lead).toBeFalsy();
-      await call(lead.id, "task_set_lead", { summary: "接续原任务核对说明", evidence: promotionRequest });
+      await call(lead.id, "task_set_lead", { summary: "接续原任务核对说明", evidence: promotionRequest, confirm:false });
       await wait(() => turns.length === 2 && store.getSession(lead.id)?.status === "idle");
       expect(store.getTask(root)).toMatchObject({ lead: true, leadMode: "local" });
       expect(store.listSessions({ taskId: root })).toMatchObject([{ id: lead.id, runtimeRef: lead.runtimeRef, options: { permission: "read-only" } }]);

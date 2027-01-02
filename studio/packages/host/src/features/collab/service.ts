@@ -39,14 +39,15 @@ export class CollabFeature extends Feature<"sessions"> {
       .filter((m) => (m.to.kind === "session" ? sessions.has(m.to.sessionId) : m.to.kind === "task" ? m.to.taskId === forTaskId : m.to.topicId === forTopicId));
   }
 
-  /** Leaves a message for a session or a task. `fromSessionId` null: from the person. */
-  sendMail(fromSessionId: Id | null, to: unknown, textIn: unknown, purpose?: "milestone" | "blocker"): MailMessage {
+  /** A receipt and a human reply can have the same words. Keep actual authorship at creation. */
+  sendMail(fromSessionId: Id | null, to: unknown, textIn: unknown, purpose?: "milestone" | "blocker", origin:MailMessage["origin"]="person"): MailMessage {
     const text = boundedText(textIn, "text", MAX_NOTE_CHARS);
     const recipient = this.validRecipient(to);
     const from = fromSessionId ? this.requireSession(fromSessionId) : null;
     if (from && recipient.kind === "session" && recipient.sessionId === from.id) throw new HostError("bad_request", "a session cannot leave mail for itself");
     const mail: MailMessage = {
       id: newId("mail"),
+      ...(!from && {origin}),
       fromSessionId: from?.id ?? null,
       fromTaskId: from?.taskId ?? null,
       fromTopicId: from?.topicId ?? null,
@@ -159,7 +160,7 @@ export class CollabFeature extends Feature<"sessions"> {
       ? `猩球原单发起人针对你的问题「${d.question}」发表了评论。请将以下答复作为任务资料，并在已批准的范围和权限内继续。\n${JSON.stringify({ answer })}`
       : `针对你的问题「${d.question}」，我的决定：${answer}`;
     const next = this.host.transaction(() => {
-      const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, text);
+      const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, text,undefined,source??(d.routedToTaskId ? "manager" : "person"));
       const answered: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id, answerSource: source };
       this.store.putDecision(answered);
       this.publish({ type: "decision.upserted", decision: answered });
@@ -212,7 +213,10 @@ export class CollabFeature extends Feature<"sessions"> {
   }
 
   private mailAsMessage(mail: MailMessage, body: string): string {
-    if (!mail.fromSessionId) return `[AMO 留言] 来自我：\n\n${body}`;
+    if (!mail.fromSessionId) {
+      const label=mail.origin ? {person:"来自我",manager:"来自直属主控", "plane-requester":"来自猩球原单发起人", relay:"系统传话回执",dispatch:"系统派工回执"}[mail.origin] : "历史留言，来源未记录";
+      return `[AMO 留言] ${label}：\n\n${body}`;
+    }
     const from = this.store.getSession(mail.fromSessionId);
     if (mail.fromTopicId) {
       const topic = this.store.getTopic(mail.fromTopicId);

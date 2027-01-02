@@ -12,7 +12,7 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
-test("identical receipts stay separate for a task and its session when dismissed", async () => {
+test("a real person's message remains separate from identical relay receipts on dismissal", async () => {
   studio = await launchStudio();
   const { app, page, api } = studio;
   const ws = await api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
@@ -23,6 +23,13 @@ test("identical receipts stay separate for a task and its session when dismissed
   const a = await send({ kind: "task", taskId: task.id });
   const b = await send({ kind: "task", taskId: task.id });
   const c = await send({ kind: "session", sessionId: session.id });
+  expect(c.origin).toBe("person");
+  // The public API always writes as the person. Supply the two system receipts only on the renderer's read path.
+  await page.route("**/api/mail?*",async route=>{
+    const response=await route.fetch();
+    const rows=await response.json() as MailMessage[];
+    await route.fulfill({response,json:rows.map(row=>row.id===a.id || row.id===b.id ? {...row,origin:"relay"} : row)});
+  });
   await page.getByTestId("task-card").filter({ hasText: task.title }).click();
   await page.getByTestId("sidebar-activity").click();
   const cards = page.getByTestId("mail-card");
@@ -32,12 +39,14 @@ test("identical receipts stay separate for a task and its session when dismissed
   const group = cards.filter({ hasText: "同类合并 ×2" });
   await expect(group).toContainText("传话回执");
   await expect(group).toContainText("传话已送达");
+  await expect(cards.filter({hasText:"本人留言"})).toHaveCount(1);
   await expect(group.getByRole("button", { name: "转进当前会话" })).toBeVisible();
   await group.scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "mail-receipt-groups", page);
   await group.getByRole("button", { name: "忽略全部(2)" }).click();
   await expect(count).toHaveText("1");
   await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("本人留言");
   await expect(cards).not.toContainText("同类合并");
   await expect(cards.getByRole("button", { name: "转进对话" })).toBeVisible();
   await expect(cards).toContainText("传话已送达");

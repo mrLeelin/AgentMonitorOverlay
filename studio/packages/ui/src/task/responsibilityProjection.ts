@@ -1,18 +1,21 @@
 import type { ResponsibilityBot, ResponsibilityChain, ResponsibilityInteraction } from "@amo-studio/protocol";
 
 export type Branch = { id: string; parent?: string; type: "group" | "bot" | "request" | "work"; title: string;
-  bot?: ResponsibilityBot; work?: ResponsibilityChain; request?: ResponsibilityInteraction; status?: string };
+  bot?: ResponsibilityBot; work?: ResponsibilityChain; request?: ResponsibilityInteraction; status?: string; tone?: "done" | "warn" | "normal" };
 
-export function workStatus(chain: ResponsibilityChain) {
+function workState(chain: ResponsibilityChain): Required<Pick<Branch, "status" | "tone">> {
   const root = chain.nodes[0]!;
-  if (chain.actions.length) return "等你处理 " + chain.actions.length;
-  if (chain.outcome?.supplement) return "等待补验";
-  if (chain.outcome?.pendingReview) return "待你验收";
-  if (root.column !== "done" && chain.nodes.some(n => !!n.issue)) return "需关注";
-  if (root.column !== "done" && chain.nodes.some(n => n.status === "等主控处理")) return "等主控处理";
-  if (root.column !== "done" && chain.nodes.some(n => n.status === "进行中")) return "进行中";
-  return root.status;
+  if (chain.actions.length) return { status: "等你处理 " + chain.actions.length, tone: "warn" };
+  if (chain.outcome?.supplement) return { status: "等待补验", tone: "warn" };
+  if (chain.outcome?.pendingReview) return { status: "待你验收", tone: "warn" };
+  if (root.column === "done") return { status: root.status, tone: "done" };
+  if (chain.nodes.some(n => n.issue || n.activity === "issue")) return { status: "需关注", tone: "warn" };
+  if (chain.nodes.some(n => n.activity === "awaiting-manager")) return { status: "等主控处理", tone: "normal" };
+  if (chain.nodes.some(n => n.activity === "running")) return { status: "进行中", tone: "normal" };
+  return { status: root.status, tone: root.pending || root.activity === "awaiting-person" ? "warn" : "normal" };
 }
+
+export const workStatus = (chain: ResponsibilityChain) => workState(chain).status;
 
 /** One row per real root. A request and its assignment can share the same work, not a new manager edge. */
 export function responsibilityBranches(chains: readonly ResponsibilityChain[], requests: readonly ResponsibilityInteraction[]) {
@@ -35,14 +38,16 @@ export function responsibilityBranches(chains: readonly ResponsibilityChain[], r
     if (rows.has(id)) continue;
     const parent = request.parentId && requests.some(r => r.id === request.parentId) ? "request:" + request.parentId :
       owner(request.sender, request.groupId ? origins.get(request.groupId) : undefined);
-    rows.set(id, { id, type: "request", parent, request, title: request.recipient.name, bot: request.recipient, status: request.workId ? "已关联" : request.status });
+    const tone = request.workId ? "normal" : request.requestState === "failed" ? "warn" :
+      request.requestState === "completed" && request.result ? "done" : "normal";
+    rows.set(id, { id, type: "request", parent, request, title: request.recipient.name, bot: request.recipient, status: request.workId ? "已关联" : request.status, tone });
     if (request.workId && !linked.has(request.workId)) linked.set(request.workId, id);
   }
   for (const work of chains) {
     const root = work.nodes[0];
     if (!root) continue;
     const parent = linked.get(work.rootId) ?? owner(root.bot ?? work.origin.bot, work.origin.kind === "group" ? origins.get(work.origin.id) : undefined);
-    rows.set(work.rootId, { id: work.rootId, type: "work", work, parent, title: root.title, status: workStatus(work) });
+    rows.set(work.rootId, { id: work.rootId, type: "work", work, parent, title: root.title, ...workState(work) });
   }
   // Old imports may contain cycles. Cut just the broken edge instead of recursing by actor identity.
   for (const row of rows.values()) {

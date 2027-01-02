@@ -114,7 +114,7 @@ it("allows documented capped values and separate human design review without exc
 });
 
 it("defers only frozen runtime checks on a shared repair, never the source checks", () => {
-  const requiredChecks = repairChecks("修复界面").map((criterion, i) => ({ criterion, id: String(i), runtime: i >= 2 }));
+  const requiredChecks = repairChecks("repair").map((criterion, i) => ({ criterion, id: String(i), runtime: i >= 2 }));
   const task = { requiredChecks } as Task;
   const rows = requiredChecks.map(({ criterion, id, runtime }): TaskAcceptanceCheck => ({ criterion, detail: "检查记录", requiredId: id,
     ...(runtime ? { status: "unverified", deferTo: "shared-unity" } : { status: "verified" }) }));

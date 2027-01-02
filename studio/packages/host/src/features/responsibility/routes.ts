@@ -8,6 +8,7 @@ import { changed, requestHistory, responsibilitySignals } from "./requests.js";
 export function responsibilityRoutes(service: HostService): Route[] {
   return [
     route("GET /api/responsibility/attention", () => responsibilitySignals(service.store)),
+    route("GET /api/responsibility/delivered", () => new ResponsibilitySnapshot(service).deliveredChats()),
     route("GET /api/responsibility/bot/:id/inbox/:sessionId", ({ params }) => {
       // A contact routes private requests to one chat. Never copy a question into a group or another temporary conversation.
       const session = service.store.getSession(params.sessionId!);

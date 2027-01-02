@@ -69,18 +69,33 @@ test("Focus folds working tasks under their direct lead, including an idle lead"
     // An ordinary final reply carries no native question or decision event.
     state.tasks = state.tasks.map((task) => task.id === lead.task.id ? { ...task, column: "doing" } : task);
     state.sessions = state.sessions.map((session) => ({ ...session, status: "idle" }));
-    const reply = { id: "choice", sessionId: lead.session.id, type: "agent", seq: 1, createdAt: new Date().toISOString(), streaming: false, markdown: "过场有两种方案。你希望默认播放哪一种？" };
-    await focus.route(`**/api/sessions/${lead.session.id}/items*`, (route) => route.fulfill({ json: [reply] }));
+    const reply = { id: "choice", sessionId: lead.session.id, type: "agent", seq: 1, createdAt: new Date().toISOString(), streaming: false, markdown: "已更新页面示例。请确认继续吗？" };
+    const question = { id: "native", sessionId: lead.session.id, type: "question", seq: 2, createdAt: reply.createdAt, source: "codex-input", state: "pending",
+      questions: [{ id: "transition", question: "默认播放的过场方案", options: [], multiSelect: false }] };
+    let asking = false;
+    await focus.route(`**/api/sessions/${lead.session.id}/items*`, (route) => route.fulfill({ json: asking ? [reply, question] : [reply] }));
     await focus.reload();
     const prompt = focus.getByTestId("focus-entry").filter({ hasText: lead.task.title });
+    await expect(focus.getByTestId("focus-needs")).toBeVisible();
+    await expect(prompt).toHaveCount(0);
+    asking = true;
+    state.sessions = state.sessions.map(s => s.id === lead.session.id ? { ...s, status: "awaiting-answer" } : s);
+    await focus.reload();
     await expect(prompt).toContainText("等你回答");
-    await expect(prompt).toContainText(reply.markdown);
+    await expect(prompt).toContainText(question.questions[0]!.question);
+    await expect(prompt.getByRole("button", { name: "我知道了" })).toHaveCount(0);
     await screenshot(app, "studio", "focus-lead-chat-question", focus, "focus");
     await prompt.getByRole("button", { name: "在工作台打开" }).click();
     await expect(page.getByTestId("task-title")).toHaveText(lead.task.title);
     await focus.reload();
-    await expect(prompt).toContainText(reply.markdown);
-    await prompt.getByRole("button", { name: "我知道了" }).click();
+    await expect(prompt).toContainText(question.questions[0]!.question);
+    asking = false;
+    state.sessions = state.sessions.map(s => s.id === lead.session.id ? { ...s, status: "completed" } : s);
+    await focus.route("**/api/decisions?state=open", route => route.fulfill({ json: [{
+      id: "approval", sessionId: lead.session.id, taskId: lead.task.id, state: "open", question: "过场选择的业务决定", options: [], createdAt: reply.createdAt,
+    }] }));
+    await focus.reload();
+    await expect(focus.getByTestId("focus-decision")).toContainText("过场选择的业务决定");
     await expect(prompt).toHaveCount(0);
   } finally {
     await studio.close();

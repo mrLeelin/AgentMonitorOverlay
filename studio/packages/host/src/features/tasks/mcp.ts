@@ -17,7 +17,8 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
       name: "task_set_lead", title: "将本任务升级为主控", description: LEAD_REQUEST_INSTRUCTIONS + " For subtasks, delegation or review use session_start. Include the objective, current evidence and work to coordinate. Optional routingGroup picks a configured lead routing group by name or id (defaults to the global default group when omitted). Finish the current turn after calling. Once the original work is settled, Codex keeps the original conversation after switching it to verified read-only permissions. Other supported runtimes start a read-only lead session on the same task using the caller's model profile.",
       inputSchema: { evidence: z.string().min(1).max(2000), confirm: z.boolean().optional(), summary: z.string().min(1).max(20_000), topicTitle: z.string().min(1).max(100).optional(), routingGroup: z.string().min(1).max(100).optional() }, readOnly: false, autoApprove: true,
       run: (args) => write(caller, (c) => {
-        const proof = leadEvidence(service.store, c.sessionId, args.evidence, args.confirm === true);
+        // Older callers omitted their decision. Only an explicit model decision can proceed without a click.
+        const proof = leadEvidence(service.store, c.sessionId, args.evidence, args.confirm !== false);
         return service.botLeads.requestUpgrade(c.sessionId, args.summary, args.topicTitle, args.routingGroup, proof);
       }),
     },
@@ -64,7 +65,8 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
         }
         if (args.section !== "description") {
           const saved = service.store.getTask(taskId);
-          const task = { ...model.taskGet(taskId), originBrief: saved?.workspaceId === saved?.originBrief?.workspaceId ? saved?.originBrief : undefined, requiredChecks: saved?.requiredChecks, testScope: taskOwnership(service.store, taskId)?.testScope };
+          const ownership = taskOwnership(service.store, taskId);
+          const task = { ...model.taskGet(taskId), originBrief: saved?.workspaceId === saved?.originBrief?.workspaceId ? saved?.originBrief : undefined, requiredChecks: saved?.requiredChecks, testScope: ownership?.testScope, unityScope: ownership?.unityScope };
           if (task.lead && caller && service.store.getSession(caller.sessionId)?.taskId === taskId) {
             const row = service.store.findItems(caller.sessionId, "notice", { "leadPatch.taskId": taskId }, { newest: true, limit: 1 })[0];
             if (row?.type === "notice" && row.leadPatch) {

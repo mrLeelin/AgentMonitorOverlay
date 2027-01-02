@@ -6,9 +6,10 @@ import { launchStudio, screenshot } from "../support/studio.js";
 test("group delivery shows embedded images in chat and opens the same version in the reader",async()=>{
   const question="看看卡册的样子";
   const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
-    const job={action:"assign",kind:"execute",changesAllowed:false};
-    if(text.includes('"意图判断":true')) return {kind:"text",text:JSON.stringify(job)};
-    if(text.includes('"交办核对":true')) return {kind:"text",text:JSON.stringify({...job,member:1,evidence:question})};
+    if(text.includes('"意图判断":true')) {
+      const m=JSON.parse(text);
+      return {kind:"text",text:JSON.stringify({action:"assign",kind:"execute",changesAllowed:false,member:m.可用团队[0].编号,evidence:question})};
+    }
     return {kind:"text",text:"已核对两页预览。"};
   }});
   const {page,app}=studio;

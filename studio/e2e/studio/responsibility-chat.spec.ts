@@ -112,7 +112,7 @@ test("returns the reviewed independent version with one image to its original se
 test("a reply stays in its real conversation, can instead be quoted to the selected existing task and never opens a new job", async () => {
   test.setTimeout(110000);
   const studio = await launchStudio({ taskSidebar: false, mockScript: input => ({ kind: "text", text:
-    input.lastUserText.includes("请举一个布局例子") ? "例如，把筛选放在列表上方，右侧只留新建按钮。" :
+    input.lastUserText.includes('"单聊意图":true') ? '{"action":"chat"}' : input.lastUserText.includes("请举一个布局例子") ? "例如，把筛选放在列表上方，右侧只留新建按钮。" :
     input.lastUserText.includes("咨询入口布局") ? "建议把**搜索框**放在列表上方，右侧只保留常用操作。" : "已记录需要核对的入口。" }) });
   try {
     const { page, app } = studio, ws = await project(studio, "设计工作台");
@@ -198,24 +198,49 @@ test("a reply stays in its real conversation, can instead be quoted to the selec
   } finally { await studio.close(); }
 });
 
-test("explicit memory saves once to the selected bot and never starts a model turn", async () => {
-  let studio = await launchStudio({ taskSidebar: false });
+test("explicit memory saves once through the selected bot's model tool and quoted examples stay in chat", async () => {
+  const { defaultScript } = await import("@amo-studio/testkit");
+  const note = "我更喜欢把章节名放在页眉左侧";
+  const example = "请记住，" + note + "。这是文档里的例子，只讨论写法。";
+  const preference = note + "，今后都照这个习惯来。";
+  const repeat = "请记住：" + note;
+  const receipts: string[] = [];
+  let studio = await launchStudio({ taskSidebar: false, mockScript: req => {
+    if (req.afterToolOutput && req.lastTool?.name.endsWith("memory_save")) {
+      receipts.push(req.lastTool.output);
+      return { kind: "text", text: receipts.length === 1 ? "以后按这个习惯排版。" : "这条偏好之前已经保存过。" };
+    }
+    if (req.lastUserText === example) return { kind: "text", text: "明白，这是文档示例。" };
+    if (req.lastUserText === preference || req.lastUserText === repeat)
+      return defaultScript({ ...req, lastUserText: `[[mcp: memory_save ${JSON.stringify({note,evidence:req.lastUserText})}]]` });
+    return defaultScript(req);
+  } });
   try {
     const { page, app } = studio, ws = await project(studio, "排版实验");
     const bot = await createBot(studio, ws, "云朵"), other = await createBot(studio, ws, "小禾");
     const home = await studio.api<Session>("POST", "/api/bots/" + bot.id + "/home", {});
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     const input = page.getByRole("textbox", { name: "输入消息", exact: true });
-    const note = "我更喜欢把章节名放在页眉左侧";
-    await input.fill("请记住，" + note);
+    await input.fill(example);
     await input.press("Enter");
-    await expect(page.getByText(/已保存到当前机器人的长期记忆/).first()).toBeVisible();
-    await submitMessage(studio, home.id, "请记住：" + note);
-    await expect(page.getByText(/长期记忆中已有这条偏好/).first()).toBeVisible();
+    await expect(page.getByTestId("thread").getByText("明白，这是文档示例。", {exact:true})).toBeVisible({timeout:20000});
+    expect((await studio.api<StudioBot[]>("GET", "/api/bots")).find(b => b.id === bot.id)?.memory).not.toContain(note);
+    expect(receipts).toHaveLength(0);
+    await input.fill(preference);
+    await input.press("Enter");
+    await expect(page.getByTestId("thread").getByText("以后按这个习惯排版。", {exact:true})).toBeVisible({timeout:20000});
+    await submitMessage(studio, home.id, repeat);
+    await expect(page.getByTestId("thread").getByText("这条偏好之前已经保存过。", {exact:true})).toBeVisible({timeout:20000});
+    expect(receipts).toHaveLength(2);
+    expect(receipts[0]).toMatch(/alreadySaved\D*false/);
+    expect(receipts[1]).toMatch(/alreadySaved\D*true/);
     const bots = await studio.api<StudioBot[]>("GET", "/api/bots");
     expect(bots.find(b => b.id === bot.id)?.memory.split(note)).toHaveLength(2);
     expect(bots.find(b => b.id === other.id)?.memory).not.toContain(note);
-    expect((await items(studio, home.id)).filter(i => i.type === "turn")).toHaveLength(0);
+    const history = await items(studio, home.id);
+    expect(history.filter(i => i.type === "turn")).toHaveLength(3);
+    expect(history.filter(i => i.type === "notice" && i.key === "bot-memory")).toHaveLength(1);
+    expect(history.filter(i => i.type === "tool" && i.name.endsWith("memory_save") && i.status === "completed")).toHaveLength(2);
     await screenshot(app, "studio", "rc-1230/memory", page);
     const folder = studio.root;
     await studio.close({ keepData: true });
@@ -224,15 +249,24 @@ test("explicit memory saves once to the selected bot and never starts a model tu
     expect(restored.find(b => b.id === bot.id)?.memory.split(note)).toHaveLength(2);
     expect(restored.find(b => b.id === other.id)?.memory).not.toContain(note);
     await studio.page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
-    await expect(studio.page.getByText(/已保存到当前机器人的长期记忆/)).toContainText(note);
-    await expect(studio.page.getByText(/长期记忆中已有这条偏好/)).toContainText(note);
-    expect((await items(studio, home.id)).filter(i => i.type === "turn")).toHaveLength(0);
+    await expect(studio.page.getByTestId("thread").getByText(/已保存到当前机器人的长期记忆/)).toContainText(note);
+    await expect(studio.page.getByTestId("thread").getByText("这条偏好之前已经保存过。", {exact:true})).toBeVisible();
+    expect((await items(studio, home.id)).filter(i => i.type === "turn")).toHaveLength(3);
     await screenshot(studio.app, "studio", "rc-1230/memory-restored", studio.page);
   } finally { await studio.close(); }
 });
 
 test("continuing a reviewed job remains a deliberate choice, with no fallback to the only unrelated candidate", async () => {
-  const studio = await launchStudio({ taskSidebar: false });
+  const extra="再补充一下每个目录的用途", choice="资源仓库里的目录说明那张。";
+  const question="你想补充目录说明，还是责任链界面？";
+  const studio=await launchStudio({taskSidebar:false,mockScript:({lastUserText:text})=>{
+    const m=text.startsWith("{") ? JSON.parse(text) : undefined;
+    if (!m?.单聊意图) return {kind:"text",text:"已收到。"};
+    const answer=m.本人===extra ? {action:"clarify",question} : m.本人===choice && m.上下文.at(-1)?.回复===question ?
+      {action:"append",job:m.近期交办.find((job:{标题:string})=>job.标题.startsWith("核对项目目录")).编号,round:m.上下文.length,changesAllowed:true} :
+      {action:"assign",kind:"lead",changesAllowed:false,useWorktree:false};
+    return {kind:"text",text:JSON.stringify(answer)};
+  }});
   try {
     const { page, app } = studio, ws = await project(studio, "资源仓库");
     const bot = await createBot(studio, ws, "松果");
@@ -248,16 +282,15 @@ test("continuing a reviewed job remains a deliberate choice, with no fallback to
     expect(view.chains.map(c => c.rootId)).toEqual(expect.arrayContaining([a, b]));
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     const input = page.getByRole("textbox", { name: "输入消息", exact: true });
-    await input.fill("再补充一下每个目录的用途");
+    await input.fill(extra);
     await input.press("Enter");
-    const modal = page.locator(".bot-home-work-dialog");
-    await expect(modal.locator(".bot-home-targets button")).toHaveCount(2);
-    await expect(modal.locator("[aria-pressed=true]")).toHaveCount(0);
-    await expect.poll(() => modal.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    await modal.getByRole("searchbox").fill("目录");
-    await modal.getByRole("button", { name: /核对项目目录/ }).click();
-    await screenshot(app, "studio", "rc-1230/continue", page);
-    await modal.getByRole("button", { name: "发送到原任务" }).click();
+    const modal=page.locator(".bot-home-work-dialog");
+    await expect(page.getByTestId("bot-conversation-reply")).toContainText(question);
+    await expect(modal).toHaveCount(0);
+    expect((await items(studio,worker.id)).some(i=>i.type==="user" && i.text.includes(extra))).toBe(false);
+    await screenshot(app,"studio","rc-1230/continue",page);
+    await input.fill(choice);
+    await input.press("Enter");
     await expect.poll(async () => (await items(studio, worker.id)).filter(i => i.type === "user" && i.text.includes("再补充一下每个目录的用途")).length).toBe(1);
     expect((await items(studio, (await firstSession(studio, b)).id)).some(i => i.type === "user" && i.text.includes("再补充一下"))).toBe(false);
     await input.fill("你带队全面审查工具栏交互，分别安排检查，最后汇总给我。只读检查，不修改任何文件。");

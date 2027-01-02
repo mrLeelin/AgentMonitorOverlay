@@ -62,7 +62,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
       this.save({ ...relay, prerequisiteRestart: { ...restart, needsCheck: true }, state: "failed", decidedAt: new Date().toISOString(), error });
       if (this.store.getSession(relay.fromSessionId)) {
         this.f.collab.sendMail(null, { kind: "session", sessionId: relay.fromSessionId },
-          `【重开首轮待核对】${error}\n传话 ${relay.id}\n任务 ${relay.toTaskId}\n会话 ${sessionId}`);
+          `【重开首轮待核对】${error}\n传话 ${relay.id}\n任务 ${relay.toTaskId}\n会话 ${sessionId}`,undefined,"relay");
       }
     });
   }
@@ -348,7 +348,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
 
   private tellLead(relay: Relay, text: string): void {
     try {
-      this.f.collab.sendMail(null, { kind: "session", sessionId: relay.fromSessionId }, text);
+      this.f.collab.sendMail(null, { kind: "session", sessionId: relay.fromSessionId }, text,undefined,"relay");
       if (relay.fromTaskId && relay.state !== "delivered") void this.f.sessions.inbox.put(relay.fromSessionId, text, undefined, `i-relay-receipt-${relay.id}`, { purpose: "notification", rebaseOnContextUpgrade: true }).catch((error: unknown) => this.log(`relay receipt: ${String(error)}`));
     } catch {
       // The 主控's session is gone: the relay still records what happened.

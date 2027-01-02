@@ -178,7 +178,8 @@ test("a wide responsibility diagram fits all branches and can be panned without 
       })),
       interactions: Array.from({ length: 7 }, (_, i) => ({ id: "ask-" + i, sender: bot, createdAt: now, recipient: {
         id: "peer-" + i, avatar: "mascot:A1", name: "协作助手 " + (i + 1),
-      }, text: "请核对入口说明", status: "已回复" })),
+      }, text: "请核对入口说明", ...(i === 0 ? { status: "已回答", requestState: "completed" as const, result: "已核对" } :
+        i === 1 ? { status: "未送达", requestState: "failed" as const } : { status: "已回复" }) })),
     };
     await page.route("**/api/responsibility/bot/" + bot.id + "?*", route => route.fulfill({ json: data }));
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
@@ -187,6 +188,11 @@ test("a wide responsibility diagram fits all branches and can be panned without 
     const selected = dialog.locator('.rc-branch-row[data-selected="true"]');
     await expect(selected).toBeInViewport({ ratio: .99 });
     await expect(dialog.getByTestId("responsibility-request")).toHaveCount(7);
+    const tags=dialog.getByTestId("responsibility-request").locator(".rc-branch-status");
+    await expect(tags.filter({hasText:"已回答"})).toHaveAttribute("data-tone","done");
+    await expect(tags.filter({hasText:"未送达"})).toHaveAttribute("data-tone","warn");
+    await expect(tags.filter({hasText:"已回复"}).first()).toHaveAttribute("data-tone","normal");
+    await expect(tags.filter({hasText:"已回复"}).locator("svg")).toHaveCount(0);
     const map = (await dialog.locator(".rc-map-viewport").boundingBox())!;
     const x = (await selected.boundingBox())!.x;
     await page.mouse.move(map.x + map.width / 2, map.y + 5);

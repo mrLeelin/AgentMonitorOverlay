@@ -22,7 +22,7 @@ const checkRow = z.object({
   criterion: z.string().trim().min(1, "完成条件不能为空。").max(1000, "每条完成条件最多 1000 字符。"),
   status: z.enum(["verified", "failed", "unverified", "needs-human"]),
   deferTo: z.enum(["shared", "shared-unity"]).optional().describe("Only for unverified runtime checks awaiting shared candidate acceptance. Preserve the exact criterion through summary."),
-  videoStep: z.string().trim().min(1).max(160).optional().describe("For a multi-step PlayMode interaction, name the visible action and expected change on each relevant row. Use the frozen PNG or GIF as evidence. The report identifies the screenshot (0–0) or the actual frame range."),
+  videoStep: z.string().trim().min(1).max(160).optional().describe("For a multi-step Unity interaction, name the visible action and expected change on each relevant row. Use the frozen PNG or GIF as evidence. The report identifies the screenshot (0–0) or the actual frame range."),
   nonBindingReason: evidenceText.optional().describe("On mixed dynamic-ui tasks explain why a specific check concerns static design or another non-binding condition."),
   detail: z.string().trim().min(1, "请写明验证证据、失败表现、未验证原因或需要人工执行的动作。").max(4000, "每条核对说明最多 4000 字符。"),
   testEvidence: testEvidence.optional().describe("On the relevant check include isolation and diffReview for test or preview data. Include binding for dynamic UI. Required for cards with testScope. Keep fixed design assets out of the samples."),

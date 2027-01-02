@@ -1,4 +1,4 @@
-import { coordinatedMessage, directCollaboration, acceptsBotMessages, sessionRoutingMention } from "@amo-studio/protocol";
+import { acceptsBotMessages, sessionRoutingMention, splitFileRefItems } from "@amo-studio/protocol";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { draftRoutingPicks, readComposerDraft, writeSessionDraft } from "./sessionDraft.js";
 import { pausedLead, ResumeLeadButton } from "./ResumeLead.js";
@@ -37,8 +37,8 @@ import { AssignmentPreview, useAssignmentPreview } from "../bots/AssignmentPrevi
 import { MessageQueue } from "./MessageQueue.js";
 import { historyText } from "./historyText.js";
 import { inputHistory, rememberInput, repeatedReferences, type BotRouting } from "./inputHistory.js";
-import { QUICK_COMMIT, splitMentionRefs, type MentionPick } from "../attach/mentions.js";
-import { discussionOnly, RecipientNotice, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
+import { QUICK_COMMIT, recalledPicks, splitMentionRefs, type MentionPick } from "../attach/mentions.js";
+import { RecipientNotice, recipientSendKey, resolveBotMentions, sendBotRequests, useBotRecipients, useMentionQuestion } from "../attach/useBotRecipients.js";
 import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { useChatCollaboration } from "../bots/ReleasePlan.js";
 import { AttachLink } from "../attach/MessageAttachments.js";
@@ -78,7 +78,7 @@ import { capabilityChoices } from "../bots/CapabilityChips.js";
 import { BotChatEmpty } from "../bots/BotWorkspaceChat.js";
 import { DispatchActions, DispatchBar, useAssignWork } from "../bots/AssignWork.js";
 import { useHomeWorkComposer } from "../bots/HomeWorkComposer.js";
-import { LocalBotTicket, ticketDraftText, type LocalBotTicketSeed } from "../bots/LocalBotTicket.js";
+import { LocalBotTicket, type LocalBotTicketSeed } from "../bots/LocalBotTicket.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import type { StudioBot } from "@amo-studio/protocol";
 
@@ -221,7 +221,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     if (pendingDraft.current?.id === sessionId) pendingDraft.current.picks = picks;
   }, [sessionId, picks, draft]);
   const pendingReferences = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPicks(draftRoutingPicks(sessionId));
     const saved = readComposerDraft(sessionId).text;
     pendingReferences.current = saved.includes("@") ? saved : null;
@@ -260,11 +260,11 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
         routing = entry.routing;
       } else if (entry.botLetter?.kind === "mention") {
         const { botId, destination, others, text } = entry.botLetter;
-        shown = text;
+        shown = restoreMessageDraft(historyText(text)?.text ?? text, entry.images ?? []);
         routing = { recipients: [{ botId, destination }, ...others ?? []], delegated: true };
         for (const recipient of routing.recipients) {
           const bot = availableBots.find(b => b.id === recipient.botId);
-          if (bot && text.includes(`@${bot.name}`)) restored.set(bot.name, { kind: "bot", id: bot.id });
+          if (bot) restored.set(bot.name, { kind: "bot", id: bot.id });
         }
       } else {
         const recalled = historyText(entry.text);
@@ -278,8 +278,9 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     if (entries[index] && !routing && !restored.size) restored = repeatedReferences(shown, entries, index);
     field.setSelectionRange(0, draft.length);
     field.insert(shown);
-    setPicks(entries[index] ? restored : new Map());
-    botTargets.restore(routing?.recipients ?? [], routing?.delegated ?? true);
+    const reviewed = entries[index] ? recalledPicks(shown, restored) : new Map<string, MentionPick>();
+    setPicks(reviewed);
+    botTargets.restore(reviewed, routing?.recipients ?? [], routing?.delegated ?? true);
     recall.current = entries[index] ? { sessionId, entries, index, shown } : null;
     // A recalled trailing @name or /command isn't a request for completions.
     mentions.track({ selectionStart: null });
@@ -302,7 +303,8 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     onJump(id);
   };
 
-  const botSend = useRef<{ key: string; id: string } | undefined>(undefined);
+  const botSend = useRef<{ key: string; id: string; resolved?: boolean } | undefined>(undefined);
+  const botInFlight = useRef(false);
   const [sendingBot, setSendingBot] = useState(false);
   const botReply = useBotReplyDraft(link, sessionId, localTicketBot, bots);
   const [changingCapability, setChangingCapability] = useState(false);
@@ -351,9 +353,10 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     ...(projects ? { projects } : {}),
   });
   const botTargets = useBotRecipients(link, availableBots, mentions.bots(draft), sendingBot, { sessionId, canDelegate: canDelegateBot, draft });
-  const commitPick = mentions.names.includes(QUICK_COMMIT) ? picks.get(QUICK_COMMIT) : undefined;
+  const commitPick = mentions.commitPick;
+  const committing = commitPick?.kind === "commit" && !commitPick.binding?.recalled;
   // `/` opens commands and skills; `$` completes skill mentions at the caret.
-  const assignment = useAssignWork(() => input.current?.focus(), draft);
+  const assignment = useAssignWork(() => input.current?.focus());
   const assignWork = assignment.action;
   const ticketActions = localTicketBot && !botBlock && session?.writer === "workbench" ? [...(assignWork ? [assignWork] : []), ...mentions.actions] : mentions.actions;
   const goal = useSessionGoal(link, session);
@@ -392,7 +395,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const planReview = asked?.source === "plan-review" ? asked : null;
   const isRevising = !!planReview && revising === planReview.id;
   const historyHasSkills = useMemo(() => conversationItems.some(item => item.type === "user" && /(^|\s)\$[\w:.-]+|^\s*\/[\w:.-]+/.test(item.botLetter?.text ?? item.text)), [conversationItems]);
-  const slash = useSlashCommands({ link, session, text: draft, historyHasSkills, setText: setDraft, actions: goalMode ? mentions.actions : ticketActions, completionOnly: goalMode,
+  const slash = useSlashCommands({ link, session, text: draft, historyHasSkills, setText: mentions.change, actions: goalMode ? mentions.actions : ticketActions, completionOnly: goalMode,
     goal: canGoal && !isRevising ? { select: () => setGoalMode(true) } : undefined,
     onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)), onRun: (command, args) => void runInputCommand(command, args, `/${command.name}${args ? " " + args : ""}`) });
   const seat = useMemo(
@@ -620,12 +623,20 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const referring = !isRevising && (annotationRefs?.list.length ?? 0) > 0;
   const canSend = !assignment.busy && !assignment.blocked && (!assignment.active || !!draft.trim()) && !changingCapability && !readOnly && !blocked && !attachHold && !(goalMode && (goal?.draft.busy || !!goalUnavailable || !goal?.state)) && (!!draft.trim() || (!attach.empty && !isRevising) || referring);
   const canOpenTicket = !!localTicketBot && !!leadDirectory && !readOnly && !blocked;
+  const commitConflict = committing && (!!botTargets.recipients.length || !!botReply.current || assignment.active);
+  const commitNotice = "快速提交只适用于当前会话。请将它和给机器人的消息分开发送，两项选择都已保留。";
+  const address = JSON.stringify([sessionId, botTargets.picked, botTargets.delegated, botTargets.recipients, assignment.active, committing]);
+  const latestAddress = useRef(address);
+  latestAddress.current = address;
+  const recipientQuestion = useMentionQuestion({ link, draft, address, picked: botTargets.picked, field: input, sending: sendingBot, images: attach.images,
+    source: { sourceSessionId: sessionId ?? undefined, recipients: botTargets.recipients, delegated: botTargets.delegated } });
   const preview = useAssignmentPreview(sessionId, botTargets, draft, attach.images, mentions.preview, onError,
-    [assignment.active, assignment.target, session?.workspaceId, task?.topicId, goalMode, isRevising, referring, remote]);
+    [address, assignment.target, assignment.readOnly, assignment.useWorktree, session?.workspaceId, task?.topicId, goalMode, isRevising, referring, remote]);
   function canPreviewAssignment() {
     return !!leadDirectory && !remote && !isRevising && !goalMode && !referring && !mentions.routing(draft).length;
   }
   function previewAssignment() {
+    if (commitConflict) return onError?.(commitNotice);
     if (!canPreviewAssignment())
       return onError?.("请在本地普通聊天中单独交办，移除消息引用和派工组提及。");
     preview.open();
@@ -705,27 +716,21 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
 
   const collaborationSession=task && session?.kind==="main" && leadDirectory && !remote && !readOnly && session.writer==="workbench" ? session : undefined;
   const collaboration=useChatCollaboration(leadDirectory,collaborationSession,items,scroller,onError);
-  const chatMode=!!collaborationSession && !isRevising && !goalMode && !assignment.active && !preview.prepared;
-  const consult = !!localTicketBot && !assignment.active && !!botTargets.recipients.length && discussionOnly(draft);
-  const chain=chatMode && !consult && !botReply.current && canMentionBot && coordinatedMessage(draft);
-  const standalone=chatMode && attach.empty && !referring && !mentions.routing(draft).length;
-  const direct=chain && standalone && !generating ? directCollaboration(draft,availableBots,task?.lead ? undefined : task?.holderBot?.id) : undefined;
-  const reply=standalone && collaboration.command(draft.trim());
-  const dispatchCount = !consult && !botReply.current && botTargets.recipients.length && !chain && !reply && canPreviewAssignment() &&
-    (assignment.active || ((!canGoal || goalCommand(draft) === null) && (!canOpenTicket || !ticketDraftText(draft))))
+  const dispatchCount = !botReply.current && botTargets.recipients.length && canPreviewAssignment() &&
+    (assignment.active || !canGoal || goalCommand(draft) === null)
     ? botTargets.recipients.length : 0;
   const personalMessage=(()=>{
-    if (localTicketBot && !attachHold && attach.images.length) {
+    if (localTicketBot && !attachHold) {
       try { return resourceMessage(mentions.preview(draft),attach.images); }
       catch { return; } // A stale inline token is handled by the normal send validation.
     }
   })();
   const homeWork = useHomeWorkComposer({
-    link, bot: localTicketBot, sessionId, text: personalMessage?.text??mentions.preview(draft), visibleText: personalMessage?.text??draft, attachments:personalMessage?.ids,
-    eligible: !botReply.current && !chain && !reply && !goalMode && !isRevising && !assignment.active && !preview.prepared && !referring &&
-      (attach.empty || !!personalMessage?.ids.length) && !botTargets.input.botMentions.length && !mentions.routing(draft).length && !draft.trimStart().startsWith("/"),
+    link, bot: localTicketBot, sessionId, text: personalMessage?.text??"", visibleText: personalMessage ? splitFileRefItems(personalMessage.text).text : draft, attachments:personalMessage?.ids,
+    eligible: !committing && !botReply.current && !goalMode && !isRevising && !assignment.active && !preview.prepared && !referring &&
+      !botTargets.recipients.length && !mentions.routing(draft).length,
     disabled: !canOpenTicket || !!remote || session?.writer !== "workbench",
-    profiles, onError, onOriginal: leadDirectory?.onTask,
+    profiles, focusDraft: () => input.current?.focus(), onError, onOriginal: leadDirectory?.onTask,
     onSent: () => {
       if (currentComposer.current?.id !== sessionId || currentComposer.current.text !== draft) return;
       if (sessionId) rememberInput(sessionId, draft, picks, { at: Date.now(), sent: draft.trim() });
@@ -739,6 +744,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   async function send(action: "send" | "opposite" | "now" = "send") {
     const text = draft.trim();
     if (!canSend || homeWork.busy) return;
+    if (commitConflict) return onError?.(commitNotice);
     if (botReply.current) {
       if (botReply.sending || sendingBot) return;
       if (isRevising || preview.prepared || assignment.active || goalMode || referring || mentions.routing(text).length || botTargets.input.botMentions.length)
@@ -758,7 +764,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       if (!canOpenTicket || isRevising || goalMode || referring || mentions.routing(text).length) return onError?.("请先退出其他发送模式并移除消息引用，再创建任务。");
       const message = resourceMessage(mentions.preview(text), attach.images);
       try {
-        if (await assignment.send(message.text, message.ids, title => preview.duplicate(localTicketBot, message, title), target => openTicket({ text: mentions.preview(text), target }, draft))) {
+        if (await assignment.send(message.text, message.ids, title => preview.duplicate(localTicketBot, message, title), target => openTicket({ text: mentions.preview(text), target, lead: true, readOnly: assignment.readOnly }, draft))) {
           setDraft("");
           attach.reset();
         }
@@ -799,64 +805,59 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       }
       return;
     }
-    const converted = canOpenTicket && !isRevising ? ticketDraftText(text) : null;
-    if (converted) { openTicket({ text: converted }, draft); return; }
     const { recipients, delegated } = botTargets;
-    if ((direct || reply) && sessionId) {
-      if (sendingBot || collaboration.busy) return;
-      if (botTargets.input.botMentions.length!==recipients.length) return onError?.("机器人已改名或不可用，请核对分工。");
-      setSendingBot(true);
-      try {
-        const key=JSON.stringify([sessionId,text,direct && direct.members]);
-        if (botSend.current?.key!==key) botSend.current={key,id:crypto.randomUUID()};
-        const ok=await collaboration.send(reply || {action:"chat",text,operation:botSend.current.id,members:direct!.members});
-        if (!ok) return;
-        botSend.current=undefined;
-        rememberInput(sessionId,draft,picks,{at,previous,sent:text});
-        if (currentComposer.current?.id===sessionId && currentComposer.current.text===draft) {
-          mentions.clearPicks();
-          setDraft("");
-          jumpToEnd();
-        }
-      } finally { setSendingBot(false); }
-      return;
-    }
-    if (chain && botTargets.input.botMentions.length!==recipients.length) return onError?.("请核对已改名或不可用的机器人。");
-    // Keep a dependency chain in one user turn. Splitting it here could start Git and publishing before review.
-    if (!chain && recipients.length && sessionId && !remote) {
-      if (sendingBot) return;
-      if (botTargets.dispatch?.error) { onError?.(botTargets.dispatch.error); return; }
+    if (recipients.length && sessionId && !remote) {
+      if (sendingBot || botInFlight.current) return;
       if (botTargets.input.botMentions.length !== recipients.length) {
         onError?.("原来的 Bot 已改名或不可用，请重新选择。");
         return;
       }
-      if (!attach.empty && consult) return onError?.("单聊多人咨询暂不支持附加文件，请移除附件后发送。没有创建任务。");
-      if (!attach.empty) return previewAssignment();
       if (mentions.routing(text).length) return onError?.("请将派工组提及另发。");
       const request = botTargets.requestText(text);
       if (!request) { onError?.("请输入要交给 Bot 的事。"); return; }
-      const key = JSON.stringify([sessionId, text, recipients, delegated]);
+      const message = resourceMessage(mentions.preview(text), attach.images);
+      const key = recipientSendKey(sessionId, draft, message.ids, botTargets.picked, recipients, delegated);
       const attemptKey = "amo.botSend:" + sessionId;
-      const saved = readStoredJson(attemptKey) as Partial<{ key:string; id:string }> | undefined;
-      if (botSend.current?.key !== key) botSend.current = { key, id: saved?.key === key && typeof saved.id === "string" ? saved.id : crypto.randomUUID() };
-      writeStoredJson(attemptKey, botSend.current);
+      const saved = readStoredJson(attemptKey) as Partial<NonNullable<typeof botSend.current>> | undefined;
+      if (botSend.current?.key !== key) botSend.current = saved?.key === key && typeof saved.id === "string"
+        ? { key, id: saved.id, resolved: saved.resolved === true } : { key, id: crypto.randomUUID() };
+      const attempt = botSend.current;
+      botInFlight.current = true;
       setSendingBot(true);
       try {
-        const id = botSend.current.id;
-        if (delegated && recipients.length > 1) await call(link, "POST /api/bot-mentions", {}, { id, sourceSessionId: sessionId, text, recipients });
-        else if (delegated) await call(link, "POST /api/bots/:id/mentions", { id: recipients[0]!.botId }, { id, sourceSessionId: sessionId, text, destination: recipients[0]!.destination });
-        else await sendBotRequests(link, id, recipients, recipients.length > 1 && !consult ? text : request, sessionId, botTargets.dispatch?.messages);
+        const { id } = attempt;
+        const body = { id, sourceSessionId: sessionId, text: message.text, ...(message.ids.length ? { attachments: message.ids } : {}) };
+        if (!attach.empty && !attempt.resolved) {
+          const result = await resolveBotMentions(link, { ...body, recipients, delegated, ...recipientQuestion.binding });
+          if (currentComposer.current?.id !== sessionId || currentComposer.current.text !== draft) return;
+          if (latestAddress.current !== address) return onError?.("收件人或投递方式已经变化，原消息尚未发送。");
+          const action = recipientQuestion.receive(result);
+          if (action === "clarify") return;
+          if (action === "preview") return previewAssignment();
+          attempt.resolved = true;
+        }
+        writeStoredJson(attemptKey, attempt);
+        if (delegated && recipients.length > 1) await call(link, "POST /api/bot-mentions", {}, { ...body, recipients });
+        else if (delegated) await call(link, "POST /api/bots/:id/mentions", { id: recipients[0]!.botId }, { ...body, destination: recipients[0]!.destination });
+        else {
+          const direct = recipients.length > 1 ? message : resourceMessage(mentions.preview(request), attach.images);
+          await sendBotRequests(link, id, recipients, direct.text, sessionId, direct.ids);
+        }
         writeStored(attemptKey, null);
         botSend.current = undefined;
-        rememberInput(sessionId, draft, picks, { at, previous, ...(delegated ? { sent: text } : {}), routing: { recipients, delegated } });
-        if (currentComposer.current?.id === sessionId && currentComposer.current.text === draft) mentions.clearPicks();
-        setDraft((current) => current.trim() === text ? "" : current);
+        rememberInput(sessionId, draft, picks, { at, previous, ...(delegated ? { sent: message.text } : {}), routing: { recipients, delegated } });
+        if (currentComposer.current?.id === sessionId && currentComposer.current.text === draft) {
+          mentions.clearPicks();
+          setDraft("");
+          attach.reset();
+          requestAnimationFrame(() => { if (currentComposer.current?.id === sessionId && document.activeElement === document.body) input.current?.focus(); });
+        }
         botRequests.refresh();
         jumpToEnd();
       } catch (err) {
         botRequests.refresh();
         onError?.(err instanceof Error ? err.message : "Bot 请求未送达。");
-      } finally { setSendingBot(false); }
+      } finally { botInFlight.current = false; setSendingBot(false); }
       return;
     }
     if (isRevising) {
@@ -1244,15 +1245,20 @@ ${d}` : restored));
             </div> : goal.draft.note && <div className="goal-inline-error form-error" role="alert" data-testid="goal-error">{goal.draft.note}</div>)}
             {annotationRefs && annotationRefs.list.length > 0 && !isRevising && <AnnotationRefChips refs={annotationRefs} annotations={annotations} />}
             {commitPick?.kind === "commit" && <div className="goal-tag-row" data-testid="commit-scope">
+              {commitPick.binding?.recalled ? "上次选择 · " : "仅当前会话 · "}
               {commitPick.push ? "快速提交 · 提交、合并并推送" : "快速提交 · 提交、合并，不推送"}
+              {commitPick.binding?.recalled && <> · 本次仅保留文字 <button type="button" className="link-btn" onClick={() => mentions.askCommit(commitPick.binding!.at)}>重新选择</button></>}
             </div>}
-            {!isRevising && !goalMode && canMentionBot && !chain && <RecipientNotice text={draft} bots={availableBots} bound={botTargets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend || sendingBot} plain={() => void send()} />}
-            {chain && (!direct || direct.jobs) ? null : chain ? <div className="composer-notice coordinated-message" role="status">{direct?.jobs ? "发送后按顺序派卡 · 全部只读" : direct ? "发送后按顺序派卡 · 修复与验证 → "+(direct.push?"提交并推送同名分支":"仅本地提交")+direct.releases.map(r=>" → 公开发布 "+r.product+" "+r.version+(r.promote?" 正式版":" 测试版")).join("") : "发送后自动安排接力，前一步验收后再启动下一步。"}</div> : botTargets.preview}
+            {commitConflict && <div className="composer-notice" role="status">{commitNotice}</div>}
+            {botTargets.recalled && <div className="composer-notice" role="status">上次的收件人尚未启用，本次仅保留文字。
+              <button type="button" className="link-btn" onClick={mentions.restoreRecipients}>使用上次的收件人</button></div>}
+            {!isRevising && !goalMode && canMentionBot && <RecipientNotice text={draft} bots={availableBots} bound={botTargets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend || sendingBot} plain={() => void send()} />}
+            {dispatchCount > 1 && !assignment.active && !preview.prepared && botTargets.preview}
+            {recipientQuestion.notice}
             {preview.notice(previewAssignment)}
-            {canOpenTicket && localTicketBot && !botTargets.recipients.length && !chain && !goalMode && !isRevising && !preview.prepared && <DispatchBar bot={localTicketBot} assignment={assignment} />}
+            {canOpenTicket && localTicketBot && !botTargets.recipients.length && !goalMode && !isRevising && !preview.prepared && <DispatchBar bot={localTicketBot} assignment={assignment} />}
             {!botTargets.input.botMentions.length && homeWork.hint}
             {homeWork.dialog}
-            {consult && !botReply.current && <small className="bot-home-work-hint" role="status">仅咨询 · 分别发给 {botTargets.recipients.length} 位机器人，不创建任务</small>}
             {botReply.field}
             <div className="chat-input">
               {botTargets.menu}
@@ -1262,7 +1268,8 @@ ${d}` : restored));
                 attach={attach}
                 aria-label="输入消息"
                 value={draft}
-                onChange={(text) => { recall.current = null; if (!text) mentions.clearPicks(); setDraft(text); }}
+                onChange={(text, offsets) => { recall.current = null; mentions.change(text, offsets); }}
+                mentionOffsets={mentions.offsets}
                 onSelect={(selection) => {
                   if (recall.current && selection.selectionStart === recall.current.shown.length) return;
                   mentions.track(selection);
@@ -1274,7 +1281,7 @@ ${d}` : restored));
                 dropBot={goalMode || isRevising || sendingBot ? undefined : mentions.dropBot}
                 skills={slash.skills}
                 onOpenSkill={slash.openSkill}
-                disabled={readOnly && !draftOnly || assignment.busy || homeWork.busy || (goalMode && goal.draft.busy)}
+                disabled={readOnly && !draftOnly || assignment.busy || homeWork.busy || sendingBot || (goalMode && goal.draft.busy)}
                 rows={2}
                 placeholder={assignment.active ? "输入任务要求，发送后创建任务" : goalMode && !isRevising ? goal.goal ? "输入新目标，发送后将替换当前目标并继续执行。" : "描述要完成的目标，发送后会持续执行。" : activeSuggestion ? "" : placeholder}
                 onKeyDown={(e) => {
@@ -1347,6 +1354,7 @@ ${d}` : restored));
               {assignment.dialog}
               {preview.recipients && leadDirectory && sessionId && <AssignmentPreview key={preview.key} prepared={preview.prepared} onPrepare={preview.prepare} scope={sessionId} link={link} tasks={leadDirectory.tasks} topics={leadDirectory.topics} workspaces={leadDirectory.workspaces}
                 workspaceId={assignment.target?.workspaceId ?? session?.workspaceId ?? undefined} topicId={assignment.target ? assignment.target.topicId : task?.topicId ?? undefined}
+                readOnly={assignment.active ? assignment.readOnly : undefined} useWorktree={assignment.active ? assignment.useWorktree : undefined}
                 recipients={preview.recipients} onTask={leadDirectory.onTask} onClose={preview.close}
                 onDone={() => { preview.close(); assignment.clear(); setDraft(""); attach.reset(); mentions.clearPicks(); }} />}
               <div className="chat-send-actions">
@@ -1367,8 +1375,7 @@ ${d}` : restored));
                     <IconStop />
                   </button>
                 )}
-                {chain && (!direct || direct.jobs) && <small className="bot-relay-label" role="status" title="前一步验收后再启动下一步">顺序接力{direct?.jobs ? " · 只读" : ""}</small>}
-                <DispatchActions recipients={dispatchCount} requiresPreview={assignment.active || !attach.empty} prepared={preview.prepared}
+                <DispatchActions recipients={dispatchCount} delegated={botTargets.delegated} requiresPreview={assignment.active} prepared={preview.prepared}
                   onPreview={previewAssignment} onSend={() => void send()}
                   disabled={!canSend || homeWork.busy || preview.changed || (dispatchCount > 0 && (sendingBot || !botTargets.requestText(draft)))}
                   label={assignment.active ? "发送并创建任务" : isRevising ? "发送修改意见" : sendLabel}

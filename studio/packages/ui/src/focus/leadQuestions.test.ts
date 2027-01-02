@@ -1,26 +1,25 @@
 import { expect, it } from "vitest";
 import type { DecisionRequest, PlaneBotAttention, StateSnapshot } from "@amo-studio/protocol";
 import { exampleSessions, exampleTasks } from "@amo-studio/testkit";
-import { leadQuestionId } from "./leadQuestions.js";
 import { focusTicketTarget, focusTicketWord, pendingPrompts } from "./managedAttention.js";
 
 const base = { sessionId: "lead", seq: 1, createdAt: "2026-12-14T00:00:00Z" };
-const reply = (markdown: string) => ({ ...base, id: "reply", type: "agent" as const, streaming: false, markdown });
-
-it("recognizes a direct question or request, including one followed by a recommendation", () => {
-  for (const text of ["继续吗？", "第三张放哪一列？我建议第二列。", "需要你确认一下验收范围。", "请选 A 或 B", "Which one?"]) {
-    expect(leadQuestionId([reply(text)]), text).toBe("reply");
+it("only treats an explicit open question, approval, review or decision as a pending request", () => {
+  const lead = { ...exampleSessions[0]!, id: "lead", taskId: "root", archivedAt: null, title: "请选 A 还是 B？" };
+  const state = { tasks: [{ ...exampleTasks[0]!, id: "root", lead: true }], sessions: [lead] } as StateSnapshot;
+  for (const status of ["idle", "completed", "running"] as const) {
+    state.sessions = [{ ...lead, status }];
+    expect(pendingPrompts(state, [], [])).toMatchObject({ waiting: [], asks: [] });
   }
-});
-
-it("ignores progress, quoted examples, streaming text and superseded questions", () => {
-  for (const text of ["正在等待下级交付。", "已按你希望的方式完成。", "无需你确认。", "> 继续吗？", "`x ? y : z`", "```\n需要你确认。\n```"]) {
-    expect(leadQuestionId([reply(text)])).toBeUndefined();
+  for (const status of ["awaiting-answer", "awaiting-approval", "awaiting-review"] as const) {
+    state.sessions = [{ ...lead, status, title: "投放地区" }];
+    expect(pendingPrompts(state, [], []).waiting).toEqual(state.sessions);
   }
-  const question = reply("可以继续吗？");
-  expect(leadQuestionId([{ ...question, streaming: true }])).toBeUndefined();
-  expect(leadQuestionId([question, { ...base, type: "user", id: "answer", text: "可以" }])).toBeUndefined();
-  expect(leadQuestionId([question, reply("继续执行。")])).toBeUndefined();
+  state.sessions = [{ ...lead, status: "idle" }];
+  const choice: DecisionRequest = { ...base, id: "choice", state: "open", taskId: "root", question: "第一批投放地区", options: [], answer: null, answeredAt: null };
+  expect(pendingPrompts(state, [choice], [])).toMatchObject({ waiting: [], asks: [choice] });
+  state.sessions = [{ ...lead, status: "awaiting-answer", archivedAt: base.createdAt }];
+  expect(pendingPrompts(state, [choice], [])).toMatchObject({ waiting: [], asks: [] });
 });
 
 it("keeps the local question when the job catches up without counting it twice", () => {

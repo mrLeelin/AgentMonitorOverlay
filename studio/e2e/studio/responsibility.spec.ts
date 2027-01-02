@@ -8,6 +8,8 @@ import { createBot, firstSession, items, project, resultIn, snapshot, submitMess
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 const mockScript: MockScript = req => {
+  if (req.lastUserText.includes('"单聊意图":true') && JSON.parse(req.lastUserText).本人==="请开发一套完整的商城系统")
+    return {kind:"text",text:'{"action":"assign","kind":"lead","changesAllowed":true}'};
   if (req.afterToolOutput || !req.lastUserText.startsWith("检查清单")) return defaultScript(req);
   const exec = req.tools.includes("exec_command");
   const command = "cmd /c echo check-preview";
@@ -41,9 +43,9 @@ test("the commissioning bot resolves the worker's exact approval and rejection t
     const home = await studio.api<Session>("POST", "/api/bots/" + bot.id + "/home", {});
     const draft = { operationId: "new-shop", sessionId: home.id, workspaceId: ws.id, text: "请开发一套完整的商城系统" };
     const start = "/api/bots/" + bot.id + "/home-work/";
-    const preview = await studio.api<BotHomeWorkPreview>("POST", start + "preview", draft);
+    const preview = await studio.api<BotHomeWorkPreview>("POST", start + "resolve", draft);
     expect(preview.kind).toBe("lead");
-    const { taskId } = await studio.api<{ taskId: string }>("POST", start + "dispatch", { ...draft, revision: preview.revision, action: "lead", confirm: true });
+    const { taskId } = await studio.api<{ taskId: string }>("POST", start + "dispatch", { ...draft, conversationId:preview.conversationId, revision: preview.revision, action: "lead", confirm: true });
     const lead = await firstSession(studio, taskId);
     await settled(studio, lead.id);
     const plan = { summary: "制作并复核商城入口", tasks: [

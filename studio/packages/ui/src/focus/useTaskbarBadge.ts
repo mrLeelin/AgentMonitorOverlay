@@ -11,8 +11,7 @@ import { automationAccess } from "../bots/automationAccess.js";
 import { unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { ALSO_MINE_KEY } from "./pins.js";
-import { replyNeedsPerson } from "./managedAttention.js";
-import { useFocusPrompts } from "./leadQuestions.js";
+import { pendingPrompts, replyNeedsPerson } from "./managedAttention.js";
 import type { LeadReviewAttention } from "./leadAttention.js";
 import { useGorillaAttention } from "./gorillaAttention.js";
 import { useBots } from "../bots/roster.js";
@@ -36,7 +35,7 @@ export function useTaskbarBadge(host: HostState, planeJobs: readonly PlaneBotAtt
   const gorilla = useGorillaAttention(link, settings);
   const seenHere = useSessionSeen();
   const seen = live ? withGrants(seenHere, live.tasks, live.sessions) : seenHere;
-  const { waiting, asks, planeNeeds, planeWorkers } = useFocusPrompts(link, live, decisions, planeJobs, leadReviews);
+  const { waiting, asks, planeNeeds, planeWorkers } = pendingPrompts(live, decisions, planeJobs);
   const checks = useCheckAttention(botsEnabled && automationAccess(settings).checks ? link : null, live, leadReviews, planeWorkers);
   const finished = live ? unseenSessions(live.sessions, seen).filter((s) => !waiting.includes(s) && !checks.duplicates(s) && !planeWorkers.has(s.taskId ?? "") && replyNeedsPerson(s, live.tasks, live.sessions, botsEnabled ? bots : undefined)) : [];
   const count = live ? waiting.length + finished.length + checks.extra.length

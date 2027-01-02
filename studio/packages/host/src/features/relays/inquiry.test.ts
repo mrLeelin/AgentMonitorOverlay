@@ -63,7 +63,7 @@ it("wakes the manager once for the actual inquiry reply and never for its succes
   const relay = store.listRelays().at(-1)!;
   await vi.waitFor(() => expect(store.getRelay(relay.id)?.state).toBe("delivered"));
   expect(store.getItem(`i-relay-receipt-${relay.id}`)).toBeUndefined();
-  expect(service.collab.readMailFromSession(manager.id).some((m) => m.text.includes("传话已放进"))).toBe(true);
+  expect(service.collab.readMailFromSession(manager.id).some((m) => m.origin==="relay" && m.text.includes("传话已放进"))).toBe(true);
   const managerStarts = () => servers.fakes.get("test")!.calls.filter((c) => c.method === "turn/start" && (c.params as { threadId?: string }).threadId === manager.runtimeRef);
   expect(managerStarts().filter((c) => JSON.stringify(c.params).includes("传话已放进"))).toHaveLength(0);
   // A read-only reply is still due when the acceptance and its inquiry share a native timestamp.
@@ -173,15 +173,17 @@ it.each([["inquiry", "work"], ["work", "inquiry"]] as const)("sends paused %s to
 it("retains the inquiry's permission boundary after a failed immediate change and permits retry", async () => {
   await service.sessions.inbox.put(worker.id, "[[slow]] 保持只读", undefined, "i-inquiry-before-failed-now", { purpose: "inquiry" });
   await vi.waitFor(() => expect(store.getSession(worker.id)?.status).toBe("running"));
-  await service.sessions.inbox.put(worker.id, "[[slow]] 待重试工作", undefined, "i-retry-work", { purpose: "work" });
+  // i-retry- is reserved for a versioned release-plan receipt. This is a plain queued message.
+  const messageId="i-inquiry-next-work";
+  await service.sessions.inbox.put(worker.id, "[[slow]] 待重试工作", undefined, messageId, { purpose: "work" });
   const handle = await servers.ensure("test"), request = handle.client.request.bind(handle.client);
   const spy = vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => method === "turn/interrupt" ? Promise.reject(new Error("interrupt transport failed")) : request(method as never, params)) as typeof handle.client.request);
-  await expect(service.sessions.inbox.sendNow(worker.id, "i-retry-work")).rejects.toThrow(/interrupt transport failed/);
-  expect(store.getItem("i-retry-work")).toMatchObject({ delivery: "held" });
+  await expect(service.sessions.inbox.sendNow(worker.id, messageId)).rejects.toThrow(/interrupt transport failed/);
+  expect(store.getItem(messageId)).toMatchObject({ delivery: "held" });
   expect(service.orchestration.results(worker.taskId!).at(-1)?.state).toBe("accepted");
   expect((await amoToolsFor(service, { sessionId: worker.id }).find((tool) => tool.name === "task_update")!.run({ title: "不能提前解锁" })).isError).toBe(true);
   spy.mockRestore();
-  await service.sessions.inbox.sendNow(worker.id, "i-retry-work");
+  await service.sessions.inbox.sendNow(worker.id, messageId);
   await vi.waitFor(() => expect(service.orchestration.results(worker.taskId!).at(-1)?.state).toBe("returned"));
   await service.runtime.interrupt(worker.id);
 });

@@ -64,6 +64,16 @@ export interface TaskResultLessons {
 }
 
 /** Host-owned, attached to the implementing delivery. A pass still needs lead review. */
+/** A single test in the approved fixture subtree. The Host supplies its Editor-only assembly in the frozen candidate. */
+export interface OrderEditModeTest {
+  file: string;
+  method: string;
+  assemblyReferences?: string[];
+  /** Exact digest of the optional Host-supplied UI preview source. */
+  uiKit?: string;
+  logicOnly?: true;
+}
+
 export interface OrderUnityCandidate {
   candidateId: Id;
   jobId: Id;
@@ -81,6 +91,16 @@ export interface OrderUnityCandidate {
   retryOf?: Id;
   runId?: Id;
   message?: string;
+}
+
+/** Public copy authored by the order lead. Verification, file selection and pass/fail remain Host-owned. */
+export interface OrderReportContent {
+  summary?: string;
+  highlights?: string[];
+  scope?: string;
+  checks?: { index: number; operation: string; expected: string; actual: string }[];
+  pictures?: { index: number; title: string; group?: string }[];
+  demo?: { from: number; to: number; action: string; x: number; y: number; width: number; height: number }[];
 }
 
 /** A submitted delivery is separate from a session ending and from a manager accepting it. */
@@ -111,8 +131,10 @@ export interface TaskResult {
   summary: string;
   /** Complete Markdown explicitly submitted for this version. */
   deliveryBody?: string;
+  publicReport?: OrderReportContent;
   verification: string;
   acceptanceChecks?: TaskAcceptanceCheck[];
+  unityEditModeTest?: OrderEditModeTest;
   /** Exact PlayMode test selected for automatic shared Unity verification of this delivery. */
   unityPlayModeTest?: string;
   /** Existing Editor entry explicitly chosen instead of the automatic PlayMode runner. */
@@ -173,6 +195,10 @@ export interface TaskResult {
   review?: string;
   /** Automatic order checks do not count as the user's decision. */
   reviewedBy?: "user" | "manager" | "automation";
+  /** A new instruction in the original chat superseded this submission. No reviewer verdict was cast. */
+  chatRevision?: true;
+  /** Optional feedback on this delivery in its original chat. Carries no review or adoption authority. */
+  recognizedAt?: Timestamp;
   /** Retained on reopen, just like userReview, without claiming a human accepted this result. */
   automaticReview?: { reviewedAt: Timestamp; jobId: Id; planHash: string; leadTermId: Id; workerResultIds: Id[] };
   /** Recorded only by Host when the direct manager actually read and accepted this version during its worker's preview. */
@@ -235,7 +261,7 @@ export interface TaskWorkflow {
   deliveryNotices?: Array<{ id: Id; taskId: Id; state: "waiting" | "delivered" | "expired" | "failed"; detail: string; replacesNoticeId?: Id }>;
 }
 
-export interface TaskResultHeader extends Omit<TaskResult, "summary" | "deliveryBody" | "verification" | "acceptanceChecks" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
+export interface TaskResultHeader extends Omit<TaskResult, "summary" | "deliveryBody" | "publicReport" | "verification" | "acceptanceChecks" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
   userReview?: Omit<NonNullable<TaskResult["userReview"]>, "review">;
   /** Host-recorded worktree version for scoped local checks. The full evidence retains the paths. */
   testSource?: { version: string; changedCount: number };

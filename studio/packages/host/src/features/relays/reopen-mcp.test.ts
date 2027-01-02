@@ -113,7 +113,7 @@ it("keeps accepted evidence when an independent user session archives an executi
   const task = store.createTask({ title: "整理看板", workspaceId: source.workspaceId });
   const requester = await service.tasks.addSession(task.id, { profileId: "test" });
   const taskId = source.taskId!;
-  store.appendItem({ id: "archive-worker", sessionId: requester.id, createdAt: new Date().toISOString(), type: "user", fromPerson: true, text: `归档执行卡 ${taskId}` });
+  store.appendItem({ id: "archive-worker", sessionId: requester.id, createdAt: new Date().toISOString(), type: "user", fromPerson: true, desktopInput:true, text: `归档执行卡 ${taskId}` });
   expect(await ok(requester, "task_archive", { taskId })).toMatchObject({ taskId, archived: true, taskIds: [taskId] });
   expect(store.getTask(taskId)).toMatchObject({ completionArchived: true, column: "done" });
   expect(await ok(manager, "task_read_result", { taskId, resultId: result.id })).toMatchObject({ acceptedCurrent: true });

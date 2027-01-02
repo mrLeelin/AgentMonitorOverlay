@@ -22,6 +22,7 @@ export function AssignmentHistory({ workflow, result, directory }: { workflow: T
   const index = versions.findIndex(item => item.id === result.id);
   const previous = versions[index - 1];
   const revision = previous?.state === "returned" && !previous.withdrawn && !previous.reopened && !reopenedCompletion(previous) ? previous.review : undefined;
+  const revisionLabel = previous?.chatRevision ? "上次聊天中的修改要求" : "上次退回意见";
   const botId = result.submittedByBotId ?? result.submittedByLead?.botId;
   const member = botId && result.participatingBots?.find(b => b.id === botId);
   const bot = directory?.bots.find(b => b.id === botId);
@@ -29,7 +30,7 @@ export function AssignmentHistory({ workflow, result, directory }: { workflow: T
   const profile = directory?.profiles.find(p => p.id === result.profileId);
   if (!original && !revision && !round?.events.length && !botId && result.model === undefined) return null;
   return <details className="workflow-evidence-record dispatch-round" data-testid="assignment-history">
-    <summary>第 {index + 1} 轮 · 派工要求{revision ? "与上次退回意见" : ""}</summary>
+    <summary>第 {index + 1} 轮 · 派工要求{revision ? "与" + revisionLabel : ""}</summary>
     <div className="dispatch-identity">
       {botId && <span><BotAvatar botId={botId} size={18} name={name || "历史机器人"} avatar={round?.bot ? round.bot.avatar : bot?.avatar} />{name || "历史机器人"}</span>}
       {result.model !== undefined && <span>
@@ -38,7 +39,7 @@ export function AssignmentHistory({ workflow, result, directory }: { workflow: T
       </span>}
     </div>
     {original && <><strong>派工原文</strong><p className="workflow-text">{original}</p></>}
-    {revision && <><strong>上次退回意见</strong><p className="workflow-text">{revision}</p></>}
+    {revision && <><strong>{revisionLabel}</strong><p className="workflow-text">{revision}</p></>}
     {round && <DispatchEvents events={round.events} />}
   </details>;
 }

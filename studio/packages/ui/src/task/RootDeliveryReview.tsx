@@ -18,7 +18,7 @@ import { TaskReviewHistory } from "../bots/TaskReviewHistory.js";
 import { useBots } from "../bots/roster.js";
 import { PlaneBotReviewDialog, type ReviewStatusTone } from "../teamtasks/PlaneBotReviewDialog.js";
 import { DeliveryAuthor, DeliveryMain, DeliveryMarkdown, DeliverySource, type DeliveryIdentity } from "./RootDeliveryEvidence.js";
-import { resultChecks, rootAcceptanceBlockers, rootReviewGate, reviewableDelivery } from "./rootDeliveryReviewState.js";
+import { optionalAdoption, resultChecks, rootAcceptanceBlockers, rootReviewGate, reviewableDelivery } from "./rootDeliveryReviewState.js";
 import "./root-delivery-review.css";
 import "./delivery-reader.css";
 
@@ -155,11 +155,12 @@ export function rootResultStatusBadge(result: TaskResult | null): { tone: "pendi
   if (result.state === "manual" && result.botDelivery?.status === "discarded") return { tone: "idle", text: "已放弃" };
   if (result.state === "accepted" && result.botDelivery?.status === "adopted") return { tone: "accepted", text: "已采用" };
   if (result.state === "manual") return { tone: "idle", text: "用户手动完成" };
-  if (result.state === "delivered") return { tone: "idle", text: "已交付 · 无需本人验收" };
+  if (result.state === "delivered") return { tone: "idle", text: result.recognizedAt ? "已认可" : "已交付" };
   if (result.state === "submitted") return { tone: "pending", text: "待你审核" };
   if (result.state === "accepted" && result.reviewedBy === "user") return { tone: "accepted", text: "用户已验收" };
   if (result.state === "accepted" && result.reviewedBy === "automation") return { tone: "accepted", text: "自动核验通过" };
   if (result.state === "accepted") return { tone: "idle", text: "历史交付" };
+  if (result.chatRevision) return { tone: "idle", text: "已提出修改" };
   return { tone: "returned", text: "已退回修改" };
 }
 
@@ -203,8 +204,9 @@ export function RootDeliveryReviewDialog({
   const latest = original.latestRootResult;
   // A delivered version can be confirmed for newly attached dependents only in this explicit dialog.
   // The original state remains visible in history, with no implicit review or new return action.
-  const supplement = latest?.state === "delivered" && task.column === "done" && !!rootReviewGate(original, latest.id)?.supplement;
-  const delivery = supplement ? { ...original, pendingReview: latest } : original;
+  const adoption = optionalAdoption(original);
+  const supplement = !adoption && latest?.state === "delivered" && task.column === "done" && !!rootReviewGate(original, latest.id)?.supplement;
+  const delivery = supplement || adoption ? { ...original, pendingReview: latest } : original;
   const [selectedId, setSelectedId] = useState<Id | null>(initialResultId ?? latest?.id ?? null);
   const [history, setHistory] = useState(false);
   const [pending, setPending] = useState(false);
@@ -227,7 +229,7 @@ export function RootDeliveryReviewDialog({
   const checks = resultChecks(shown);
   const risks = checks?.some(check => check.status !== "verified");
   const badge = rootResultStatusBadge(shown ?? null);
-  const status = !shown && delivery.refreshing ? "正在读取交付" : blockers.length ? "暂不能确认" : selectedId && !current ? "历史交付 · 只读" : supplement ? "已交付 · 等待补验" : badge.text;
+  const status = !shown && delivery.refreshing ? "正在读取交付" : blockers.length ? adoption ? "暂不能采用" : "暂不能确认" : selectedId && !current ? "历史交付 · 只读" : supplement ? "已交付 · 等待补验" : badge.text;
   const tone: ReviewStatusTone = blockers.length ? "error" : badge.tone === "accepted" ? "success" : (supplement || badge.tone === "pending") && current ? "pending" : "neutral";
   const identity = { bots, profiles };
   const gate = rootReviewGate(delivery, report?.id);
@@ -242,7 +244,7 @@ export function RootDeliveryReviewDialog({
       <span>{workspaceName || "项目 " + task.workspaceId}</span>
       {shown && <><span>提交者 <DeliveryAuthor result={shown} identity={identity} /></span><time dateTime={shown.createdAt}>{new Date(shown.createdAt).toLocaleString("zh-CN")} 提交</time></>}
     </span>}
-    awaitingReview={!!report && !blockers.length && !supplement} status={status} statusTone={tone}
+    awaitingReview={!!report && !blockers.length && !supplement && !adoption} status={status} statusTone={tone}
     hasDelivery={!!shown} splitDelivery={!!shown}
     tabMeta={{
       initialCompare, deliveryId: shown?.id, canCompare: !!shown && delivery.rootResults.length > 1,
@@ -300,7 +302,8 @@ export function RootDeliveryReviewDialog({
       {target && shown && !report && createPortal(<div className="root-review-readonly side-note">
         {shown.reopened || reopenedCompletion(shown) ? "任务已重开。这是重开前的交付，原有记录和证据已保留。" :
           shown.botDelivery?.status === "discarded" ? "已放弃这版交付，主工程未改动。" :
-          shown.botDelivery?.status === "adopted" ? "已采用这版交付。" : "本版交付记录只读。"}
+          shown.botDelivery?.status === "adopted" ? "已采用这版交付。" :
+          current && shown.state === "delivered" ? "如需修改，可以直接在原对话中提出。" : "本版交付记录只读。"}
         {archiveDirectory && <button type="button" className="link-btn" onClick={() => {
           void revealInExplorer(link, { path: archiveDirectory }).catch((err: unknown) =>
             showToast({ text: err instanceof Error ? err.message : "无法打开成果目录。" }));
@@ -336,8 +339,9 @@ function RootReviewDecision({ link, profiles, report, delivery, version, blocker
   const [error, setError] = useState("");
   const nextTasks = gate?.nextTasks;
   const dependents = gate?.dependentTasks;
-  const supplement = report.state === "delivered" && !!gate?.supplement;
-  const local = report.botDelivery?.status === "pending" && report.state === "submitted" ? report.botDelivery : undefined;
+  const adoption = optionalAdoption(delivery)?.id === report.id;
+  const supplement = !adoption && report.state === "delivered" && !!gate?.supplement;
+  const local = report.botDelivery?.status === "pending" && (report.state === "submitted" || adoption) ? report.botDelivery : undefined;
   const canAccept = !blockers.length && (!delivery.mismatch || !!explanation.trim());
   async function decide(discard = false) {
     if (inFlight.current || delivery.refreshing || delivery.error || !reviewableDelivery(delivery, report.id)) return;
@@ -362,7 +366,7 @@ function RootReviewDecision({ link, profiles, report, delivery, version, blocker
         message = "已补验本版，等待中的任务会重新核对依赖。";
       } else {
         const result = await call(link, "POST /api/tasks/:id/workflow/user-review", { id: report.taskId }, {
-          resultId: report.id, accept: true, review: review.trim() || "用户验收通过", contextExplanation,
+          resultId: report.id, accept: true, review: review.trim() || (adoption ? "用户采用本版交付" : "用户验收通过"), contextExplanation,
           ...(local ? { botDecision: "adopt" as const } : {}),
           ...(gate ? { continuationIds: gate.continuationIds ?? [], dependentIds: dependents?.map(t => t.taskId) ?? [] } : {}),
         });
@@ -383,14 +387,14 @@ function RootReviewDecision({ link, profiles, report, delivery, version, blocker
   if (discarding && local) return <div className="root-review-decision" aria-busy={pending}>
     {error && <p className="root-delivery-field-error" role="alert">{error}</p>}
     <div className="root-review-action-row bot-delivery-actions" role="group" aria-label="确认放弃交付">
-      <span className="side-note">放弃第 {version} 版并结束任务？主工程不会改动。</span>
+      <span className="side-note">放弃第 {version} 版{adoption ? "改动" : "并结束任务"}？主工程不会改动。</span>
       <button type="button" className="btn-ghost small" autoFocus disabled={pending}
         onClick={() => { setDiscarding(false); setError(""); requestAnimationFrame(() => discardRef.current?.focus()); }}>取消</button>
       <button type="button" className="btn-danger small" disabled={pending || delivery.refreshing || !!delivery.error}
         onClick={() => void decide(true)}>{pending ? "正在处理…" : "确认放弃"}</button>
     </div>
   </div>;
-  if (returning && !supplement) return <div className="root-review-decision">
+  if (returning && !supplement && !adoption) return <div className="root-review-decision">
     <DeliveryReturn key={report.id} link={link} taskId={report.taskId} resultId={report.id} version={version} profiles={profiles}
       pending={pending} setPending={setPending} disabled={delivery.refreshing || !!delivery.error}
       onCancel={() => { setReturning(false); requestAnimationFrame(() => returnRef.current?.focus()); }}
@@ -403,12 +407,12 @@ function RootReviewDecision({ link, profiles, report, delivery, version, blocker
       <strong>共同需求版本存在差异 · {delivery.mismatch}</strong>
       <textarea className="field" rows={2} maxLength={10_000} disabled={pending} value={explanation} onChange={e => setExplanation(e.target.value)} placeholder="如仍可确认，请填写差异处理说明" />
     </label>}
-    <details className="root-review-opinion">
+    {!adoption && <details className="root-review-opinion">
       <summary>填写验收意见（可选）</summary>
       <textarea className="field" rows={2} maxLength={20_000} disabled={pending} aria-label="验收意见"
         value={review} onChange={e => setReview(e.target.value)} data-testid="root-delivery-modal-reason" />
-    </details>
-    {!!nextTasks?.length && <div className="root-review-followups">确认后按已有授权启动
+    </details>}
+    {!!nextTasks?.length && <div className="root-review-followups">{adoption ? "采用" : "确认"}后按已有授权启动
       <ul>{nextTasks.map((item, index) => <li key={gate?.continuationIds?.[index] ?? `${item.taskId}/${index}`}>{item.title || tasks.find(task => task.id === item.taskId)?.title || item.taskId}</li>)}</ul>
     </div>}
     {!!dependents?.length && <div className="root-review-followups">下列任务依赖本版验收结果，满足其他条件后可按原派工启动
@@ -416,12 +420,12 @@ function RootReviewDecision({ link, profiles, report, delivery, version, blocker
     </div>}
     {error && <p className="root-delivery-field-error" role="alert">{error}</p>}
     <div className={local ? "root-review-action-row bot-delivery-actions" : "root-review-action-row"} aria-busy={pending}>
-      <span className="side-note">{blockers.length ? "处理验收障碍后方可确认。" : local ? local.fileCount
-        ? `采用后将 ${local.fileCount} 个文件的改动写入主工程，不提交、不推送。` : "本版没有需要写入主工程的文件。"
+      <span className="side-note">{blockers.length ? adoption ? "解决阻塞项后可采用。" : "处理验收障碍后方可确认。" : local ? local.fileCount
+        ? `${adoption ? "改动保留在独立目录。" : ""}采用后将 ${local.fileCount} 个文件的改动写入主工程，不提交、不推送。` : "本版没有需要写入主工程的文件。"
         : `仅确认第 ${version} 版${gate && !nextTasks?.length && !dependents?.length ? " · 无后续自动开工" : ""}`}</span>
       {local && <button type="button" className="btn-ghost small" ref={discardRef} disabled={pending || delivery.refreshing || !!delivery.error}
         onClick={() => { setDiscarding(true); setError(""); }}>放弃</button>}
-      {!supplement && <button type="button" className="btn-ghost small" ref={returnRef} disabled={pending || !!delivery.error}
+      {!supplement && !adoption && <button type="button" className="btn-ghost small" ref={returnRef} disabled={pending || !!delivery.error}
         onClick={() => { setReturning(true); setError(""); }}>继续修改</button>}
       <button type="button" className="btn-primary small" disabled={pending || delivery.refreshing || !canAccept} data-testid="root-delivery-modal-accept" onClick={() => void decide()}>{local ? pending ? "正在采用…" : "采用" : supplement ? "确认补验" : "确认完成"}</button>
     </div>

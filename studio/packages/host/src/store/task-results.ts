@@ -82,6 +82,14 @@ export function deliveryPictures(store: Store, taskId: Id, resultId: Id, session
   return report ? Array.from(deliveryMedia(report).images, ([src, alt]) => ({ src, alt })) : [];
 }
 
+// A background badge never needs to inspect markdown, private attachments or previous versions.
+export function deliveredVersion(store:Store,taskId:Id) {
+  const r=storedResults(store,taskId).at(-1);
+  if (!r || r.taskId!==taskId || r.managerTaskId || r.state!=="delivered" || r.withdrawn || r.reopened) return;
+  const tree=r.worktrees?.find(t=>t.taskId===taskId && t.sessionId===r.sessionId);
+  return {resultId:r.id,createdAt:r.createdAt,workspaceId:tree?.workspaceId ?? r.submissionBasis?.workspaceId ?? r.autoFinish?.workspaceId};
+}
+
 /** Extract only immutable scalar fields. Reading an inbox must not clone every worktree, review and check detail. */
 export function deliveryRows(store: Store, taskId: Id) {
   const reports = storedResults(store, taskId).filter(r => r.taskId === taskId && !r.managerTaskId);
@@ -92,6 +100,8 @@ export function deliveryRows(store: Store, taskId: Id) {
     const { summary, images } = deliveryMedia(r);
     return {
       id: r.id, taskId, sessionId: r.sessionId, createdAt: r.createdAt, state: r.state,
+      ...(r.chatRevision && {chatRevision:true as const}),
+      ...(r.recognizedAt && {recognizedAt:r.recognizedAt}),
       ...(r.botDelivery && { botDelivery: { ...r.botDelivery } }),
       workspaceId: tree?.workspaceId ?? source?.workspaceId, cwd: tree?.cwd, turnItemId: source?.turnItemId,
       version: index + 1, latest: index === reports.length - 1, withdrawn: r.withdrawn,

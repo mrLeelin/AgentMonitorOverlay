@@ -11,6 +11,14 @@ export function reviewableDelivery(delivery: RootDeliverySummary, resultId: Id |
   return delivery.isRoot && pending && pending.id === resultId ? pending : null;
 }
 
+/** Only the open dialog may offer to apply the latest isolated changes. This is never pending work. */
+export function optionalAdoption(delivery: RootDeliverySummary): TaskResult | null {
+  const { root, latestRootResult: report } = delivery;
+  return delivery.isRoot && root?.column === "done" && !root.remote && !root.archivedAt && !root.managerTaskId &&
+    report?.taskId === root.id && report.state === "delivered" && !report.withdrawn && !report.reopened &&
+    report.botDelivery?.status === "pending" ? report : null;
+}
+
 export function deliveryChildRows(delivery: RootDeliveryHook) {
   const stale = new Set(delivery.workflow.staleResultIds);
   const pinnedIds = delivery.pendingReview?.includedResultIds;

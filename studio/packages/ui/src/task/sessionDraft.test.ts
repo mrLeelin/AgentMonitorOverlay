@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { draftRoutingPicks, readComposerDraft, readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
+import { bindMention, editedPicks, mentionOffsets, moveMentions } from "../attach/mentions.js";
 
 const store = new Map<string, string>();
 const fake = {
@@ -53,12 +54,15 @@ describe("session drafts", () => {
 
   it("retains explicit bot ids across a draft switch, never binds unpicked text", () => {
     (globalThis as { localStorage?: unknown }).localStorage = fake;
-    const picks = new Map([["甲",{kind:"bot" as const,id:"bot-A"}],["乙",{kind:"bot" as const,id:"bot-B"}]]);
+    const picks = new Map([["甲",bindMention({kind:"bot",id:"bot-A"},0)],["乙",bindMention({kind:"bot",id:"bot-B"},3)]]);
     writeSessionDraft("a","@甲 @乙 @丙 修复",10,false,"",picks);
     expect(draftRoutingPicks("a")).toEqual(picks);
-    writeSessionDraft("a","@乙 @丙 提问",11,false,"",picks);
+    const kept = editedPicks("@甲 @乙 @丙 修复", "@乙 @丙 提问", picks, moveMentions(mentionOffsets(picks), 0, 3, 0));
+    writeSessionDraft("a","@乙 @丙 提问",11,false,"",kept);
     expect([...draftRoutingPicks("a").keys()]).toEqual(["乙"]);
     expect(draftRoutingPicks("b").size).toBe(0);
+    store.set("amo.sessionDrafts", JSON.stringify({ a: { text: "引用 @甲方", bots: [["甲", "bot-A"]] } }));
+    expect(draftRoutingPicks("a").size).toBe(0);
   });
 
   it("works without storage", () => {

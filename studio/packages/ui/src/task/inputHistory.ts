@@ -1,5 +1,5 @@
 import { splitHandoffContext, type BotRecipient, type SessionItem } from "@amo-studio/protocol";
-import { mentionSpans, type MentionPick } from "../attach/mentions.js";
+import { editedPicks, type MentionPick } from "../attach/mentions.js";
 import { historyText } from "./historyText.js";
 
 type UserRow = Extract<SessionItem, { type: "user" }>;
@@ -57,8 +57,8 @@ function read(): SavedInput[] {
 
 export function rememberInput(sessionId: string, draft: string, picks: ReadonlyMap<string, MentionPick>, options: Pick<SavedInput, "at" | "sent" | "previous" | "routing">) {
   if (!draft.trim()) return;
-  const named = new Set(mentionSpans(draft, [...picks.keys()]).flatMap(part => part.mention ? [part.text.slice(1)] : []));
-  const row = { sessionId, draft, picks: [...picks].filter(([name]) => named.has(name)), ...options };
+  const selected = [...editedPicks(draft, draft, picks)].filter(([, pick]) => !pick.binding?.recalled);
+  const row = { sessionId, draft, picks: selected, ...options };
   const rows = read();
   rows.push(row);
   rows.sort((a, b) => a.at - b.at);

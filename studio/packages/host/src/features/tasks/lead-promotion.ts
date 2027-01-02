@@ -18,7 +18,7 @@ export type LeadPromotionRecord = {
     topicId: Id | null;
     managerTaskId: Id | null;
     messageId: Id;
-    proof?: { itemId: Id; evidence: string; confirm: boolean; excerpt?: string };
+    proof?: { itemId: Id; revision?: string; evidence: string; confirm: boolean; excerpt?: string };
     routingGroupId?: Id | null;
     previous?: { permission?: string; routingGroupId: Id | null; runtimeRef: string | null };
     handoff?: string;

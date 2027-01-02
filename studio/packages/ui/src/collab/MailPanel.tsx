@@ -43,15 +43,7 @@ interface MailGroup {
 const DEFAULT_VISIBLE = 3;
 
 function isSystemReceipt(m: MailMessage): boolean {
-  if (m.fromSessionId) return false;
-  return true;
-}
-
-function receiptTag(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed.startsWith("传话已") || trimmed.includes("正在做的这一轮")) return "传话回执";
-  if (trimmed.startsWith("已按你的分工") || trimmed.includes("建了 ") && trimmed.includes("个任务")) return "派工回执";
-  return "系统回执";
+  return !m.fromSessionId && (m.origin==="relay" || m.origin==="dispatch");
 }
 
 function formatRelTime(ts?: string): string {
@@ -88,17 +80,17 @@ export function MailPanel({ mail, sessions, tasks, current, busy, onForward, onD
       const receipt = isSystemReceipt(m);
       if (receipt) {
         const recipientId = m.to.kind === "session" ? m.to.sessionId : m.to.kind === "task" ? m.to.taskId : m.to.topicId;
-        const dedupKey = JSON.stringify([m.to.kind, recipientId, m.text.trim()]);
+        const dedupKey = JSON.stringify([m.origin,m.to.kind,recipientId,m.text.trim()]);
         const existing = receiptMap.get(dedupKey);
         if (existing) {
           existing.items.push(m);
           continue;
         }
-        const g: MailGroup = { key: m.id, primary: m, items: [m], isReceipt: true, tag: receiptTag(m.text) };
+        const g: MailGroup = { key: m.id, primary: m, items: [m], isReceipt: true, tag: m.origin==="relay" ? "传话回执" : "派工回执" };
         receiptMap.set(dedupKey, g);
         out.push(g);
       } else {
-        out.push({ key: m.id, primary: m, items: [m], isReceipt: false, tag: "协作留言" });
+        out.push({ key: m.id, primary: m, items: [m], isReceipt: false, tag: m.origin==="person" ? "本人留言" : "协作留言" });
       }
     }
     return out;
@@ -108,7 +100,7 @@ export function MailPanel({ mail, sessions, tasks, current, busy, onForward, onD
 
   const sessionTitle = (id: string) => sessions.find((s) => s.id === id)?.title || "会话";
   const from = (m: MailMessage) => {
-    if (!m.fromSessionId) return "我";
+    if (!m.fromSessionId) return m.origin ? {person:"我",manager:"直属主控","plane-requester":"猩球原单发起人",relay:"系统",dispatch:"系统"}[m.origin] : "历史记录（来源未标注）";
     const task = tasks.find((t) => t.id === m.fromTaskId);
     return `${task?.title || "未命名任务"} · ${sessionTitle(m.fromSessionId)}`;
   };
@@ -185,7 +177,7 @@ export function MailPanel({ mail, sessions, tasks, current, busy, onForward, onD
                 <div className="mail-card-top">
                   <div className="mail-sender">
                     <span className={`mail-kind-tag${g.isReceipt ? " is-sys" : " is-agent"}`}>{g.tag}</span>
-                    {!g.isReceipt && (
+                    {!g.isReceipt && m.origin!=="person" && (
                       <span className="mail-route" title={routeText}>来自 {from(m)}</span>
                     )}
                     {g.items.length > 1 && (

@@ -1,5 +1,6 @@
 import { relative } from "node:path";
 import { z } from "zod";
+import { unityScopeInput } from "../../store/task-ownership.js";
 import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, TASK_PLAN_PHASES, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
@@ -106,6 +107,7 @@ export function taskPlansTools(context: ToolContext): AmoTool[] {
             project: z.string().optional(),
             description: z.string().optional(),
             completionCriteria: z.string().describe("Observable conditions this task owns, one per line. For shared Unity read-only cards prefix each line with [静态复核] or [共享实测]. Required for phase=review. Separate source checks from runs, clicks and screenshots. Match acceptanceChecks to these conditions.").optional(),
+            unityScope: unityScopeInput.optional().describe("Required on writable shared Unity test cards. Choose editmode or playmode from the original requirements and explain why in reason. Prefix runtime criteria with [共享实测]. visualSteps lists 1-based completionCriteria lines requiring real interaction or image evidence. Use [] only when no visuals are required."),
             testScope: z.enum(TASK_TEST_SCOPES).optional().describe("For managed execution cards using test/preview data set isolated, or dynamic-ui for variable UI bindings. Requires testEvidence on the relevant acceptanceChecks row. Omit for unrelated work. Fixed design elements alone are not dynamic bindings."),
             lead: z.boolean().describe("Set true to create a read-only middle lead. With no leadBotId the new lead uses the specified model channel or inherits the caller's channel and model.").optional(),
             leadBotId: z.string().describe("Optional Bot appointment for this middle lead. Get eligible IDs from task_lead_bots.").optional(),
@@ -137,8 +139,8 @@ export function taskPlansTools(context: ToolContext): AmoTool[] {
           const plan = await service.taskPlans.propose(c.sessionId, args, { deferStart: true });
           if (plan.state === "accepted") service.dispatchTiming.log("proposal-reply-ready", { planId: plan.id, taskId: plan.fromTaskId,
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
-          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, testScope, ownedPaths, networkAccess, holderBotId, holderSource, capabilityBotIds }) =>
-            ({ key, profileId, model: options?.model, effort: options?.effort, fast: options?.fast, permission: options?.permission, ...(capabilityBotIds ? { capabilityBotIds } : {}), ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
+          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, testScope, unityScope, ownedPaths, networkAccess, holderBotId, holderSource, capabilityBotIds }) =>
+            ({ key, profileId, model: options?.model, effort: options?.effort, fast: options?.fast, permission: options?.permission, ...(capabilityBotIds ? { capabilityBotIds } : {}), ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(unityScope ? { unityScope } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
           const warnings = plan.state === "accepted" ? service.taskPlans.dispatchWarnings(plan) : [];
           return {
             proposalId: plan.id,

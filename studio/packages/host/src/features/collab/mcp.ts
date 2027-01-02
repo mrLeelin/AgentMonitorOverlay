@@ -92,7 +92,7 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
             // The text first: it is what the agent needs, the routing is context.
             messages: service.collab.readMailFromSession(c.sessionId).map((m) => ({
               text: service.collab.mailPreview(m),
-              from: m.fromSessionId ? { sessionId: m.fromSessionId, title: title(m.fromSessionId), taskId: m.fromTaskId, topicId: m.fromTopicId ?? null } : "person",
+              from: m.fromSessionId ? { sessionId: m.fromSessionId, title: title(m.fromSessionId), taskId: m.fromTaskId, topicId: m.fromTopicId ?? null } : m.origin??"unknown",
               to: m.to,
               at: m.createdAt,
             })),

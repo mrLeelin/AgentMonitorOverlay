@@ -32,6 +32,12 @@ describe("managed workflow attention", () => {
     for (const status of ["awaiting-approval", "awaiting-answer", "awaiting-review", "error", "interrupted"] as const) expect(replyNeedsPerson(session("worker", status), tree, [session("root")])).toBe(true);
   });
 
+  it("never treats a delivered task as waiting for a review, including optional adoption", () => {
+    const work: Task = { ...task("delivery"), column:"done", finalDelivery:{mode:"auto", delivered:true, adoptionPending:true} };
+    expect(replyNeedsPerson(session(work.id, "completed"), [work], [])).toBe(false);
+    expect(replyNeedsPerson(session(work.id, "awaiting-approval"), [work], [])).toBe(true);
+  });
+
   it("exposes completed non-home Bot chats for review while keeping home, ticket and peer chats quiet", () => {
     const botTask: Task = { ...task("bot-task"), botId: "b-1" };
     const bot: StudioBot = {

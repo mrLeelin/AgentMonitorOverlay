@@ -1,9 +1,9 @@
-import { freezeBrief, orderCriteria, repairChecks, sharedRunCriterion } from "../botdata/task-brief.js";
+import { freezeBrief, orderCriteria, repairChecks, sharedRunCriterion, type RepairContract } from "../botdata/task-brief.js";
 import { assertAutoMember, collaborators } from "../botdata/team-choice.js";
 import { groupGrant } from "../orchestration/group-recheck.js";
 import { bindPractices, plannedPractices } from "../botdata/experience.js";
 import { createHash } from "node:crypto";
-import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES } from "@amo-studio/protocol";
+import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES, taskManagement } from "@amo-studio/protocol";
 import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskHolderSource, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { plannedModel } from "../../store/rows.js";
@@ -18,7 +18,7 @@ import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, requestedPaths, TaskPlanWorktrees } from "./worktrees.js";
 import { trackSparseOperation } from "../checkout/sparse-operations.js";
-import { dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
+import { approvedOrderTestScope, dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
 import { fixturePolicy } from "../unityproject/fixture-policy.js";
 import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { git } from "../repository/git.js";
@@ -28,7 +28,7 @@ import { isBotDelivery } from "../checkout/bot-delivery-state.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { saveAssignment, setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
-import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
+import { setTaskOwnership, taskOwnership, unityScopeInput } from "../../store/task-ownership.js";
 import { leadTurnBusy } from "../../store/lead-turn.js";
 import { executionPermissionId } from "@amo-studio/protocol";
 import { dispatchExecutionRule, executionDigest, saveExecutionGrant } from "../../store/execution-policy.js";
@@ -51,7 +51,8 @@ const EARLY_START_KEY = "taskplans.early-start:";
 type PendingStart = { taskId: Id; planId: Id; managerTaskId: Id | null; rootTaskId?: Id | null; dependsOn: Id[]; profileId: Id; text: string; options?: PlannedTask["options"]; localLead?: true; starting?: boolean; error?: string };
 const START_HELD = "派工启动期间管理权限或前置交付已变化，开始前需重新核对。";
 type ProposalInput = { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown };
-type ProposalOptions = { deferStart?: boolean; verifyTeam?: () => void; bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void };
+type ProposalOptions = { deferStart?: boolean; verifyTeam?: () => void; bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void;
+  repairContracts?: ReadonlyMap<string, RepairContract> };
 
 /** Admission precedes async model selection. Actual path and ownership validation still happens in the plan. */
 function requestsCheckout(tasks: unknown): boolean {
@@ -318,6 +319,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const defaultScope = managedWorker && phase === "test-only" && executionPermission === "workspace-write" ? "isolated" : undefined;
       const testScope = t.testScope === undefined ? defaultScope : TASK_TEST_SCOPES.find(scope => scope === t.testScope);
       if (t.testScope !== undefined && (!managedWorker || !testScope)) throw new HostError("bad_request", `task ${key}: 只有受管执行卡可设置 testScope，请填 isolated 或 dynamic-ui。`);
+      const parsedScope = t.unityScope === undefined ? undefined : unityScopeInput.safeParse(t.unityScope);
+      if (parsedScope && (!parsedScope.success || !plane?.sharedCheckout || executionPermission !== "workspace-write"))
+        throw new HostError("bad_request", "仅共享 Unity 可写执行卡可填 unityScope，请列明 mode、reason、visualSteps。");
+      const unityScope = parsedScope?.data;
       const ownedPaths = normalizeOwnedPaths(t.ownedPaths, `task ${key}: ownedPaths`);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
       if (t.route !== undefined && typeof t.route !== "string") throw new HostError("bad_request", `task ${key}: route must be text`);
@@ -429,7 +434,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(practiceRefs ? { practiceRefs } : {}), ...(capabilityBotIds ? { capabilityBotIds } : {}), ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionRule ? { executionRule } : {}), ...(t.networkAccess === false ? { requireOffline: true } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
+      tasks.push({ key, title, workspaceId, ...(practiceRefs ? { practiceRefs } : {}), ...(capabilityBotIds ? { capabilityBotIds } : {}), ...(unityScope ? { unityScope } : {}), ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionRule ? { executionRule } : {}), ...(t.networkAccess === false ? { requireOffline: true } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
     }
     checkKeys(tasks, this.topicPrerequisites(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -449,11 +454,18 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       // Keep fingerprints from before the default permission was assigned, and distinguish explicit grants.
       return permissionRequests.has(task.key) ? { ...normalized, executionPermission } : normalized;
     });
-    const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.planHash })).digest("hex");
+    // Keep old receipts stable. A newly selected repair contract is part of the exact proposal being replayed.
+    const contracts = new Map(options.repairContracts);
+    const repairContracts = contracts.size ? [...contracts].sort(([a],[b]) => a.localeCompare(b)) : undefined;
+    const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.planHash, repairContracts })).digest("hex");
+    // Only the Host's validated release relay owns the dedicated fix step. A caller's free-form operation key grants nothing.
+    if (options.verifyTeam && operationKey?.startsWith("release-") && tasks.some(t=>t.key==="fix")) contracts.set("fix","repair");
+    const verify = () => { options.verifyTeam?.(); for (const check of recheckAccess) check(); };
+    const accept = (proposal: TaskPlan) => this.acceptPlan(proposal, { run: true }, true, term ?? undefined, options.deferStart, verify, options.bindCreated, contracts);
     // Capture the real turn before model lookup awaits. New turns may repeat the same work intentionally.
     if (!operationKey && turn && this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 })[0]?.id !== turn.id) throw new HostError("conflict", "提案期间会话回合已变化，请在当前回合重新提案。");
     const previous = this.previousOperation(operationId, requestKey, sessionId, facts.task?.id ?? null, current.topic?.id ?? null);
-    if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.acceptPlan(previous, { run: true }, true, term ?? undefined, options.deferStart) : previous;
+    if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? accept(previous) : previous;
     if (current.task?.topicId !== facts.task?.topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
     this.checkOwnership(current.task ?? null, current.topic?.id ?? null, plane, tasks);
     if (current.task) this.f.topics.leadTopicTitle(current.task.id, input.topicTitle);
@@ -468,8 +480,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     }
     const plan: TaskPlan = { id: newId("plan"), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.planHash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
     // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
-    const verify = () => { options.verifyTeam?.(); for (const check of recheckAccess) check(); };
-    return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart, verify, options.bindCreated) : this.save(plan);
+    return facts.role === "lead" ? accept(plan) : this.save(plan);
   }
 
   private previousOperation(operationId: string | undefined, requestKey: string | undefined, sessionId: Id, taskId: Id | null, topicId: Id | null): TaskPlan | undefined {
@@ -491,7 +502,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     return trackSparseOperation(this.store, accept);
   }
 
-  private async acceptPlan(plan: TaskPlan, input: { tasks?: unknown; run?: unknown }, returnedToCaller: boolean, expectedTerm?: BotLeadTermRef, deferStart = false, verifyTeam?: () => void, bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void): Promise<TaskPlan> {
+  private async acceptPlan(plan: TaskPlan, input: { tasks?: unknown; run?: unknown }, returnedToCaller: boolean, expectedTerm?: BotLeadTermRef, deferStart = false, verifyTeam?: () => void, bindCreated?: (created: NonNullable<TaskPlan["created"]>) => void, contracts?: ProposalOptions["repairContracts"]): Promise<TaskPlan> {
     if (plan.state === "accepted") return plan;
     if (plan.state !== "open") throw new HostError("conflict", "this proposal was decided already");
     const run = input.run === true;
@@ -505,6 +516,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const workspaceId = typeof t.workspaceId === "string" && t.workspaceId ? this.requireLiveWorkspace(t.workspaceId).id : original.workspaceId;
       const description = t.description === undefined ? original.description : optionalText(t.description, "description", TASK_DESCRIPTION_MAX);
       const completionCriteria = t.completionCriteria === undefined ? original.completionCriteria : optionalText(t.completionCriteria, "completionCriteria", TASK_DESCRIPTION_MAX);
+      if (original.unityScope && orderCriteria(completionCriteria ?? "").join("\n") !== orderCriteria(original.completionCriteria ?? "").join("\n"))
+        throw new HostError("bad_request", "unityScope 按行号绑定完成标准，修改或调序后请主控重新派工并核对 visualSteps。");
       const firstMessage = t.firstMessage === undefined ? original.firstMessage : optionalText(t.firstMessage, "firstMessage", FIRST_MESSAGE_MAX);
       const profileId = typeof t.profileId === "string" && t.profileId ? this.requireProfile(t.profileId).id : original.profileId;
       // Another account picked: the proposed model and effort were that account's; the new one's defaults apply.
@@ -526,7 +539,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(original.practiceRefs ? { practiceRefs: original.practiceRefs } : {}), ...(original.capabilityBotIds ? { capabilityBotIds: original.capabilityBotIds } : {}), ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.executionRule ? { executionRule: original.executionRule } : {}), ...(original.requireOffline ? { requireOffline: true } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(original.practiceRefs ? { practiceRefs: original.practiceRefs } : {}), ...(original.capabilityBotIds ? { capabilityBotIds: original.capabilityBotIds } : {}), ...(original.unityScope ? { unityScope: original.unityScope } : {}), ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(requiredPaths ? { requiredPaths } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.executionRule ? { executionRule: original.executionRule } : {}), ...(original.requireOffline ? { requireOffline: true } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.topicPrerequisites(plan.topicId));
@@ -660,8 +673,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
         }, (created) => {
           if (t.executionPermission) setTaskExecutionPermission(this.store, created.id, t.executionPermission);
           const origin = manager?.originBrief?.workspaceId === created.workspaceId ? manager.originBrief : undefined;
-          const releaseFix = t.key === "fix" && plan.operationId?.startsWith("key:release-");
-          const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(t.title, origin, !!releaseFix);
+          const contract = contracts?.get(t.key);
+          const releaseFix = contract && t.key === "fix" && plan.operationId?.startsWith("key:release-");
+          const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(contract, origin);
           const runtimeChecks = plane?.sharedCheckout ? criteria.slice(2) : [];
           if (plane?.sharedCheckout && !t.lead && t.executionPermission === "read-only" && (t.completionCriteria || t.phase === "review")) {
             // Validate only new cards, after replaying any existing receipt. Never guess from words like "click".
@@ -671,16 +685,27 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
             runtimeChecks.push(...criteria.filter(sharedRunCriterion));
             if (!runtimeChecks.length && t.testScope === "dynamic-ui")
               throw new HostError("bad_request", "纯静态复核不需要 dynamic-ui。保留原实现卡的动态实测要求。若本卡也承担实测，请分列 [共享实测] 并确认测试入口。");
-          } else if (criteria.length && t.completionCriteria && !releaseFix) {
-            const lines = runtimeChecks.length ? t.completionCriteria.split(/\r?\n/) : [t.completionCriteria];
+          } else if (t.unityScope) {
+            // Freeze the original row numbers. A repair contract may already own the first rows.
+            const rows = orderCriteria(t.completionCriteria ?? "");
+            const offset = criteria.length;
+            criteria.push(...rows);
+            runtimeChecks.push(...rows.filter(sharedRunCriterion));
+            if (offset) t.unityScope = { ...t.unityScope, visualSteps: t.unityScope.visualSteps.map(index => index + offset) };
+          } else if (!t.lead && t.completionCriteria && !releaseFix && (criteria.length || plane?.sharedCheckout && sharedRunCriterion(t.completionCriteria))) {
+            // An explicit shared run keeps its runtime flag across all fragments, regardless of the task title.
+            const lines = plane?.sharedCheckout ? t.completionCriteria.split(/\r?\n/) : [t.completionCriteria];
             for (const line of lines) for (let start = 0; start < line.length; start += 900) {
               const condition = line.slice(start, start + 900).trim();
               if (!condition) continue;
               criteria.push(condition);
-              if (runtimeChecks.length && sharedRunCriterion(line)) runtimeChecks.push(condition);
+              if (plane?.sharedCheckout && sharedRunCriterion(line)) runtimeChecks.push(condition);
             }
           }
           if (plane?.sharedCheckout && !t.lead) unityRows(criteria, t.completionCriteria, runtimeChecks);
+          if (plane?.sharedCheckout && !t.lead && t.executionPermission === "workspace-write" &&
+              !t.unityScope && t.completionCriteria && sharedRunCriterion(t.completionCriteria))
+            throw new HostError("bad_request", "可写卡承担 [共享实测] 时，请主控填写 unityScope 的 mode、reason、visualSteps。");
           freezeBrief(this.store, created, origin, criteria, runtimeChecks);
           if (manager && !plane && !t.lead) bindPractices(this.store, created, t.practiceRefs);
           if (!plan.planePlanHash) saveAssignment(this.store, created.id, t.firstMessage || this.startInstruction(created));
@@ -738,7 +763,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
           const taskId = made.find((m) => m.key === t.key)!.task.id;
           const task = this.requireTask(taskId);
             const checklist = plane?.sharedCheckout && !t.lead
-              ? unityChecklist(task, t.completionCriteria, t.executionPermission === "read-only") : "";
+              ? unityChecklist(task, t.completionCriteria, t.executionPermission === "read-only", t.unityScope) : "";
           pending[taskId] = { taskId, planId: plan.id, managerTaskId: manager?.id ?? null, rootTaskId: managementRoot(id => this.store.getTask(id), taskId)?.id ?? null, dependsOn: t.dependsOn.map(taskIdFor), profileId: t.profileId, text: this.startInstruction(task) + checklist, ...(t.lead ? { localLead: true } : {}), ...(t.options ? { options: t.options } : {}) };
         }
         this.store.setKv(STARTS_KEY, JSON.stringify(pending));
@@ -840,7 +865,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
       const term = plan.fromTaskId ? this.currentTerm?.(plan.fromTaskId) : null;
       const target = term ? term.sessionId : plan.fromSessionId;
       if (!target) return;
-      this.f.collab.sendMail(null, { kind: "session", sessionId: target }, text);
+      this.f.collab.sendMail(null, { kind: "session", sessionId: target }, text,undefined,"dispatch");
       if (notify && plan.fromTaskId && (!term || (term.state === "active" && term.runState !== "paused"))) void this.f.sessions.inbox.put(target, text, undefined, `i-taskplan-${plan.id}-${createHash("sha256").update(text).digest("hex").slice(0, 20)}`, { purpose: "notification", rebaseOnContextUpgrade: true }).catch((error: unknown) => this.log(`task plan notification: ${String(error)}`));
     } catch {
       // The 主控's session is gone: the proposal still records the decision.
@@ -1299,6 +1324,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
     scope.checkWorkerCount(workers.length);
     for (const task of tasks) {
       if (task.workspaceId !== scope.workspaceId) throw new HostError("conflict", "此执行项目不在 Plane 已批准范围内，请在原单重新批准。");
+      if (task.unityScope) {
+        const { visualSteps } = task.unityScope;
+        const rows = orderCriteria(task.completionCriteria ?? "");
+        if (!sharedCheckout || task.lead || task.executionPermission !== "workspace-write" || !rows.some(sharedRunCriterion))
+          throw new HostError("bad_request", "unityScope 需要共享 Unity 可写卡和明确的 [共享实测] 条件。");
+        if (visualSteps.some(index => !sharedRunCriterion(rows[index - 1] ?? "")) || task.testScope === "dynamic-ui" && !visualSteps.length)
+          throw new HostError("bad_request", "visualSteps 请填写需要画面的 [共享实测] 行号，从 1 起，动态绑定须包含画面步骤。");
+      }
       if (task.lead) continue;
       // In the top lead's shared tree (2026-12-02) kind "project", which lead prompts send for "no checkout of its own",
       // means that tree, as it does under a topic lead.
@@ -1321,6 +1354,29 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "config" |
 
   private checkOwnership(manager: Task | null, topicId: Id | null, plane: WorkOrder | undefined, tasks: readonly PlannedTask[]): void {
     const allTasks = this.store.listTasks();
+    if (plane?.sharedCheckout) {
+      // The root freezes one runner. Read-only runtime checks require an existing PlayMode entry.
+      // Include accepted deliveries from other leads and batches, but never another approval version.
+      const modes = tasks.flatMap(task => {
+        if (task.lead || task.leadBotId) return [];
+        if (task.unityScope) return [task.unityScope.mode];
+        return task.executionPermission === "read-only" && sharedRunCriterion(task.completionCriteria ?? "") ? ["playmode" as const] : [];
+      });
+      if (modes.length) {
+        for (const child of taskManagement(allTasks, plane.rootTaskId, { includeCompletedArchives: true }).descendants) {
+          if (child.lead || !plane.hasMember(child.id)) continue;
+          const scope = taskOwnership(this.store, child.id)?.unityScope;
+          if (scope) modes.push(scope.mode);
+          else if (child.requiredChecks?.some(check => check.runtime) && taskExecutionPermission(this.store, child.id) === "read-only") modes.push("playmode");
+        }
+        if (modes.includes("editmode")) {
+          if (modes.includes("playmode") || approvedOrderTestScope(this.store, plane.jobId, plane.planHash).requiresPlayMode)
+            throw new HostError("conflict", "同一工单只能选择一种共享验收方式，不能混用 EditMode 和 PlayMode。只读卡可单独承担静态复核。");
+          if (modes.length > 1)
+            throw new HostError("conflict", "同一工单只能由一张执行卡提供独立 EditMode 测试文件，请在原卡合并实测项。");
+        }
+      }
+    }
     const rootTask = manager ? managementRoot(allTasks, manager.id) ?? manager : null;
     const rootId = rootTask?.id ?? null;
     const planeShared = !!plane?.sharedTree;
@@ -1491,16 +1547,19 @@ function unityRows(required: string[], criteria = "", runtimeChecks: readonly st
   return rows;
 }
 
-export function unityChecklist(task: Pick<Task, "requiredChecks">, criteria = "", readOnly = false) {
+export function unityChecklist(task: Pick<Task, "requiredChecks">, criteria = "", readOnly = false, scope?: PlannedTask["unityScope"]) {
   const rows = unityRows(task.requiredChecks?.map(c => c.criterion) ?? [], criteria, task.requiredChecks?.filter(c => c.runtime).map(c => c.criterion));
   if (!rows.length) return "";
   const list = rows.map((row, i) => (i + 1) + ". " + row).join("\n");
+  const decision = scope ? "主控已选 " + scope.mode + "，依据为" + scope.reason + "。需 videoStep 的行号为 " +
+    (scope.visualSteps.join("、") || "无") + "。按 task_get 的 requiredChecks 原样提交 requiredId 和 criterion，实测项填 unverified、deferTo=shared。" +
+    (scope.mode === "editmode" ? "先查 amo_guide({section:'unity-editmode'})，按需复用工具。" : "") : "";
   const action = readOnly
     ? "只提交本卡 requiredId 与原文对应的证据。" + (rows.some(sharedRunCriterion)
       ? "本卡 [共享实测] 填 unverified 和 deferTo=shared，同时填本卡树中已核实的 playModeFile、playModeMethod。缺入口用 decision_request 交主控，禁止用静态结论替代。"
       : "只核对静态证据，不添加卡外运行项或 PlayMode 参数。")
-    : "按入口批量读相关文件，定向补缺，优先复用夹具。提交前一次核对交付范围、差异、配套 .meta、playModeFile 和 playModeMethod。PlayMode 按最终 acceptanceChecks 顺序逐项输出真实 CHECK，静态项也计入 playModeCheckCount。";
-  return `\n\n派工检查清单（${rows.length} 项）。` + action +
+    : "按入口批量读相关文件，定向补缺，优先复用夹具。局部逻辑、界面和动画优先用独立 unityEditModeTest，只交授权的测试 .cs，程序集和 .meta 由 Host 生成。游戏启动、场景切换、跨系统实测或真实运行时生命周期用 PlayMode，核对配套 .meta、playModeFile、playModeMethod 和 playModeCheckCount。两种模式均按 acceptanceChecks 顺序逐项输出真实 CHECK，含静态项。界面交互保留本版画面。";
+  return `\n\n派工检查清单（${rows.length} 项）。` + decision + action +
     (list.length <= 3000 ? "\n" + list : "完整条目见本卡完成标准和 requiredChecks。");
 }
 

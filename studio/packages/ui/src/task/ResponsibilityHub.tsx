@@ -173,7 +173,7 @@ function OwnerChange({ directory, chain, id, reload }: { directory: LeadDirector
     <button className="btn-ghost small" type="button" onClick={() => setChange(true)}>更换负责机器人</button>
     <small>保留原入口和任务历史</small>
     {change && (appointment ? <ReplaceLeadDialog directory={directory} task={task} term={appointment.term} canReopen={appointment.canReopen} onClose={close}/> :
-      <HolderSwitchDialog link={directory.link} task={task} tasks={directory.tasks} bots={directory.bots} profiles={directory.profiles} running={node.status === "进行中"} onClose={close}/>)}
+      <HolderSwitchDialog link={directory.link} task={task} tasks={directory.tasks} bots={directory.bots} profiles={directory.profiles} running={node.activity === "running"} onClose={close}/>)}
   </div>;
 }
 

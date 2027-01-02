@@ -1021,15 +1021,41 @@ export function dispatchExecutionRule(store: Store, manager: Task, workspaceId: 
 
 /** A device or a scheduled job must not pick up an authorization later given
  * to an existing card on the desktop, including when opening a second session. */
-export function usesDesktopExecution(store: Store, task: Task): boolean {
+export function usesDesktopExecution(store: Store, task: Task, paired?: {
+  device: Id; grant: string;
+  initial: { device: Id; grant: string; taskId: Id; botId: Id; generation: number; sessionId: Id; mode: ExecutionMode;
+    scope: string; policy: string; withdrawn?: string };
+}): boolean {
   if (store.getKv("execution.wait:" + task.id) || executionGrant(store, task.id, !!task.lead)) return true;
   const own = readTaskExecutionRecord(store, task.id);
   if (own && own.mode !== "read-only") return true;
   if (task.lead && readTaskExecutionRecord(store, task.id)) return true;
   const holder = store.getKv(TASK_EXECUTOR_PREFIX + task.id)?.value;
-  if (holder && JSON.parse(holder).assignment?.mode === "project") return true;
-  return store.listSessions({ taskId: task.id }).some(s => !s.archivedAt && !s.holderRetired &&
-    (s.options.executionMode || task.lead && s.options.permission === "full-auto"));
+  if (!paired && holder && JSON.parse(holder).assignment?.mode === "project") return true;
+  const sessions = store.listSessions({ taskId: task.id }).filter(s => !s.archivedAt && !s.holderRetired);
+  if (paired) {
+    // Only the host's original, confirmed device assignment can carry its own unchanged Bot grant.
+    // A later desktop setting, even a temporary relaxation that has since been removed, invalidates it.
+    const first=paired.initial;
+    const s=sessions.find(row=>row.id===first.sessionId);
+    const executor=holder && JSON.parse(holder);
+    // assignedExecutor records "project" for an explicit Bot mode too. Check the original Bot setting,
+    // not only this compatibility field, before distinguishing it from desktop project-following access.
+    const row=store.db.prepare("SELECT data FROM studio_bots WHERE id=?").get(first.botId);
+    const bot=row && JSON.parse(String(row.data)) as BotInput;
+    if (!paired.device || !paired.grant || first.device!==paired.device || first.grant!==paired.grant ||
+        first.taskId!==task.id || !first.botId || task.holderBot?.id!==first.botId || task.holderGeneration!==first.generation ||
+        task.lead || task.managerTaskId || task.holderSwitch || task.archivedAt || task.remote ||
+        !s || s.kind!=="main" || s.parentId || s.startedBy || s.workspaceId!==task.workspaceId || s.writer!=="workbench" ||
+        !executor || executor.bot.id!==first.botId || executor.generation!==first.generation || executor.profileId!==s.profileId ||
+        !bot || bot.assignmentPolicy?.mode==="project" || bot.executionMode!==first.mode || botMode(store,first.botId)!==first.mode ||
+        executor.assignment?.workspaceId!==task.workspaceId || executor.assignment?.mode!=="project" ||
+        executor.options.executionMode!==first.mode || s.options.executionMode!==first.mode ||
+        !first.scope || first.scope!==relayExecutionStamp(store,task.id) || first.policy!==executionPolicyRevision(store) ||
+        first.withdrawn!==withdrawalVersion(store,task.id) || own || store.getKv(holdKey(task.id)) || store.getKv(changeKey(task.id)) ||
+        store.getKv(grantKey(task.id,true)) || store.getKv(grantKey(task.id,false))) return true;
+  }
+  return sessions.some(s => s.id!==paired?.initial.sessionId && (s.options.executionMode || task.lead && s.options.permission === "full-auto"));
 }
 
 export function pendingExecutionCommand(store: Store, sessionId: Id): boolean {

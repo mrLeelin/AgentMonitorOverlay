@@ -54,6 +54,24 @@ function issue(id: string, patch: Partial<DecisionRequest> = {}) {
   store.putDecision({ id, sessionId: session.id, taskId: worker.id, question: "需要哪种效果？", options: ["甲", "乙"], state: "open", answer: null, createdAt: now(), answeredAt: null, ...patch });
 }
 
+it("sends structured activity for a moving worker, a routed decision and a pending approval", () => {
+  const current = () => view("task",root.id)[0]!.nodes.find(n=>n.id===worker.id)!;
+  store.updateSession(session.id,{status:"running"});
+  expect(current()).toMatchObject({activity:"running",status:"进行中"});
+  store.updateSession(session.id,{status:"idle"});
+  issue("internal",{routedToTaskId:root.id});
+  expect(current()).toMatchObject({activity:"awaiting-manager",status:"等主控处理"});
+  pending();
+  expect(current()).toMatchObject({activity:"awaiting-person",status:"等你处理"});
+});
+
+it("keeps the actual request state alongside the display label in the original conversation", async () => {
+  const request = await host.bots.request(bot.id, {id:"layout-question",sourceSessionId:session.id,text:"如何展示失败状态？",destination:"new"});
+  const rows = () => host.bots.responsibilityInteractions("task",worker.id,session.id,new Set());
+  await vi.waitFor(()=>expect(rows()).toMatchObject([{id:request.id,requestState:"completed",status:"已回复"}]),{timeout:6000});
+  expect(host.bots.responsibilityInteractions("task",root.id,session.id,new Set())).toEqual([]);
+});
+
 it("addresses five concurrent approvals from two execution cards in the original chat, once each", async () => {
   const home = await host.bots.home(bot.id);
   const alternate = await host.bots.newChat(bot.id, { id: "other-inbox", text: "另一个讨论" });
@@ -283,10 +301,13 @@ it("refreshes private group delivery rows on a same-version change and drops the
   host.tasks.onPendingWorkSettled(t.id);
   await vi.waitFor(() => expect(rows()).toMatchObject([{ id: result.id, version: 1, state: "delivered" }]));
   expect(rows()[0]?.checking).toBeUndefined();
+  const delivered=()=>new ResponsibilitySnapshot(host).deliveredChats();
+  expect(delivered()).toEqual([{kind:"group",id:groupId,resultId:result.id,createdAt:result.createdAt}]);
   expect(pictures()).toHaveLength(3);
   expect(new ResponsibilitySnapshot(host).deliveries("bot", bot.id)).toEqual([]);
   setWorkspaceAllowedBots(store, ws.id, ["another"]);
   expect(rows()).toEqual([]);
+  expect(delivered()).toEqual([]);
   expect(pictures()).toEqual([]);
   expect(new ResponsibilitySnapshot(host).deliveries("task", t.id)).toHaveLength(1);
   expect(store.db.prepare("SELECT id FROM studio_bot_group_posts").all()).toEqual([]);
@@ -621,6 +642,16 @@ it("requires a fresh human confirmation of the same delivered version for a new 
   };
   host.canvases.setTaskOnCanvas(id, { onCanvas: true });
   const first = create("等待一");
+  const target=service.chatRevisionTarget(id,report.id);
+  if (target.team) throw Error("unexpected team task");
+  const recognize=()=>service.recognizeDelivery(id,report.id,target.revision);
+  expect(()=>service.recognizeDelivery(id,report.id,target.revision,()=>{throw Error("反馈未落盘");})).toThrow("反馈未落盘");
+  expect(service.results(id).at(-1)?.recognizedAt).toBeUndefined();
+  const feedback=recognize();
+  expect(feedback).toMatchObject({state:"delivered",recognizedAt:expect.any(String)});
+  expect(()=>recognize()).toThrow("交付版本已变化");
+  expect(view("task",id)[0]?.outcome).toMatchObject({status:"已认可",recognizedAt:feedback.recognizedAt});
+  expect(service.readResult(id,report.id).acceptedCurrent).toBe(false);
   const gate = service.rootReviewGate(id)!;
   expect(gate).toMatchObject({ resultId: report.id, supplement: true, dependentTasks: [{ taskId: first }] });
   expect(view("task", id)[0]?.outcome?.supplement).toBe(true);

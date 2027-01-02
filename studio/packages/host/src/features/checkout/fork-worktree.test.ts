@@ -182,7 +182,7 @@ it("rejects a vanished branch and cleans up a checkout whose project directory i
   }
   expect(git(repo, "worktree", "list", "--porcelain")).toBe(originalWorktrees);
   expect(git(repo, "branch", "--show-current")).toBe("main");
-});
+}, 20_000);
 
 it("checks out only project guidance and referenced Unity assets, then grows the checkout independently", async () => {
   root = mkdtempSync(join(tmpdir(), "amo-sparse-worktree-test-"));

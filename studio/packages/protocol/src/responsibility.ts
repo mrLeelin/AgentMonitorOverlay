@@ -24,6 +24,8 @@ export interface ResponsibilityNode {
   sessionId?: Id;
   column: TaskColumn;
   status: string;
+  /** Older snapshots have only the display label. Never recover state by parsing that label. */
+  activity?: "awaiting-person" | "awaiting-manager" | "running" | "issue";
   issue?: string;
   updatedAt: string;
   archived?: true;
@@ -48,7 +50,7 @@ export interface ResponsibilityChain {
   transfer?: { revision: string; targets: ResponsibilitySource[] };
   transfers?: { at: string; to: ResponsibilityEntry; reason: string; label?: string; avatar?: string | null }[];
   mode?: "auto" | "strict" | "delivery";
-  outcome?: { id: Id; status: string; summary: string; verification: string; pendingReview?: true; supplement?: true; issue?: string };
+  outcome?: { id: Id; status: string; summary: string; verification: string; recognizedAt?: string; pendingReview?: true; supplement?: true; issue?: string };
   replyPreview?: string;
   followUp?: { revision: string; sessionId: Id; reopen: boolean };
 }
@@ -60,6 +62,7 @@ export interface ResponsibilityInteraction {
   groupId?: Id;
   id: Id; createdAt: string; sender?: ResponsibilityBot; recipient: ResponsibilityBot;
   text: string; result?: string; status: string; parentId?: Id;
+  requestState?: import("./bots.js").BotRequest["status"];
   /** A real acceptance or registered worker, never the task hosting the bot conversation. */
   workId?: Id; conversation?: { taskId: Id; sessionId: Id };
 }
@@ -78,6 +81,8 @@ export interface ResponsibilityBadge {
 }
 /** Local display projection only. Opening any version still loads the original task workflow. */
 export interface DeliveryTimelineEntry {
+  chatRevision?: true;
+  recognizedAt?: string;
   hasImages?: true;
   botDelivery?: TaskResult["botDelivery"];
   id: Id;
@@ -131,6 +136,7 @@ export interface CollaborationDecisionTarget {
 export interface ResponsibilityRoutes {
   "GET /api/responsibility/bot/:id/inbox/:sessionId": { req: void; res: ResponsibilityInbox };
   "GET /api/responsibility/attention": { req: void; res: ResponsibilitySignal[] };
+  "GET /api/responsibility/delivered": { req: void; res: {kind:"bot"|"group";id:Id;sessionId?:Id;resultId:Id;createdAt:string}[] };
   "GET /api/responsibility/collaboration/:id/decision": { req: void; res: CollaborationDecisionTarget | null };
   "GET /api/responsibility/:kind/:id/badge": { req: void; res: ResponsibilityBadge };
   "GET /api/responsibility/:kind/:id/deliveries": { req: void; res: DeliveryTimelineEntry[] };

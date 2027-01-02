@@ -1,12 +1,17 @@
 import { expect, test } from "vitest";
 import { composeAnnotationRefs, composeRoleUpdate, withFileRefs } from "@amo-studio/protocol";
 import { historyText } from "./historyText.js";
-import { withMentionRefs, type MentionPick } from "../attach/mentions.js";
+import { bindMention, withMentionRefs, type MentionPick } from "../attach/mentions.js";
 
 test.each([true, false])("older messages preserve session IDs and quick commit push=%s", push => {
-  const picks = new Map<string, MentionPick>([["快速提交", { kind: "commit", push }], ["工作", { kind: "session", id: "s1", taskId: "task-a" }], ["工作2", { kind: "session", id: "s2", taskId: null }]]);
   const text = "@工作 @工作2 @快速提交";
-  expect(historyText(withMentionRefs(text, picks))).toEqual({ text, picks });
+  const picks = new Map<string, MentionPick>([["快速提交", bindMention({ kind: "commit", push }, text.indexOf("@快速提交"))], ["工作", { kind: "session", id: "s1", taskId: "task-a" }], ["工作2", { kind: "session", id: "s2", taskId: null }]]);
+  const recalled = historyText(withMentionRefs(text, picks))!;
+  expect(recalled.text).toBe(text);
+  expect(recalled.picks.get("工作")).toEqual(picks.get("工作"));
+  expect(recalled.picks.get("工作2")).toEqual(picks.get("工作2"));
+  expect(recalled.picks.get("快速提交")).toMatchObject({ kind: "commit", push, binding: { recalled: true } });
+  expect(withMentionRefs(recalled.text, recalled.picks)).not.toContain("git pull");
 });
 
 test("recalled routing mentions carry the original ID even with file references and role updates", () => {

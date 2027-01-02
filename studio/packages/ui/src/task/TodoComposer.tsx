@@ -77,7 +77,7 @@ export function useTodoComposer(link: HostLink, task: Task, profileId: string, b
     input.current?.focus();
     if (caret != null) input.current?.setSelectionRange(caret, caret);
   });
-  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: task.workspaceId }, text, setText, actions: mentions.actions, onComplete: focus });
+  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: task.workspaceId }, text, setText: mentions.change, actions: mentions.actions, onComplete: focus });
   if (!original || !draft) return null;
 
   const filed = splitFileRefItems(splitAnnotationRefs(original).text);
@@ -107,7 +107,7 @@ export function useTodoComposer(link: HostLink, task: Task, profileId: string, b
         {!!task.capabilityBots?.length && !!draft.bots?.length && <CapabilityChips refs={task.capabilityBots} bots={eligible} disabled={busy || joining || !!task.holderSwitch} onAdd={add => changeCapability({ add })} onRemove={remove => changeCapability({ remove })} />}
         <AttachmentInput ref={input} attach={attach} imageOffset={images.length} aria-label="补充指令"
           placeholder="补充指令（可选） · @ 提及，$ 选择技能，可粘贴图片"
-          value={text} onChange={setText} disabled={busy} dropBot={busy ? undefined : mentions.dropBot} {...targets.input}
+          value={text} onChange={mentions.change} mentionOffsets={mentions.offsets} disabled={busy} dropBot={busy ? undefined : mentions.dropBot} {...targets.input}
           mentions={mentions.names} mentionKinds={mentions.kinds} routingIds={mentions.routingIds}
           skills={slash.skills} onOpenSkill={slash.openSkill}
           onSelect={selection => { mentions.track(selection); slash.track(selection); }}

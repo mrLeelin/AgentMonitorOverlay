@@ -60,12 +60,14 @@ function ReviewRecord({ result, link, identity }: { result: TaskResult; link: Ho
   const [image, setImage] = useState<string>();
   const human = result.userReview;
   const reviewer = human ? undefined : result.reviewedByBot;
-  if (!human && !result.reviewedBy && !result.review && !result.manuallyCompletedAt) return null;
+  if (!human && !result.reviewedBy && !result.review && !result.manuallyCompletedAt && !result.recognizedAt) return null;
   const accepted = human ? human.state === "accepted" : result.state === "accepted";
   const discarded = result.botDelivery?.status === "discarded";
   const reviewerRole = human || result.reviewedBy === "user" ? "用户" : result.reviewedBy === "manager" || reviewer ? "直属主控" : undefined;
   const at = human?.reviewedAt;
   return <div className="root-review-record">
+    {result.recognizedAt && <div>聊天中已认可 · <time dateTime={result.recognizedAt}>{new Date(result.recognizedAt).toLocaleString("zh-CN")}</time></div>}
+    {result.chatRevision && <strong>聊天中提出的修改要求</strong>}
     {!human && result.reviewedBy === "automation" && <strong>Studio 自动核验通过</strong>}
     {reviewerRole && <div className="root-review-author">
       <strong>{discarded ? "放弃人" : accepted ? "确认人" : result.reopened ? "原审核人" : "退回人"} · {reviewerRole}</strong>
@@ -77,7 +79,7 @@ function ReviewRecord({ result, link, identity }: { result: TaskResult; link: Ho
     {!!result.reviewImages?.ids.length && <div className="root-review-images">
       {result.reviewImages.ids.map((id, index) => {
         const url = attachmentUrl(link, id);
-        return <button type="button" className="btn-ghost" key={id} onClick={() => setImage(url)}><img src={url} alt={`验收记录图片 ${index + 1}`} loading="lazy" /></button>;
+        return <button type="button" className="btn-ghost" key={id} onClick={() => setImage(url)}><img src={url} alt={`${result.chatRevision ? "修改要求" : "验收记录"}图片 ${index + 1}`} loading="lazy" /></button>;
       })}
     </div>}
     {image && <Lightbox src={image} onClose={() => setImage(undefined)} />}

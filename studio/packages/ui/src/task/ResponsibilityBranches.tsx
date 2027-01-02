@@ -50,9 +50,9 @@ export function ResponsibilityBranches({ tree, selected, select, mode }: BranchS
     const hasChildren = tree.children.has(row.id);
     const hidden = folded.has(row.id);
     const Icon = row.type === "group" ? Users : row.work?.nodes[0]?.lead ? GitFork : ListChecks;
-    const done = /已(完成|回复|验收|交付)/u.test(row.status ?? "");
-    const blocked = /待你|等你|需关注|失败|待补验|等待补验/u.test(row.status ?? "");
-    const Status = done ? CheckCircle2 : blocked ? CircleAlert : Clock3;
+    const state = row.request?.requestState;
+    const showClock = !row.request || !row.request.workId && (state === "queued" || state === "running" || state === "waiting");
+    const Status = row.tone === "done" ? CheckCircle2 : row.tone === "warn" ? CircleAlert : showClock ? Clock3 : null;
     return <li key={row.id} data-path={path.has(row.id)} data-open={hasChildren && !hidden}
       style={mode === "tree" ? { paddingLeft: level === 0 ? 0 : level <= 3 ? 17 : 5 } : undefined}>
       <div className="rc-branch-row" data-testid={row.work ? "responsibility-root" : "responsibility-" + row.type}
@@ -63,7 +63,7 @@ export function ResponsibilityBranches({ tree, selected, select, mode }: BranchS
         <button type="button" className="rc-branch-item" title={row.title} aria-current={selected === row.id} onClick={() => choose(row.id)}>
           {row.bot ? <BotAvatar botId={null} name={row.bot.name} avatar={row.bot.avatar} size={26}/> : <span className="rc-branch-icon"><Icon size={18}/></span>}
           <span className="rc-caption"><b>{row.title}</b><small>{kind(row)}</small>{row.request && <small title={row.request.text} className="rc-branch-question">{row.request.text}</small>}</span>
-          {row.status && <small className="rc-branch-status" data-tone={blocked ? "warn" : done ? "done" : "normal"}><Status size={12}/>{row.status}</small>}
+          {row.status && <small className="rc-branch-status" data-tone={row.tone ?? "normal"}>{Status && <Status size={12}/>}{row.status}</small>}
         </button>
       </div>
       {hasChildren && (!hidden || mode === "strip") && <ol>{visible(row.id, level + 1)}</ol>}

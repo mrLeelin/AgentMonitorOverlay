@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
+import { composeRoleUpdate, composeHandoffContext, withFileRefs } from "@amo-studio/protocol";
 import type { ModelProfile, Session, Task, Workspace } from "@amo-studio/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { amoToolsFor } from "../../mcp/tools.js";
@@ -45,7 +46,7 @@ const appoint = (operationId: string, topicTitle = "投币按钮 · 交付与验
 const status = (status: Session["status"]) => host.publish({ type: "session.upserted", session: store.updateSession(source.id, { status }) });
 
 function person(text: string) {
-  store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text, fromPerson: true, createdAt: new Date().toISOString() });
+  store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text, fromPerson: true, desktopInput:true, createdAt: new Date().toISOString() });
 }
 const upgradeTool = () => amoToolsFor(host, { sessionId: source.id }).find(candidate => candidate.name === "task_set_lead")!;
 const change = () => host.botLeads.projectTask(store.getTask(task.id)!).leadChange;
@@ -55,17 +56,37 @@ it("requires exact evidence in the latest delivered human message, never a previ
   person("升级主控");
   person("开 DeepSeek 子任务，你负责验收");
   for (const evidence of [undefined, "", "升级主控", summary]) expect((await tool.run({ summary, evidence })).isError).toBe(true);
-  for (const flags of [{ fromPerson: false }, { fromPerson: true, delivery: "waiting" as const }, { fromPerson: true, queueCancelled: true }, { fromPerson: true, relayFromSessionId: "other" }]) {
-    store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text: "你开一个主控吧", ...flags, createdAt: new Date().toISOString() });
+  for (const flags of [{ fromPerson: false }, { fromPerson:true,desktopInput:undefined }, { fromPerson: true, delivery: "waiting" as const }, { fromPerson: true, queueCancelled: true }, { fromPerson: true, relayFromSessionId: "other" }]) {
+    store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text: "你开一个主控吧", desktopInput:true, ...flags, createdAt: new Date().toISOString() });
     expect((await tool.run({ summary, evidence: "你开一个主控吧" })).isError).toBe(true);
   }
   expect(host.tasks.leadPromotion.status(task.id)).toBeNull();
 });
 
-it("requires a real decision when the model mistakes discussion or quoted text for permission", async () => {
+it("never accepts an injected role, handoff or file reference as the authorization",async()=>{
+  const evidence="你来统筹吧";
+  for (const body of [composeRoleUpdate("请看说明",[evidence]),composeHandoffContext("先读一下",evidence),withFileRefs("请看附件",[evidence])]) {
+    person(body);
+    expect((await upgradeTool().run({summary,evidence,confirm:false})).isError).toBe(true);
+    expect(change()).toBeUndefined();
+  }
+});
+
+it("expires a pending request when the original message changes outside the evidence",async()=>{
+  const evidence="你来统筹吧";
+  person(evidence);
+  await upgradeTool().run({summary,evidence,confirm:true});
+  const [item]=store.findItems(source.id,"user",{},{newest:true,limit:1});
+  if (item?.type!=="user") throw new Error("expected message");
+  store.replaceItem({...item,text:evidence+"，这句话只是举例。"});
+  expect(()=>host.botLeads.changeLocalLead(task.id,{id:change()!.id,action:"confirm"})).toThrow("新消息");
+  expect(store.getTask(task.id)?.lead).toBeFalsy();
+});
+
+it("requires a real decision when an older model call omits its decision, independent of wording", async () => {
   const tool = upgradeTool();
   for (const text of [
-    "不要升级主控", "为什么升级主控？", "能不能 你开一个主控吧", "你开一个主控吧，可以吗",
+    "你来统筹吧", "不要升级主控", "为什么升级主控？", "能不能 你开一个主控吧", "你开一个主控吧，可以吗",
     "例如：你开一个主控吧", "比如我说  什么什么 你开一个主控吧    这种。 应该也算。 你看看", "原话是「这次，你开一个主控吧」",
     "请解释这句话：\n你开一个主控吧", "> 你开一个主控吧", "如果有必要，你开一个主控吧", "先别 升级主控", "你开个主控吧，算了先别开",
     "另开一个主控吧", "在别的任务里，你开个主控吧", "你开一个主控面板", "你开个主控设置页面", "让小李当主控",
@@ -90,12 +111,12 @@ it("accepts model-identified requests independently of wording and allows cancel
   const tool = upgradeTool();
   status("running");
   for (const text of [
-    "请帮我把当前任务升级为主控！", "帮我把这个任务升级成主控", "升级主控，然后派发实测任务", "直接升级主控 开搞",
+    "前面的建议先别套用，现在你来当主控。", "不用再展开细节了。这件事由你带队。", "你来统筹吧", "请帮我把当前任务升级为主控！", "帮我把这个任务升级成主控", "升级主控，然后派发实测任务", "直接升级主控 开搞",
     "你开一个主控吧", "这块工作比较多，你开个主控吧", "这个问题你来当主控吧", "测试不通过，\n你开一个主控吧，检查是否正常，如果失败就重试。",
     "这件事你开个主控来处理吧", "你开一个主控帮我安排一下", "你开一个主控吧，另开子任务跑测试", "这轮的主控就交给你了，接着做。",
   ]) {
     person(text);
-    const result = await tool.run({ summary, evidence: text.includes("你开一个主控吧") ? "你开一个主控吧" : text });
+    const result = await tool.run({ summary, confirm:false, evidence: text.includes("你开一个主控吧") ? "你开一个主控吧" : text });
     expect(result.isError, text).toBeUndefined();
     expect(JSON.parse(result.content[0]!.text), text).toMatchObject({ taskId: task.id, state: "pending" });
     host.botLeads.changeLocalLead(task.id, { action: "cancel", id: change()!.id });
@@ -112,7 +133,7 @@ it("binds confirmation to its message and request, and ignores attempts to bypas
   await tool.run({ summary, evidence, confirm: true });
   const first = change()!;
   expect(first.state).toBe("confirming");
-  await tool.run({ summary: "替换摘要", evidence });
+  await tool.run({ summary: "替换摘要", confirm:false, evidence });
   expect(change()).toEqual(first);
   person("你来统筹整个项目");
   expect(() => host.botLeads.changeLocalLead(task.id, { id: first.id, action: "confirm" })).toThrow("新消息");
@@ -130,7 +151,7 @@ it("binds confirmation to its message and request, and ignores attempts to bypas
 it("does not promote from an authorization superseded while waiting", async () => {
   status("running");
   person("升级主控");
-  await upgradeTool().run({ summary, evidence: "升级主控" });
+  await upgradeTool().run({ summary, evidence: "升级主控", confirm:false });
   person("算了，先别开");
   status("idle");
   await host.botLeads.flush();
@@ -151,13 +172,13 @@ it("removes an unanswered confirmation when new input is delivered to the same s
 it.each(["升级主控", "这轮要跑三组 Unity 实测  你开一个主控吧，沿用原用例。"])("upgrades the original Codex conversation after its turn with Bots disabled: %s", async (text) => {
   const tool = amoToolsFor(host, { sessionId: source.id }).find((candidate) => candidate.name === "task_set_lead")!;
   const topicTitle = "投币按钮 · 交付与验证";
-  store.appendItem({ id: "promotion-command", sessionId: source.id, type: "user", text, fromPerson: true, createdAt: new Date().toISOString() });
+  store.appendItem({ id: "promotion-command", sessionId: source.id, type: "user", text, fromPerson: true, desktopInput:true, createdAt: new Date().toISOString() });
   store.setKv("bots.enabled", "0");
   status("running");
-  const result = await tool.run({ summary, topicTitle, evidence: text, taskId: "ignored-task-id" });
+  const result = await tool.run({ summary, topicTitle, confirm:false, evidence: text, taskId: "ignored-task-id" });
   expect(result.isError).toBeUndefined();
   expect(JSON.parse(result.content[0]!.text)).toMatchObject({ taskId: task.id, state: "pending" });
-  expect(await tool.run({ summary, topicTitle, evidence: text })).toEqual(result);
+  expect(await tool.run({ summary, topicTitle, confirm:false, evidence: text })).toEqual(result);
   await host.botLeads.flush();
   expect(host.botLeads.taskView(task.id).state).toBeNull();
   expect(host.tasks.leadPromotion.status(task.id)).toMatchObject({ sourceSessionId: source.id, state: "pending", topicTitle, summary });

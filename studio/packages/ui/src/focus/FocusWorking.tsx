@@ -295,7 +295,6 @@ export function PinnedEntry({
   onUnpin,
   badge,
   detail,
-  onDone,
   goTo,
 }: {
   link: HostLink;
@@ -314,14 +313,13 @@ export function PinnedEntry({
   badge?: ReactNode;
   /** It waits for an approval, an answer or a plan: dealt with right here. */
   detail: boolean;
-  onDone?: () => void;
   goTo: GoTo;
 }) {
   const dedupedBrief = brief && brief.trim() === title.trim() ? undefined : brief;
   return (
     <div className={detail ? "focus-entry open pinned" : "focus-entry pinned"} data-tone={rowWord(session, look, ring).tone} data-testid="focus-pinned">
       <Row session={session} title={title} leadRole={leadRole} managedToggle={managedToggle} avatar={avatar} line={dedupedBrief ? `${look.label} · ${dedupedBrief}` : look.label} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} badge={badge} goTo={goTo} />
-      {detail && <FocusDetail link={link} session={session} onOpen={() => goTo(session.id, session.taskId)} {...(onDone ? { onDone } : {})} />}
+      {detail && <FocusDetail link={link} session={session} onOpen={() => goTo(session.id, session.taskId)} />}
     </div>
   );
 }

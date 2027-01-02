@@ -42,9 +42,10 @@ export interface ReviewBoardRoutes {
   "POST /api/workspaces/:id/visual-return": { req: { taskId: string; resultId: string; revision: string; regionIds: string[]; preview?: string }; res: { text: string; returned: boolean; token: string; images: string[] } };
 }
 
+/** Geometric overlap in normalized image coordinates. Compatibility depends on the reviewer's full requirements. */
 export function regionCollision(a: RegionNote, b: RegionNote, images: ReviewImage[]) {
   const first = images.find(i => i.id === a.image), second = images.find(i => i.id === b.image);
-  if (!first || !second || a.id === b.id || (a.image === b.image && a.role === b.role && a.expected === b.expected && a.note === b.note)) return false;
+  if (!first || !second || a.id === b.id) return false;
   return a.x / first.width < (b.x + b.width) / second.width && b.x / second.width < (a.x + a.width) / first.width &&
     a.y / first.height < (b.y + b.height) / second.height && b.y / second.height < (a.y + a.height) / first.height;
 }

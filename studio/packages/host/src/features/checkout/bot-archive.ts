@@ -223,8 +223,10 @@ async function verifyContents(path: string, manifest: Manifest) {
 // independently of the source digest, so identical bytes have the same digest before and after review.
 const version = (snapshot: Manifest) => digest(JSON.stringify([snapshot.head, snapshot.digest, snapshot.entries]));
 
-export async function botTreeArchiveDigest(cwd: string, project: string, baseCommit: string): Promise<string> {
-  return version(await snapshot({ cwd, project, baseCommit }, "", ""));
+export async function botTreeArchiveDigest(cwd: string, project: string, baseCommit: string, expectedChanges?: string): Promise<string> {
+  const current = await snapshot({ cwd, project, baseCommit }, "", "");
+  if (expectedChanges && expectedChanges !== current.digest) throw new ArchiveChangedError();
+  return version(current);
 }
 
 export async function archiveBotTree(store: Store, cwd: string, rootId: string, resultId: string, project?: string, baseCommit?: string, expectedArchiveDigest?: string): Promise<void> {

@@ -1,4 +1,4 @@
-import type { MentionPick } from "../attach/mentions.js";
+import { boundMention, mentionPosition, type MentionBinding, type MentionPick } from "../attach/mentions.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { hasOutcomePins, savedOutcomeDraft } from "../bots/outcomeDraftPins.js";
 
@@ -8,7 +8,7 @@ import { hasOutcomePins, savedOutcomeDraft } from "../bots/outcomeDraftPins.js";
 const KEY = "amo.sessionDrafts";
 const MAX = 50;
 
-type Drafts = Record<string, { text: string; at: number; goal?: boolean; goalBudget?: string; routing?: [string, string][]; bots?: [string,string][]; refs?: [string, MentionPick][] }>;
+type Drafts = Record<string, { text: string; at: number; goal?: boolean; goalBudget?: string; routing?: [string, string][]; bots?: [string,string,MentionBinding?][]; refs?: [string, MentionPick][] }>;
 
 function readAll(): Drafts {
   const v = readStoredJson(KEY);
@@ -32,19 +32,21 @@ export function draftRoutingPicks(sessionId: string | null | undefined): Map<str
     for (const entry of draft.refs) {
       if (!Array.isArray(entry)) continue;
       const [name, ref] = entry;
-      if (typeof name !== "string" || !draft.text.includes(`@${name}`) || !ref || typeof ref !== "object" || !("id" in ref) || typeof ref.id !== "string") continue;
+      if (typeof name !== "string" || mentionPosition(draft.text, name) < 0 || !ref || typeof ref !== "object" || !("id" in ref) || typeof ref.id !== "string") continue;
       if (ref.kind === "topic" || ref.kind === "task" || (ref.kind === "project" && typeof ref.path === "string") ||
           (ref.kind === "session" && (ref.taskId === null || typeof ref.taskId === "string"))) picks.set(name, ref);
     }
   }
   if (draft && typeof draft.text === "string" && Array.isArray(draft.routing)) {
     for (const pair of draft.routing) {
-      if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && draft.text?.includes(`@${pair[0]}`)) picks.set(pair[0], { kind: "routing", id: pair[1] });
+      if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && mentionPosition(draft.text, pair[0]) >= 0) picks.set(pair[0], { kind: "routing", id: pair[1] });
     }
   }
   if (draft && typeof draft.text === "string" && Array.isArray(draft.bots)) {
     for (const pair of draft.bots) {
-      if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && draft.text.includes(`@${pair[0]}`)) picks.set(pair[0], { kind:"bot", id:pair[1] });
+      if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string") continue;
+      const pick: MentionPick = { kind:"bot", id:pair[1], binding:pair[2] };
+      if (boundMention(draft.text, pair[0], pick)) picks.set(pair[0], pick);
     }
   }
   return picks;
@@ -65,9 +67,10 @@ export function writeSessionDraft(sessionId: string | null | undefined, text: st
   if (!sessionId) return;
   try {
     const all = readAll();
-    const routing = picks ? [...picks].flatMap(([name, p]): [string, string][] => p.kind === "routing" && text.includes(`@${name}`) ? [[name, p.id]] : []) : [];
-    const bots = picks ? [...picks].flatMap(([name, p]): [string, string][] => p.kind === "bot" && text.includes(`@${name}`) ? [[name, p.id]] : []) : [];
-    const refs = sessionId.startsWith("todo-supplement:") && picks ? [...picks].filter(([name, p]) => p.kind !== "routing" && p.kind !== "bot" && p.kind !== "commit" && text.includes(`@${name}`)) : [];
+    const routing = picks ? [...picks].flatMap(([name, p]): [string, string][] => p.kind === "routing" && mentionPosition(text, name) >= 0 ? [[name, p.id]] : []) : [];
+    const bots = picks ? [...picks].flatMap(([name, p]): [string, string, MentionBinding][] =>
+      p.kind === "bot" && p.binding && !p.binding.recalled && boundMention(text, name, p) ? [[name, p.id, p.binding]] : []) : [];
+    const refs = sessionId.startsWith("todo-supplement:") && picks ? [...picks].filter(([name, p]) => p.kind !== "routing" && p.kind !== "bot" && p.kind !== "commit" && mentionPosition(text, name) >= 0) : [];
     if (text.trim() || goal) all[sessionId] = { text, at: now, ...(routing.length ? { routing } : {}), ...(bots.length ? { bots } : {}), ...(refs.length ? { refs } : {}), ...(goal ? { goal, goalBudget } : {}) };
     else if (sessionId in all) delete all[sessionId];
     else {

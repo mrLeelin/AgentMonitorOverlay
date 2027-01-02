@@ -128,7 +128,9 @@ it("keeps short interruptions actionable and gives long reports a working refere
   const source = store.appendItem({ id: "worker-long-report", sessionId: worker.id, type: "agent", streaming: false, markdown: body, createdAt: new Date().toISOString() });
   const notice = turnNotice(task, "completed", body, source.id);
   expect(notice).toContain(`task_read_reply({itemId:"${source.id}"})`);
-  expect(notice).not.toContain("末尾记录");
+  expect(notice).toContain("末尾记录");
+  expect(notice).not.toContain(body);
+  expect(notice.length).toBeLessThan(500);
   expect(turnNotice(task, "completed", body + "。仍有一项未验证。", source.id)).toContain("仍有一项未验证。");
   expect(service.orchestration.readReply(manager.id, source.id, body.length - 4).text).toBe("末尾记录");
 });
@@ -302,7 +304,8 @@ it("keeps long mail out of automatic and mailbox inputs and reopens it only for 
   await vi.waitFor(() => expect(store.getMail(mail.id)).toMatchObject({ state: "forwarded", receivedBy: manager.id }));
   const notice = store.findItems(manager.id, "user").find(i => i.type === "user" && i.text.includes(mail.id));
   expect(notice).toMatchObject({ text: expect.stringContaining("必须保留原版"), messagePurpose: "notification" });
-  expect(notice?.type === "user" && notice.text).not.toContain("请核对尾部");
+  expect(notice?.type === "user" && notice.text).toContain("请核对尾部");
+  expect(notice?.type === "user" && notice.text).not.toContain(text);
   expect(service.orchestration.readReply(manager.id, mail.id, text.length - 5).text).toBe("请核对尾部");
   expect(() => service.orchestration.readReply(worker.id, mail.id)).toThrow("协作留言");
   const other = await service.tasks.addSession(worker.taskId!, { profileId: "test" });
@@ -310,7 +313,8 @@ it("keeps long mail out of automatic and mailbox inputs and reopens it only for 
   expect(() => service.orchestration.readReply(worker.id, addressed.id)).toThrow("协作留言");
   const inbox = await tool(worker, "mailbox_read").run({});
   expect(inbox.content[0]?.text).toContain(addressed.id);
-  expect(inbox.content[0]?.text).not.toContain("请核对尾部");
+  expect(inbox.content[0]?.text).toContain("请核对尾部");
+  expect(inbox.content[0]?.text).not.toContain("日志".repeat(301));
   expect(() => service.orchestration.readReply(other.id, addressed.id)).toThrow("协作留言");
   expect(service.orchestration.readReply(worker.id, addressed.id, 0, 3)).toEqual({ text: "必须保", length: text.length, nextOffset: 3 });
   service.collab.sendMail(null, { kind: "session", sessionId: worker.id }, text);

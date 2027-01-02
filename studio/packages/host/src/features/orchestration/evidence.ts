@@ -148,6 +148,7 @@ function resultText(result: TaskResult, section: Section, checkIndex?: number): 
     worktrees: result.worktrees?.map((w) => ({ taskId: w.taskId, cwd: w.cwd, baseCommit: w.baseCommit, headCommit: w.headCommit, changedCount: w.changedPaths?.length ?? 0, workingTreeDirty: w.workingTreeDirty })),
     acceptanceChecks: (result.acceptanceChecks ?? []).map((c) => ({ criterion: c.criterion, status: c.status, ...(c.deferTo ? { deferTo: c.deferTo } : {}), ...(c.videoStep ? { videoStep: c.videoStep } : {}) })),
     ...(result.unityPlayModeTest ? { unityPlayModeTest: result.unityPlayModeTest } : {}),
+    ...(result.unityEditModeTest && { unityEditModeTest: result.unityEditModeTest }),
     ...(result.unityEditorMethod ? { unityEditorMethod: result.unityEditorMethod } : {}),
     ...(result.prerequisiteResultIds?.length ? { prerequisiteResultIds: result.prerequisiteResultIds } : {}),
     ...(result.contextBasis ? { contextBasis: result.contextBasis } : {}),

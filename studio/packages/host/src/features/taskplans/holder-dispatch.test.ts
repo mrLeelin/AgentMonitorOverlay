@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { assertDistinctLeadChain } from "../../core/bot-lead-access.js";
 import { CodexRuntime } from "../../host-runtimes.js";
@@ -145,8 +145,8 @@ it("lists candidates with why a Bot cannot hold the card and whose cards write t
 
 it("prefers current members of the original group without waking them or borrowing reviewers", async () => {
   const artist = service.bots.save({ ...bot, name:"武器美术", purpose:"近防炮射击表现" });
-  const userOnly = service.bots.save({ ...bot, name:"生图", purpose:"仅在本人点名时使用。禁止自动调用。" });
-  const other = service.bots.save({ ...bot, name:"后来加入" });
+  const userOnly = service.bots.save({ ...bot, name:"生图", purpose:"美术资源", preferences:{...DEFAULT_BOT_PREFERENCES,manualAssignmentOnly:true} });
+  const other = service.bots.save({ ...bot, name:"后来加入", purpose:"编写包含“禁止自动调用”的示例文档" });
   const group = service.bots.saveGroup({ name:"游戏", memberIds:[artist.id,userOnly.id] });
   rememberGroup(store,leadTask,group.id);
   expect(service.botLeads.holderCandidates(leadTask.id)[0]).toMatchObject({id:artist.id,preferred:true});
@@ -155,6 +155,7 @@ it("prefers current members of the original group without waking them or borrowi
   const choices = await service.botLeads.holderChoices(leadSession.id,{ query:"调整近防炮" });
   expect(choices.bots[0]).toMatchObject({botId:artist.id,preferred:true,matches:["近防炮"]});
   expect(choices.bots.find(b => b.botId===userOnly.id)).toMatchObject({canCollaborate:false,canHold:false});
+  expect(choices.bots.find(b => b.botId===other.id)).toMatchObject({canHold:true});
   await expect(dispatch({capabilityBotIds:[userOnly.id]})).rejects.toThrow("点名");
   service.bots.patchGroup(group.id,{memberIds:[other.id,userOnly.id]});
   expect(service.botLeads.holderCandidates(leadTask.id).some(b=>b.preferred)).toBe(false);

@@ -3,7 +3,7 @@ import { deliveryGaps, gapSummary } from "./DeliveryGaps.js";
 import type { Session, SharedContextView, Task, TaskResult, TaskWorkflow } from "@amo-studio/protocol";
 import { leadProgressRows, leadProgressSummary } from "./LeadProgress.js";
 import { deriveRootDelivery, describeContextMismatch, rootResultStatusBadge } from "./RootDeliveryReview.js";
-import { deliveryChildRows, rootAcceptanceBlockers, rootReviewGate, reviewableDelivery } from "./rootDeliveryReviewState.js";
+import { deliveryChildRows, optionalAdoption, rootAcceptanceBlockers, rootReviewGate, reviewableDelivery } from "./rootDeliveryReviewState.js";
 
 const now = "2026-12-08T12:00:00.000Z";
 const makeTask = (overrides: Partial<Task>): Task => ({
@@ -42,12 +42,30 @@ describe("root acceptance gates", () => {
     expect(rootResultStatusBadge(makeResult({ state: "manual", botDelivery: { ...base, status: "discarded" } }))).toEqual({ tone: "idle", text: "已放弃" });
     expect(rootResultStatusBadge(makeResult({ state: "accepted", reviewedBy: "user", botDelivery: { ...base, status: "adopted" } }))).toEqual({ tone: "accepted", text: "已采用" });
     expect(rootResultStatusBadge(makeResult({ state: "returned", botDelivery: { ...base, status: "pending" } })).text).toBe("已退回修改");
+    expect(rootResultStatusBadge(makeResult({ state: "returned", chatRevision:true, review:"把卡背改成蓝灰色" }))).toEqual({tone:"idle",text:"已提出修改"});
     expect(rootResultStatusBadge(makeResult({ state: "returned", reopened: true, botDelivery: { ...base, status: "adopted" } })).text).toBe("重开前的交付");
     expect(rootResultStatusBadge(makeResult({ state: "manual" })).text).toBe("用户手动完成");
   });
   const root = makeTask({ id: "root", title: "主控", lead: true });
   const child = makeTask({ id: "child", title: "执行", managerTaskId: root.id, column: "done" });
   const accepted = makeResult({ id: "child-v1", taskId: child.id, managerTaskId: root.id, state: "accepted", reviewedBy: "manager" });
+
+  it("keeps a delivered version complete before and after feedback, with local adoption separate", () => {
+    const done = { ...root, column: "done" as const };
+    const report = makeResult({ state:"delivered", botDelivery:{ status:"pending", fileCount:2, digest:"frozen" } });
+    for (const recognizedAt of [undefined, now]) {
+      const latest = { ...report, recognizedAt };
+      const delivery = makeDelivery(done, [done], [latest]);
+      expect(delivery.pendingReview).toBeNull();
+      expect(reviewableDelivery(delivery, latest.id)).toBeNull();
+      expect(optionalAdoption(delivery)).toBe(latest);
+      expect(rootResultStatusBadge(latest)).toEqual({ tone:"idle", text:recognizedAt ? "已认可" : "已交付" });
+    }
+    for (const newer of [makeResult({ id:"v2", state:"delivered" }), makeResult({ ...report, reopened:true }), makeResult({ ...report, withdrawn:true })]) {
+      expect(optionalAdoption(makeDelivery(done, [done], [report, newer]))).toBeNull();
+    }
+    expect(optionalAdoption(makeDelivery(root, [root], [report]))).toBeNull();
+  });
 
   it("surfaces an in-flight preview, the previous return and all current deliveries without declaring final acceptance", () => {
     const worker = makeTask({ id: "worker", managerTaskId: root.id, column: "doing" });

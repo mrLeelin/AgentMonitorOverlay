@@ -4,7 +4,7 @@ import { HostError, sessionMoving } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { contacts, transferContact, type ContactRecord } from "../../store/responsibility.js";
 import { isolatedOrderOwner, isOrderOwnedTask, orderContacts } from "../../store/work-order-identity.js";
-import { deliveryPictures, deliveryRows } from "../../store/task-results.js";
+import { deliveredVersion, deliveryPictures, deliveryRows } from "../../store/task-results.js";
 import { leadScopeIssue } from "../../core/bot-lead-access.js";
 import { botsEnabled } from "../botdata/data.js";
 import { leadDependents } from "../orchestration/filing.js";
@@ -27,11 +27,13 @@ function plain(entry: ResponsibilityEntry): ResponsibilityEntry {
 function status(task: Task, result?: TaskResult) {
   if (task.archivedAt) return "完成并归档";
   if (checkingDelivery(result)) return "核对交付中";
-  if (task.column === "done") return result?.state === "accepted" ? "已验收" : result?.state === "delivered" ? "已交付" : "已完成";
+  if (task.column === "done") return result?.state === "accepted" ? "已验收" : result?.state === "delivered" ? result.recognizedAt ? "已认可" : "已交付" : "已完成";
   if (task.column === "review") return task.managerTaskId ? "等直属主控验收" : result?.state === "submitted" ? "待确认交付" : "待查看";
-  if (result?.state === "returned" && !result.reopened && !result.withdrawn) return "已退回";
+  if (result?.state === "returned" && !result.reopened && !result.withdrawn) return result.chatRevision ? "已提出修改" : "已退回";
   return task.column === "todo" ? "待开始" : "等待进展";
 }
+
+const activityLabel = { "awaiting-person": "等你处理", "awaiting-manager": "等主控处理", running: "进行中", issue: "需关注" };
 
 /** One desktop snapshot. Resolve current scope anew for every decision, including changes since the card was shown. */
 export class ResponsibilitySnapshot {
@@ -193,10 +195,11 @@ export class ResponsibilitySnapshot {
           const turn = store.latestWorkTurn(main.id);
           if (turn?.state === "failed" || main.status === "error") issue = turn?.error?.slice(0, 280) || "本轮执行失败，请查看原会话。";
           else if (turn?.state === "interrupted" || main.status === "interrupted") issue = "工作已中断，请在原任务继续。";
-          else if (latest?.state === "returned" && !latest.reopened && !latest.withdrawn) issue = latest.review?.slice(0, 280);
+          else if (latest?.state === "returned" && !latest.chatRevision && !latest.reopened && !latest.withdrawn) issue = latest.review?.slice(0, 280);
         }
       }
       const internal = this.decisions.some(d => d.taskId === task.id && d.routedToTaskId);
+      const activity = count ? "awaiting-person" : internal ? "awaiting-manager" : moving ? "running" : issue ? "issue" : undefined;
       const executor = (actions.length ? all.find(s => s.id === requestSession(actions[0]!.request)) : undefined) ?? main;
       const node: ResponsibilityNode = {
         id: task.id, parentId, title: task.title || "未命名任务", project: this.projects.get(task.workspaceId)?.name ?? "原项目", lead: !!task.lead,
@@ -205,7 +208,7 @@ export class ResponsibilitySnapshot {
         ...(!badge && !i && !order && !broken && !blocked ? { requirement: task.originBrief?.goal || task.description || undefined } : {}),
         sessionId: originalSession ?? (actions.length ? requestSession(actions[0]!.request) : main?.id),
         column: task.column, updatedAt: main && main.updatedAt > task.updatedAt ? main.updatedAt : task.updatedAt, issue,
-        status: count ? "等你处理" : internal ? "等主控处理" : moving ? "进行中" : issue ? "需关注" :
+        activity, status: activity ? activityLabel[activity] :
           !latest && (task.column === "review" && (policy || task.managerTaskId) || policy && !task.lead && task.column === "doing" && main) ? "尚未提交交付" : status(task, latest),
         ...(task.archivedAt ? { archived: true } : {}), pending: count,
       };
@@ -221,8 +224,9 @@ export class ResponsibilitySnapshot {
       }
       if (!i && latest && !latest.withdrawn && !latest.reopened) {
         chain.outcome = { id: latest.id, summary: latest.summary, verification: latest.verification, status: status(task, latest),
+          ...(latest.recognizedAt && { recognizedAt:latest.recognizedAt }),
           ...(policy && task.column === "review" && latest.state === "submitted" && (!latest.autoFinish || latest.autoFinish.issue) ? { pendingReview: true, issue: latest.autoFinish?.issue } : {}),
-          ...(policy && task.column === "done" && latest.state === "delivered" && leadDependents(store, task).length ? { supplement: true } : {}) };
+          ...(policy && task.column === "done" && latest.state === "delivered" && !latest.botDelivery && leadDependents(store, task).length ? { supplement: true } : {}) };
       }
       // Active group coordinators and groups with a policy use GroupWork's preview, one-off confirmation and knowledge checks.
       const direct = scope !== "group" || this.host.config.featureOn("botGroupWork") && (
@@ -237,7 +241,8 @@ export class ResponsibilitySnapshot {
         const receiver = target ? mains.find(s => s.id === target) : !task.lead && !delivered && mains.length === 1 ? mains[0] : undefined;
         // A paused inbox keeps its original recipient. The inbox/runtime decide when a persisted message can run.
         if (receiver && (receiver.id === this.queuedSessionId || ["idle", "completed", "running"].includes(receiver.status) && !this.host.sessions.inbox.isPaused(receiver.id))) {
-          const reopen = task.column === "done" || task.column === "review";
+          // A private card parked in Review without a submitted version can still take a normal work input.
+          const reopen = task.column === "done" || task.column === "review" && (scope!=="bot" || !!latest);
           chain.followUp = { sessionId: receiver.id, reopen,
             revision: revision([path, receiver.id, receiver.runtime, receiver.profileId, receiver.runtimeRef, receiver.options, receiver.cwd, term?.termId, task.column, latest?.id, latest?.state]) };
         }
@@ -262,19 +267,43 @@ export class ResponsibilitySnapshot {
     }
   }
 
+  deliveredChats() {
+    const {store}=this.host;
+    const rows:{kind:"bot"|"group";id:Id;sessionId?:Id;resultId:Id;createdAt:string}[]=[];
+    for (const [taskId,record] of this.records) {
+      const entry=record.transfers?.at(-1)?.to ?? record.origin;
+      if (entry.kind!=="bot" && entry.kind!=="group") continue;
+      const task=this.forest.byId.get(taskId);
+      if (!task || task.column!=="done" || this.forest.roots.get(taskId)!==taskId || this.orders.has(taskId)) continue;
+      const current=deliveredVersion(store,taskId);
+      if (!current || current.workspaceId!==task.workspaceId) continue;
+      const contact=this.deliveryContact(task,entry.kind,entry.id);
+      if (!contact) continue;
+      rows.push({kind:entry.kind,id:entry.id,...(contact.kind==="bot" && {sessionId:contact.sessionId}),
+        resultId:current.resultId,createdAt:current.createdAt});
+    }
+    return rows;
+  }
+
+  private deliveryContact(task:Task,kind:string,id:Id) {
+    const project=this.projects.get(task.workspaceId);
+    if (task.archivedAt || task.managerTaskId || task.remote || !project || project.archivedAt ||
+        !this.host.tasks.deliveryMode(task) || isOrderOwnedTask(this.host.store,task.id)) return;
+    const route=this.resolve(task,undefined,kind,id);
+    return route && !route.broken && !route.contact.unavailable ? route.contact : undefined;
+  }
+
   deliveries(kind: string, id: Id): DeliveryTimelineEntry[] {
     if (kind === "order") return [];
     const { store } = this.host;
     const entries: DeliveryTimelineEntry[] = [];
     for (const { task, order } of this.candidates(kind, id)) {
-      if (order || task.managerTaskId || task.remote) continue;
-      const project = this.projects.get(task.workspaceId);
-      if (!project || project.archivedAt || !this.host.tasks.deliveryMode(task) || isOrderOwnedTask(store, task.id)) continue;
+      if (order) continue;
       const reports = deliveryRows(store, task.id);
       if (!reports.length) continue;
-      const route = this.resolve(task, order, kind, id);
-      if (!route || route.broken || route.contact.unavailable) continue;
-      const contact = route.contact;
+      const contact=this.deliveryContact(task,kind,id);
+      if (!contact) continue;
+      const project=this.projects.get(task.workspaceId)!;
       // A worker can navigate to its root through the chain, but its own transcript cannot host the root report.
       if (kind === "task" && task.id !== id && !same(contact, { kind, id })) continue;
       const contactSessionId = contact.kind === kind && contact.id === id && contact.kind !== "group" ? contact.sessionId : undefined;
@@ -292,7 +321,7 @@ export class ResponsibilitySnapshot {
           ...row, contactSessionId, title: task.title || "未命名任务", project: project.name,
           ...(botId ? { bot: { id: botId, name: botName || bot?.name || "原机器人", avatar: bot?.avatar } } : {}),
           ...(current && task.column === "review" && row.state === "submitted" && !row.checking ? { pendingReview: true } : {}),
-          ...(current && task.column === "done" && row.state === "delivered" && leadDependents(store, task).length ? { supplement: true } : {}),
+          ...(current && task.column === "done" && row.state === "delivered" && !row.botDelivery && leadDependents(store, task).length ? { supplement: true } : {}),
         });
       }
     }

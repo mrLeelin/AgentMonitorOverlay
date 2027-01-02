@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, StateSnapshot, Task, TaskAcceptanceCheck, TaskResultHeader, Topic, Workspace } from "@amo-studio/protocol";
 import { appointmentTargets, leadTargetLabel, operationKey } from "./LeadAppointment.js";
-import { readLeadResult } from "./LeadWorkflow.js";
+import { readLeadResult, resultLabel, workflowRowStatus } from "./LeadWorkflow.js";
 import { botProfiles, leadBotProfiles } from "./roster.js";
 import { canvasBridgeView, focusCanvasTarget } from "./lead-navigation.js";
 import { applyEvent } from "../host/useHostState.js";
@@ -15,6 +15,15 @@ const topic: Topic = { id: "topic", title: "移植", workspaceIds: ["project"], 
 const workspace: Workspace = { id: "project", name: "客户端", path: "E:/repo/client", createdAt: "" };
 
 describe("local Bot lead UI", () => {
+  it("distinguishes an in-chat request for changes from a manual return and actual execution",()=>{
+    const latestResult={id:"v1",state:"returned",chatRevision:true} as TaskResultHeader;
+    const row={latestResult,column:"doing",acceptedCurrent:false} as Parameters<typeof workflowRowStatus>[0];
+    expect(resultLabel(latestResult,false,false)).toBe("已提出修改");
+    expect(workflowRowStatus(row,true)).toEqual({label:"已提出修改",tone:"idle"});
+    expect(workflowRowStatus(row,false).label).toBe("已提出修改 · 待同步");
+    expect(resultLabel({...latestResult,chatRevision:undefined,reviewedBy:"user"},false,false)).toBe("已退回");
+  });
+
   it("shows active roots with project and current Bot name, and keys authorship by source IDs", () => {
     const root = task("root", { lead: true, botLead: appointed });
     expect(appointmentTargets([root, task("other", { lead: true, topicId: "other", botLead: appointed }), task("child", { lead: true, managerTaskId: root.id, botLead: appointed })], [topic])).toEqual([root]);

@@ -1,4 +1,5 @@
-import { TASK_PLAN_PHASES, TASK_TEST_SCOPES, type Id, type TaskPlanPhase, type TaskTestScope } from "@amo-studio/protocol";
+import { TASK_PLAN_PHASES, TASK_TEST_SCOPES, type Id, type OrderUnityScope, type TaskPlanPhase, type TaskTestScope } from "@amo-studio/protocol";
+import { z } from "zod";
 import type { Store } from "./store.js";
 import { HostError } from "../core/shared.js";
 
@@ -34,7 +35,14 @@ export function parseTestScope(value: unknown): TaskTestScope | undefined {
   return scope;
 }
 
+export const unityScopeInput = z.object({
+  mode: z.enum(["editmode", "playmode"]),
+  reason: z.string().trim().min(1).max(500),
+  visualSteps: z.array(z.number().int().min(1).max(100)).max(100).refine(steps => new Set(steps).size === steps.length),
+}).strict();
+
 export interface TaskOwnership {
+  unityScope?: OrderUnityScope;
   phase?: TaskPlanPhase;
   testScope?: TaskTestScope;
   ownedPaths?: string[];
@@ -52,16 +60,18 @@ export function taskOwnership(store: Store, taskId: Id | null): TaskOwnership | 
     const ownedPaths = Array.isArray(parsed.ownedPaths)
       ? parsed.ownedPaths.filter((item): item is string => typeof item === "string" && !!item)
       : undefined;
-    if (!phase && !testScope && !ownedPaths?.length) return undefined;
-    return { ...(phase ? { phase } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) };
+    const unityScope = parsed.unityScope === undefined ? undefined : unityScopeInput.parse(parsed.unityScope);
+    if (!phase && !testScope && !unityScope && !ownedPaths?.length) return undefined;
+    return { ...(unityScope ? { unityScope } : {}), ...(phase ? { phase } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) };
   } catch {
-    return undefined;
+    throw new HostError("conflict", "派工范围记录损坏，无法确认授权和验收要求。");
   }
 }
 
 export function setTaskOwnership(store: Store, taskId: Id, ownership: TaskOwnership): void {
-  if (!ownership.phase && !ownership.testScope && !ownership.ownedPaths?.length) return;
+  if (!ownership.unityScope && !ownership.phase && !ownership.testScope && !ownership.ownedPaths?.length) return;
   const value: TaskOwnership = {
+    ...(ownership.unityScope ? { unityScope: ownership.unityScope } : {}),
     ...(ownership.phase ? { phase: ownership.phase } : {}),
     ...(ownership.testScope ? { testScope: ownership.testScope } : {}),
     ...(ownership.ownedPaths?.length ? { ownedPaths: ownership.ownedPaths } : {}),

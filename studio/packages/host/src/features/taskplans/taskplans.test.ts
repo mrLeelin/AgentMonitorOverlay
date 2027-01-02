@@ -424,7 +424,9 @@ describe("task plans (拆任务提案)", () => {
   it("validates all parameters and scope before creating a topic, without migrating peer trees", async () => {
     store.updateTask(leadTask.id, { topicId: null, title: "审查" });
     const before = store.listTopics().length;
-    expect(() => service.topics.leadTopicTitle(leadTask.id)).toThrow(/topicTitle/);
+    expect(service.topics.leadTopicTitle(leadTask.id)).toBe("审查");
+    expect(service.topics.leadTopicTitle(leadTask.id,"Review")).toBe("Review");
+    expect(() => service.topics.leadTopicTitle(leadTask.id,"  ")).toThrow(/topicTitle/);
     await expect(service.taskPlans.propose(leadSession.id, { summary: "分工", topicTitle: "分支检查：交付风险报告", tasks: [{ title: "检查", project: "不存在" }] })).rejects.toThrow(/只有现任主控/);
     expect(store.listTopics()).toHaveLength(before);
     expect(store.listTaskPlans()).toHaveLength(0);
@@ -666,6 +668,67 @@ describe("task plans (拆任务提案)", () => {
     expect(members()).toHaveLength(1);
   });
 
+  function registerFixtureOrder(base: string, item = {}) {
+    const at = new Date().toISOString();
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
+      VALUES ('fixture-job', 'fixture-request', 'fixture', 'fixture', 'fixture', 'fixture', ?, '', ?, ?, 'v1', ?, 1)`).run(alpha.id, JSON.stringify(item), leadTask.id, at);
+    store.db.prepare(`INSERT INTO plane_bot_approvals
+      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('fixture-job', 'v1', 'approve', '{}', ?, ?, ?, '{}', ?)`).run(base, alpha.id, alpha.path, at);
+    registerPlaneSharedUnity(store, leadTask.id);
+  }
+
+  it.each(["editmode", "playmode"] as const)("keeps one shared runner per approval across batches and completed archives (%s)", async mode => {
+    const git = (...args: string[]) => execFileSync("git", ["-C", alpha.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();
+    git("init", "-q");
+    writeFileSync(join(alpha.path, "fixture.txt"), "base");
+    git("add", "fixture.txt");
+    git("commit", "-qm", "fixture");
+    registerFixtureOrder(git("rev-parse", "HEAD"), { leadSelectsRunner: true });
+    const card = { model: "GPT Sol", requiredPaths: ["fixture.txt"] };
+    const review = { ...card, title: "独立复核", key: "review", permission: "read-only", completionCriteria: "[静态复核] 确认资源" };
+    const runReview = { ...review, completionCriteria: "[共享实测] 使用现有入口" };
+    const run = (key: string, selected: "editmode" | "playmode") => ({ ...card, title: key, key, permission: "workspace-write", ownedPaths: [key + ".cs"],
+      completionCriteria: "核对资源\n[共享实测] 加载面板\n[共享实测] 点击按钮", unityScope: { mode: selected, visualSteps: [3], reason: "按本单入口验证" } });
+    const propose = (operationKey: string, ...tasks: unknown[]) => service.taskPlans.propose(leadSession.id, { summary: "共享验证", operationKey, tasks }, { deferStart: true });
+    const mixed = "不能混用 EditMode 和 PlayMode", duplicate = "一张执行卡提供独立 EditMode";
+    await expect(propose("mixed", run("A", "playmode"), run("B", "editmode"))).rejects.toThrow(mixed);
+    await expect(propose("duplicate", run("A", "editmode"), run("B", "editmode"))).rejects.toThrow(duplicate);
+    await expect(propose("review", runReview, run("B", "editmode"))).rejects.toThrow(mixed);
+    await expect(propose("wrong-step", { ...run("A", mode), unityScope: { mode, visualSteps: [1], reason: "核对" } })).rejects.toThrow("行号");
+    expect(store.listTaskPlans()).toHaveLength(0);
+    const first = run("A", mode);
+    const plan = await propose("first", first, review);
+    const owner = plan.created![0]!.taskId;
+    expect(taskOwnership(store, owner)?.unityScope).toEqual(first.unityScope);
+    expect(store.getTask(owner)?.requiredChecks).toEqual([
+      { id: owner + "/1", criterion: "核对资源" },
+      { id: owner + "/2", criterion: "[共享实测] 加载面板", runtime: true },
+      { id: owner + "/3", criterion: "[共享实测] 点击按钮", runtime: true },
+    ]);
+    expect((await propose("first", first, review)).created).toEqual(plan.created);
+    store.updateTask(owner, { column: "done", archivedAt: new Date().toISOString(), completionArchived: true });
+    await expect(propose("other", run("C", mode === "editmode" ? "playmode" : "editmode"))).rejects.toThrow(mixed);
+    if (mode === "editmode") {
+      await expect(propose("second", run("B", mode))).rejects.toThrow(duplicate);
+      await expect(propose("runtime-review", runReview)).rejects.toThrow(mixed);
+      expect((await propose("static-review", review)).created).toHaveLength(1);
+    } else {
+      expect((await propose("second", run("B", mode), run("C", mode), runReview)).created).toHaveLength(3);
+    }
+    expect(store.listTaskPlans()).toHaveLength(2);
+  }, 20000);
+
+  it("rejects a changed checklist before rebinding the original visual step numbers", async () => {
+    const session = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
+    const plan = await service.taskPlans.propose(session.id, { summary: "待确认分工", tasks: [{ key: "run", title: "检查" }] });
+    const rows = ["[共享实测] 开窗", "[共享实测] 关闭"];
+    store.putTaskPlan({ ...plan, tasks: [{ ...plan.tasks[0]!, completionCriteria: rows.join("\n"), unityScope: { mode: "editmode", reason: "使用离线入口", visualSteps: [2] } }] });
+    await expect(service.taskPlans.accept(plan.id, { tasks: [{ key: "run", completionCriteria: rows.reverse().join("\n") }] })).rejects.toThrow("核对 visualSteps");
+    expect(store.getTaskPlan(plan.id)?.state).toBe("open");
+  });
+
   it.each(["manifest", "gitignore", "nested"])("assigns a shared Unity fixture meta only to the exact writable owner (%s)", async source => {
     const repo = source === "nested" ? root : alpha.path;
     const prefix = source === "nested" ? "alpha/" : "";
@@ -681,15 +744,9 @@ describe("task plans (拆任务提案)", () => {
     if (source === "manifest") writeFileSync(join(repo, ".amo/acceptance.json"), JSON.stringify({ fixturePaths: [dir, ...other] }));
     git("add", ".gitignore", prefix + "Game", ...(source === "manifest" ? [".amo/acceptance.json"] : []));
     git("commit", "-qm", "fixture");
-    const base = git("rev-parse", "HEAD"), at = new Date().toISOString();
+    const base = git("rev-parse", "HEAD");
     expect(await unityFixturePlan(alpha.path, base, base)).toMatchObject({ fixturePaths: [prefix + dir, ...other], ownedPaths: [dir, meta, ...other] });
-    store.db.prepare(`INSERT INTO plane_bot_jobs
-      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
-      VALUES ('fixture-job', 'fixture-request', 'fixture', 'fixture', 'fixture', 'fixture', ?, '', '{}', ?, 'v1', ?, 1)`).run(alpha.id, leadTask.id, at);
-    store.db.prepare(`INSERT INTO plane_bot_approvals
-      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
-      VALUES ('fixture-job', 'v1', 'approve', '{}', ?, ?, ?, '{}', ?)`).run(base, alpha.id, alpha.path, at);
-    registerPlaneSharedUnity(store, leadTask.id);
+    registerFixtureOrder(base);
     const write = { model: "GPT Sol", permission: "workspace-write", requiredPaths: ["Game/Assets/Feature"] };
     if (source === "manifest") {
       const split = ["甲", "乙"].map(ch => "[共享实测]".padEnd(900, ch) + "确认").join("\n");
@@ -1688,6 +1745,8 @@ describe("dependencies (依赖统一)", () => {
     const childId = plan.created![0]!.taskId;
     // Per shared-task-context.md: never auto-guess/bind latest, but explicitly warn the lead.
     expect(service.sharedContext.binding(childId)).toBeNull();
+    const receipt=store.listMail({sessionId:leadSession.id}).find(m=>m.text.includes(childId));
+    expect(receipt?.origin).toBe("dispatch");
     const notices = store.listMail({ sessionId: leadSession.id }).map((m) => m.text).join("\n");
     expect(notices).toContain(`共同需求 v${published.currentVersion}（${published.id}）`);
     expect(notices).toContain("context_apply");

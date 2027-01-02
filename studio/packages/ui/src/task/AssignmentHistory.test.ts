@@ -29,3 +29,11 @@ it("preserves plain legacy text and never infers a missing effort or treats a wi
   for (const change of [{ withdrawn: true }, { reopened: true }] as const)
     expect(render(next, { ...workflow, results: [{ ...first, ...change }, next] })).not.toContain("补充验证");
 });
+
+it("keeps amendments from chat separate from review decisions", () => {
+  const html=render(next,{...workflow,results:[{...first,chatRevision:true},next]});
+  expect(html).toContain("上次聊天中的修改要求");
+  expect(html).toContain("补充验证");
+  expect(html).not.toContain("退回");
+  expect(render(next,workflow)).toContain("上次退回意见");
+});

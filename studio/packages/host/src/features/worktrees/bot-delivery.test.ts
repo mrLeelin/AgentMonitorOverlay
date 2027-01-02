@@ -36,8 +36,9 @@ async function repair(lead = false) {
   const bot = host.bots.save({name:"项目助理", purpose:"维护", workspaceId:project.id, enabled:true,profileId:"test",memory:""});
   const chat = await host.bots.home(bot.id);
   const draft = {sessionId:chat.id,operationId:"one",text:lead ? "请带队实现新的库存排序" : "请实现新的库存排序"};
-  const work = host.bots.work, plan = work.homePreview(bot.id, draft);
-  const receipt = await work.dispatchHome(bot.id, {...draft, action:lead ? "lead" : "execute", confirm:true, revision:plan.revision}, (input, record) => host.transaction(() => {
+  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(JSON.stringify({action:"assign",kind:lead?"lead":"execute",changesAllowed:true}));
+  const work=host.bots.work,plan=await work.resolveHome(bot.id,draft);
+  const receipt = await work.dispatchHome(bot.id, {...draft, conversationId:plan.conversationId, action:lead ? "lead" : "execute", confirm:true, revision:plan.revision}, (input, record) => host.transaction(() => {
     const value = host.botLeads.appoint(input);
     record(value);
     return value;
@@ -47,7 +48,7 @@ async function repair(lead = false) {
   const session = store.listSessions({taskId:task.id})[0]!;
   const cwd = session.cwd!;
   expect(cwd).toBeTruthy();
-  expect(host.tasks.deliveryMode(task)?.mode).toBe("strict");
+  expect(host.tasks.deliveryMode(task)?.mode).toBe("auto");
   expect(botTreeDecision(store,cwd,task.id)?.rootId).toBe(task.id);
   await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"), { timeout: 6000 });
   const checks: TaskAcceptanceCheck[] = task.requiredChecks?.map(row => ({requiredId:row.id,criterion:row.criterion,status:"verified" as const,detail:"已验证"})) ??
@@ -57,19 +58,32 @@ async function repair(lead = false) {
     (card, author) => host.taskPlans.worktrees.prepareDelivery(card,author),"manual");
   const decide = (id:string, action:"adopt"|"discard"="adopt") => flow.decideBotDelivery(task.id,id,action,"采用",undefined,[],[]);
   writeFileSync(join(cwd,"item.txt"),"new");
-  return {store,host,task,bot,root,cwd,git,head,flow,submit,decide};
+  const filed = async (id:string) => {
+    const current = () => flow.results(task.id).at(-1)!;
+    await vi.waitFor(() => expect(current(),current().autoFinish?.issue).toMatchObject({id,state:"delivered",botDelivery:{status:"pending"}}), { timeout: 8000 });
+    expect(store.getTask(task.id)?.column).toBe("done");
+    expect(current().userReview).toBeUndefined();
+    expect(current().reviewedBy).toBeUndefined();
+    expect(current().recognizedAt).toBeUndefined();
+    expect(flow.readResult(task.id,id).acceptedCurrent).toBe(false);
+    expect(flow.rootReviewGate(task.id)).toEqual({resultId:id,blockers:[]});
+    expect(botTreeDecision(store,cwd)?.finishedAt).toBeUndefined();
+    expect(new ResponsibilitySnapshot(host).badge("task",task.id).reviewCount).toBe(0);
+  };
+  return {store,host,task,bot,root,cwd,git,head,flow,submit,decide,filed};
 }
 
 it("pins the bot's version, adopts it once, preserves unrelated staged changes and archives the ignored package", async () => {
-  const {store,host,task,bot,root,cwd,git,head,flow,submit,decide} = await repair();
+  const {store,host,task,bot,root,cwd,git,head,flow,submit,decide,filed} = await repair();
   mkdirSync(join(cwd,"release"));
   writeFileSync(join(cwd,"release","game.html"),"play");
   writeFileSync(join(cwd,"extra.txt"),"new file");
   const report = await submit();
   expect(report.botDelivery).toMatchObject({status:"pending",fileCount:2});
-  expect(report.autoFinish).toBeUndefined();
-  expect(() => flow.setDeliveryMode(task.id,"auto",report.id)).toThrow();
+  expect(report.autoFinish).toBeDefined();
+  await filed(report.id);
   await expect(flow.reviewByUserAsync(task.id,report.id,true,"普通验收")).rejects.toThrow("采用");
+  await expect(flow.reviewByUserAsync(task.id,report.id,false,"普通退回")).rejects.toThrow("已经处理");
   expect(readFileSync(join(root,"item.txt"),"utf8")).toBe("base");
   writeFileSync(join(root,"other.txt"),"parallel");
   git("add","other.txt");
@@ -104,18 +118,31 @@ it("pins the bot's version, adopts it once, preserves unrelated staged changes a
   expect(links.found[old]).toEqual(links.found["release/game.html"]);
 }, 30000);
 
-it("a writable bot lead delivers from its own shared tree through the same personal decision", async () => {
-  const {task,root,submit,decide} = await repair(true);
+it("files a bot lead's work while later dependency approval still requires explicit adoption", async () => {
+  const {host,flow,task,root,submit,decide,filed} = await repair(true);
   expect(task.lead).toBeTruthy();
   const pending = await submit();
   expect(pending.botDelivery?.status).toBe("pending");
-  expect((await decide(pending.id)).botDelivery?.status).toBe("adopted");
+  await filed(pending.id);
+  const {workspaceId,topicId}=task;
+  const sibling = host.tasks.createTaskRecord({ workspaceId, topicId, title:"后续工作", lead:true, leadMode:"local", column:"doing" });
+  const target = host.tasks.createTaskRecord({ workspaceId, topicId, title:"等待前置", managerTaskId:sibling.id });
+  for (const id of [task.id,target.id]) host.canvases.setTaskOnCanvas(id,{onCanvas:true});
+  host.canvases.canvasAddDependency(task.id,target.id);
+  const gate=flow.rootReviewGate(task.id)!;
+  expect(gate.dependentTasks).toEqual([{taskId:target.id,title:target.title}]);
+  expect(gate.supplement).toBeUndefined();
+  await expect(flow.confirmDelivered(task.id,pending.id,"普通补验",[target.id],[])).rejects.toThrow();
+  await expect(decide(pending.id)).rejects.toThrow("依赖");
+  expect(readFileSync(join(root,"item.txt"),"utf8")).toBe("base");
+  expect((await flow.decideBotDelivery(task.id,pending.id,"adopt","采用",undefined,[],[target.id])).botDelivery?.status).toBe("adopted");
   expect(readFileSync(join(root,"item.txt"),"utf8")).toBe("new");
 },30000);
 
 it("leaves an edited original alone, allows a return and rejects stale adoption", async () => {
-  const {store,task,root,cwd,host,submit,decide} = await repair();
+  const {store,task,root,cwd,host,submit,decide,filed} = await repair();
   const report = await submit();
+  await filed(report.id);
   writeFileSync(join(root,"item.txt"),"mine");
   vi.spyOn(host.sessions.inbox,"put").mockResolvedValue({delivered:true,waiting:0});
   const returned = await decide(report.id);
@@ -126,6 +153,7 @@ it("leaves an edited original alone, allows a return and rejects stale adoption"
   expect(store.getTask(task.id)?.column).toBe("doing");
   expect(botTreeDecision(store,cwd)?.finishedAt).toBeUndefined();
   const newer = await submit();
+  await filed(newer.id);
   await expect(decide(report.id)).rejects.toThrow();
   const discarded = await decide(newer.id,"discard");
   expect(discarded.botDelivery?.status).toBe("discarded");
@@ -135,13 +163,62 @@ it("leaves an edited original alone, allows a return and rejects stale adoption"
   expect(botTreeDecision(store,cwd)?.canRemove).toBe(true);
 },30000);
 
+it("respects explicit personal review and rechecks the same submission before switching to auto", async () => {
+  const {task,flow,submit,filed} = await repair();
+  flow.setDeliveryMode(task.id,"strict");
+  const pending = await submit();
+  expect(pending.autoFinish).toBeUndefined();
+  expect(() => flow.setDeliveryMode(task.id,"delivery",pending.id)).toThrow();
+  expect(() => flow.setDeliveryMode(task.id,"auto","old")).toThrow("已变化");
+  flow.setDeliveryMode(task.id,"auto",pending.id);
+  await filed(pending.id);
+},30000);
+
+it("keeps chat recognition separate from adoption and rolls back if a chat revision supersedes the write", async () => {
+  const {store,host,task,root,cwd,flow,submit,decide,filed} = await repair();
+  const report = await submit();
+  await filed(report.id);
+  const revision = () => {
+    const target = flow.chatRevisionTarget(task.id,report.id);
+    if (target.team) throw new Error("unexpected external target");
+    return target.revision;
+  };
+  const before = revision();
+  const recognized = flow.recognizeDelivery(task.id,report.id,before);
+  expect(recognized).toMatchObject({state:"delivered",recognizedAt:expect.any(String),botDelivery:{status:"pending"}});
+  expect(recognized.userReview).toBeUndefined();
+  const original = () => readFileSync(join(root,"item.txt"),"utf8");
+  expect(original()).toBe("base");
+  expect(() => flow.requestChatRevision(task.id,report.id,before,"过期请求",[],{})).toThrow("变化");
+  const current = revision();
+  vi.spyOn(host.sessions.inbox,"put").mockResolvedValue({delivered:true,waiting:0});
+  const preview = flow.assertDependentPreview.bind(flow);
+  // Simulate a revision at the last guard, once the local writes are visible but before the acceptance commits.
+  let raced = false;
+  vi.spyOn(flow,"assertDependentPreview").mockImplementation((id,ids) => {
+    preview(id,ids);
+    if (!raced && original()==="new") {
+      flow.requestChatRevision(task.id,report.id,current,"还需调整库存顺序",[],{});
+      raced = true;
+    }
+  });
+  await expect(decide(report.id)).rejects.toThrow();
+  expect(raced).toBe(true);
+  expect(original()).toBe("base");
+  expect(flow.results(task.id).at(-1)).toMatchObject({chatRevision:true,botDelivery:{status:"pending"}});
+  expect(store.getTask(task.id)?.column).toBe("doing");
+  expect(botTreeDecision(store,cwd)?.finishedAt).toBeUndefined();
+},30000);
+
 it("refuses changed ignored builds even if Git reports the same code", async () => {
-  const {store,root,cwd,submit,decide} = await repair();
+  const {store,root,cwd,task,flow,submit,decide} = await repair();
   mkdirSync(join(cwd,"release"));
   const pkg = join(cwd,"release","game.html");
   writeFileSync(pkg,"build 1");
   const pending = await submit();
   writeFileSync(pkg,"build 2");
+  await vi.waitFor(() => expect(flow.results(task.id).at(-1)?.autoFinish?.issue).toMatch(/变化/),{timeout:8000});
+  expect(store.getTask(task.id)?.column).toBe("review");
   await expect(decide(pending.id)).rejects.toThrow();
   expect(botTreeDecision(store,cwd)?.finishedAt).toBeUndefined();
   expect(readFileSync(join(root,"item.txt"),"utf8")).toBe("base");
