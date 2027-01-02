@@ -8,6 +8,7 @@ import { HostError } from "../../core/shared.js";
 import { git } from "../repository/git.js";
 import { withinReviewPath } from "../repository/review-repository.js";
 import { checkedRoot, safeText, visibleProjectPath } from "./group-files.js";
+import { commitNeedsReview } from "./commit-content.js";
 
 type Selection = {mode:"staged"|"files";files?:number[];message:string};
 type Fact = {id:number;path:string;staged:string;unstaged:string;selectable:boolean;summary?:string};
@@ -100,7 +101,7 @@ async function workingFile(cwd:string,name:string) {
     if (after.dev!==info.dev || after.ino!==info.ino || after.nlink!==1 || after.size!==info.size || relative(file,await realpath(file))) throw changed();
     const bytes=await handle.readFile();
     if (bytes.length!==info.size) throw changed();
-    const requiresReview=!safeText(bytes.toString("utf8").replaceAll("\0",""));
+    const requiresReview=commitNeedsReview(bytes.toString("utf8"));
     return {hash:digest(bytes),size:bytes.length,requiresReview};
   } finally { await handle.close(); }
 }
@@ -156,7 +157,7 @@ async function snapshot(cwd:string,check:()=>void,limited:boolean) {
     let requiresReview=!!data && data.requiresReview;
     if (staged && staged!=="D") {
       const blob=await run("cat-file","blob",fields[7]!);
-      if (!safeText(blob.replaceAll("\0",""))) requiresReview=true;
+      if (commitNeedsReview(blob)) requiresReview=true;
     }
     if (requiresReview && limited) { skip("内容检查未通过，受限权限不可选",path);continue; }
     hashes.push(data?.hash??"");
