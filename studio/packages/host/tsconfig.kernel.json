@@ -10,6 +10,7 @@
     "src/mcp/instructions.ts",
     "src/mcp/names.ts",
     "src/mcp/tool-contract.ts",
+    "src/mcp/tool-inventory.ts",
     "src/terminal/launcher.ts"
   ],
   "exclude": ["src/**/*.test.ts", "src/**/*.test-support.ts"],

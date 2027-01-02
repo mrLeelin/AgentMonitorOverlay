@@ -101,10 +101,15 @@ it("keeps identical words in chat until the recipient requests a tool, deduplica
   const {version}=await context();
   expect(pending()).toBeNull();
   const [first,retry]=await Promise.all([action(version,read),action(version,read)]);
+  expect(first.operationId).toMatch(/^chat-/);
+  expect(retry).toMatchObject({operationId:first.operationId,version});
   expect(first.detail).toContain("竖屏");
   expect(retry).toMatchObject({repeated:true,detail:first.detail});
   expect(pending()).toBeNull();
-  expect(await action(version,edit)).toMatchObject({status:"waiting"});
+  const submitted=await action(version,edit);
+  expect(submitted).toMatchObject({status:"waiting",version});
+  expect(submitted.operationId).not.toBe(first.operationId);
+  expect((await context()).operation).toEqual({operationId:submitted.operationId,phase:"waiting"});
   const approval=pending()!;
   expect(approval.preview.inlineOperation).toBe("edit");
   expect(await action(version,edit)).toMatchObject({status:"waiting"});
@@ -114,7 +119,8 @@ it("keeps identical words in chat until the recipient requests a tool, deduplica
   expect(readFileSync(path(),"utf8")).toBe("竖屏");
   await confirm(approval);
   expect(readFileSync(path(),"utf8")).toBe("宽屏");
-  expect(await action(version,edit)).toMatchObject({repeated:true});
+  expect(await action(version,edit)).toMatchObject({repeated:true,operationId:submitted.operationId});
+  expect((await context()).operation).toEqual({operationId:submitted.operationId,phase:"recorded"});
   await action(version,other,/变化|其他要求/);
   expect(store.findItems(chat.id,"notice").filter(i=>i.type==="notice" && i.botSourceItemId==="user-first")).toHaveLength(2);
 });
@@ -127,6 +133,7 @@ it.each(["cancel","replace","next","revoke","retire"] as const)("invalidates an 
   expect(work().pendingApproval(bot.id,"some-other-chat")).toBeNull();
   if (reason==="cancel") {
     work().cancelResolution(bot.id,approval.requestId);
+    expect((await context()).operation.phase).toBe("cancelled");
     await action(version,edit,/取消/);
   } else if (reason==="replace") store.replaceItem({...user,text:"不要改。"});
   else if (reason==="next") deliver("second","不用改了。");

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { readSkillCatalog, scanSkillSource, skillMetadata } from "./skill-catalog.js";
+import { readSkillCatalog, scanSkillSource, skillMetadata, skillConflicts } from "./skill-catalog.js";
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "amo-studio-test-skill-catalog-")); });
@@ -28,6 +28,16 @@ describe("skill catalog metadata", () => {
 });
 
 describe("local skill discovery", () => {
+  it("deduplicates aliases across roots and treats unread copies as unknown", async () => {
+    const dir=join(root,".agents","skills","local-skill");
+    skill(dir);
+    mkdirSync(join(root,".codex","skills"),{recursive:true});
+    symlinkSync(dir,join(root,".codex","skills","alias"),process.platform==="win32"?"junction":"dir");
+    expect(skillConflicts([await readSkillCatalog({home:root,env:{}})])).toEqual([]);
+    skill(join(root,".claude","skills","local-skill"),"x".repeat(256*1024+1));
+    expect(skillConflicts([await readSkillCatalog({home:root,env:{}})])).toMatchObject([{name:"local-skill",copies:2,comparison:"unknown"}]);
+  });
+
   it("separates user sources, system skills and plugin caches, honoring explicit tool homes", async () => {
     const shared = skill(join(root, ".agents", "skills", "release"));
     const codexHome = join(root, "custom-codex");

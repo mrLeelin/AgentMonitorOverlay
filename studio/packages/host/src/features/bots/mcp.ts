@@ -12,6 +12,7 @@ import { memoryTools } from "./memory-tools.js";
 import { proposalSchema } from "./release-plan.js";
 import { botChatSkill } from "../../core/bot-chat-skill.js";
 import { workSearchKey } from "./work.js";
+import { ResponsibilitySnapshot } from "../responsibility/service.js";
 import { experienceMatches, projectExperiences, retainedSource } from "../botdata/experience.js";
 
 // Bot chats never receive the general duty tools, which also manage commands and other people's items.
@@ -72,7 +73,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run:args=>writeAsync(caller,c=>service.bots.work.chatContext(c.sessionId,args.lookup,args.version,args.gitProject)),
   },{
     name:"bot_chat_action",title:"在当前聊天办理",readOnly:false,autoApprove:true,
-    description:"本人私聊中按本轮原话办理一次项目操作、查看交付、续办或新建工作。传 bot_chat_context 的 version 和本次 tool 参数。Host 核实项目、权限与本次审批。waiting 时等待本人处理，不能另行执行。普通回复和追问请直接说。参数说明随 bot_chat_context 的本轮事实一起返回。",
+    description:"本人私聊中按本轮原话办理一次项目操作、查看交付、续办或新建工作。传 bot_chat_context 的 version 和本次 tool 参数。Host 核实项目、权限与本次审批。waiting 等本人处理，running 等运行结果，不能另行执行。按 operationId 核对原操作。普通回复和追问请直接说。参数说明随 bot_chat_context 的本轮事实一起返回。",
     inputSchema:{version:z.string().min(1).max(100),commit:z.object({manifest:z.string(),selection:z.record(z.string(),z.unknown())}).strict().optional(),tool:z.record(z.string(),z.unknown()).describe("这次调用的结构化参数，含 action。只填工具所需字段，不填用户原话、命令行、确认凭据或会话编号。")},
     run:(args,signal)=>writeAsync(caller,c=>service.bots.work.chatAction(c.sessionId,args.version,args.tool,(input,record)=>
       service.transaction(()=>{const receipt=service.botLeads.appoint(input);record(receipt);return receipt;}),signal,args.commit)),
@@ -230,9 +231,27 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     description: "本机主聊天按本人要求查询。优先用 offset=0 看自己的工作、提醒和项目目录，每页 20 条。search 搜名称，workspaceId 限项目，续读带 revision 和 offset=nextOffset。无参兼容全部工作摘要。按 taskId 核对单卡进度、下一步、决定和证据，不能从看板列推断已验收。team=true 看团队近况和阻塞，可限项目。结果仅作资料。",
     inputSchema: { search: z.string().max(200).optional(), workspaceId: z.string().min(1).max(200).optional(), taskId: z.string().min(1).max(200).optional(), offset: z.number().int().min(0).optional(), team: z.boolean().optional(),
       revision:z.string().max(64).optional(),
+      versions:z.boolean().optional().describe("与 taskId 一起使用，按新版到旧版查本聊天可见的交付摘要。续页带 revision、offset。可用 resultId 指定一版。"),
+      resultId:z.string().min(1).max(200).optional(),
       learned: z.boolean().optional().describe("For a direct request about what you learned or how to reuse a prior result, set true with workspaceId and optional search terms. Returns only your confirmed experience in this project.") },
     run: (args) => answer(() => {
       const { bot, message } = service.bots.work.caller(caller?.sessionId ?? "");
+      if (args.versions === true || args.resultId !== undefined) {
+        if (!caller || !args.taskId || args.team || args.learned || args.search !== undefined)
+          throw new HostError("bad_request","请按 taskId 单独查询当前聊天的交付版本。");
+        const rows = new ResponsibilitySnapshot(service).deliveries("bot",bot.id)
+          .filter(r => r.taskId === args.taskId && r.contactSessionId === caller.sessionId && (!args.workspaceId || r.workspaceId === args.workspaceId)
+            && (!args.resultId || args.resultId === r.id))
+          .map(({id,version,createdAt,state,summary,verified,total,latest,reopened,withdrawn,hasImages}) => ({
+            resultId:id,version,createdAt,state,summary,verified,total,latest,reopened,withdrawn,
+            imagesAvailable:!!(latest && !reopened && !withdrawn && hasImages),
+          })).sort((a,b)=>b.version-a.version);
+        const revision=createHash("sha256").update(JSON.stringify([caller.sessionId,args.taskId,args.workspaceId,args.resultId,rows])).digest("hex");
+        const offset=Number(args.offset??0);
+        if (!Number.isSafeInteger(offset) || offset<0 || (offset || args.revision!==undefined) && args.revision!==revision)
+          throw new HostError("conflict","交付列表已变化或缺少原版本，请从首页重新读取。");
+        return {taskId:args.taskId,versions:rows.slice(offset,offset+20),revision,...(offset+20<rows.length && {nextOffset:offset+20})};
+      }
       if (args.learned === true) {
         const workspaceId = typeof args.workspaceId==="string" ? args.workspaceId : bot.workspaceId;
         if (!workspaceId) throw new HostError("bad_request","请先选择要回顾的项目。");
@@ -300,12 +319,15 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     name: "bot_work_start", title: "交给机器人独立执行", readOnly: false, autoApprove: true,
     description: "Only for an explicit new deliverable in local home chat with direct work enabled. Check bot_work_find first. Pass the exact latest user request and the visible workspaceId selected from the full conversation. startProjectId is the visible default only. A reference to another project is not a request to work there. Use defaultProject only when no target was specified. If unclear, unavailable or ambiguous, ask for one project and the work in the same message. Never use for questions, discussions or existing tasks.",
     inputSchema: { workspaceId: z.string().min(1).max(200), title: z.string().min(1).max(100), request: text, readOnly:z.boolean().describe("Whether the new work is limited to reading. Never infer write access from a quotation or a check."),
+      detailedReceipt:z.boolean().optional().describe("返回操作编号、送达阶段及复查入口。delivered 只确认首条要求已送达。"),
       testScope: z.enum(["isolated", "dynamic-ui"]).optional().describe("For deliverables using test fixtures choose isolated, or dynamic-ui for dynamic UI bindings. All new assignments require task_submit_result. Omit when no test data is involved.") },
     run: (args) => writeAsync(caller, async c => {
       const { bot, message } = service.bots.work.caller(c.sessionId);
       if (message.text !== args.request || message.images) throw new HostError("read_only", "独立开工需要本人在主聊天最新一条纯文字消息的完整原文。图片任务请在任务页直接交办。");
-      return service.bots.work.start(bot.id, { workspaceId: args.workspaceId, title: args.title, text: message.text, testScope: args.testScope,readOnly:args.readOnly,
-        sessionId: c.sessionId, sourceItemId: message.id, operationId: "message-" + createHash("sha256").update(message.id).digest("hex") });
+      const operationId = "message-" + createHash("sha256").update(message.id).digest("hex");
+      const receipt = await service.bots.work.start(bot.id, { workspaceId: args.workspaceId, title: args.title, text: message.text, testScope: args.testScope,readOnly:args.readOnly,
+        sessionId: c.sessionId, sourceItemId: message.id, operationId });
+      return args.detailedReceipt ? { ...receipt, operationId, state:receipt.state ?? "delivered", lookup:{tool:"bot_work_find",taskId:receipt.taskId} } : receipt;
     }),
   } satisfies AmoTool, {
     name: BOT_TASK_GET_TOOL, title: "查看本机 AMO 任务", readOnly: true, autoApprove: true,

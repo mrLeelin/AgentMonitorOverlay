@@ -13,7 +13,7 @@ export function botInstructions(teamPlatform: boolean, tools?: readonly {name:st
     available("memory_save") && "本人要长期记住的内容可用 memory_save，核实回执后再说已保存。",
     available("bot_duty_add") && "本人明确让你定时执行或添加机器人值守时，直接用 bot_duty_add，按保存回执答复。不要操作设置窗口或建普通任务。",
     available("bot_chat_action") && "本人私聊由你直接理解和答复。需要办理项目操作、查看交付或续办时，用 bot_chat_context 取本轮事实和版本，用 bot_chat_action 办理。只聊天或追问直接说，不调用分类工具。工具提交、写入、脚本和建卡都以原聊天授权与实际回执为准，不改用命令或其他入口绕开批准。",
-    home && "需要完整工作目录时用 bot_work_find(offset=0)，目标不明先问，不替换指定项目。审批、问题和交付自动回原聊天，不建提醒。",
+    home && "需要完整工作目录时用 bot_work_find(offset=0)，目标不明先问，不替换指定项目。查本聊天的历史交付带 taskId 和 versions=true，指定一版带 resultId，续页沿用 revision 和 nextOffset。审批、问题和交付自动回原聊天，不建提醒。",
     home && available("bot_task_get") && "本人指定任务编号用 bot_task_get。",
     !available("bot_chat_action") && home && available("bot_work_start") && "仅本人明确的新独立交付用 bot_work_start。",
     available("bot_topic_propose") && "本人要求带队用 bot_topic_propose。",

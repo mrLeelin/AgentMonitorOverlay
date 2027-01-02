@@ -1,4 +1,5 @@
 import { open, opendir, realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import type { CatalogSkill, SkillCatalog, SkillSource } from "@amo-studio/protocol";
@@ -6,6 +7,27 @@ import type { CatalogSkill, SkillCatalog, SkillSource } from "@amo-studio/protoc
 const MAX_ENTRIES = 6000;
 const MAX_DEPTH = 6;
 const MAX_SKILL_BYTES = 256 * 1024;
+// Keep fingerprints off the wire. Diagnostics must not mark a usable skill invalid or change selection order.
+const fingerprints = new WeakMap<CatalogSkill,string>();
+
+export function skillConflicts(catalogs: SkillCatalog[]) {
+  const groups = new Map<string,Map<string,{source:string;digest?:string}>>();
+  for (const catalog of catalogs) for (const source of catalog.sources) for (const skill of source.skills) {
+    if (!/^[\p{L}\p{N}_.:-]{1,128}$/u.test(skill.name)) continue;
+    const entries = groups.get(skill.name) ?? new Map<string,{source:string;digest?:string}>();
+    if (!entries.has(skill.path)) entries.set(skill.path,{source:catalog.scope+"/"+source.id,digest:fingerprints.get(skill)});
+    groups.set(skill.name,entries);
+  }
+  const conflicts = [];
+  for (const [name,entries] of groups) {
+    if (entries.size < 2) continue;
+    const copies = Array.from(entries.values());
+    const bodies = new Set(copies.map(c=>c.digest));
+    conflicts.push({name,copies:copies.length,sources:[...new Set(copies.map(c=>c.source))],
+      comparison:bodies.has(undefined) ? "unknown" : bodies.size===1 ? "identical" : "different"});
+  }
+  return conflicts;
+}
 const SKIP = new Set([".git", "node_modules"]);
 const SOURCES = [
   ["agents", "公共 Agent", ".agents", "skills"],
@@ -98,7 +120,10 @@ export async function scanSkillSource(id: string, name: string, root: string): P
       try {
         // Read a bounded buffer even if another process grows the file after stat.
         const result = await file.read(bytes, 0, bytes.length, 0);
-        source.skills.push({ ...location, ...skillMetadata(bytes.subarray(0, result.bytesRead).toString("utf8"), basename(dir)), ...(result.bytesRead > MAX_SKILL_BYTES ? { diagnostics: ["SKILL.md 超过 256 KB，内容已截断"] } : {}) });
+        const body = bytes.subarray(0,result.bytesRead);
+        const skill = { ...location, ...skillMetadata(body.toString("utf8"), basename(dir)), ...(result.bytesRead > MAX_SKILL_BYTES ? { diagnostics: ["SKILL.md 超过 256 KB，内容已截断"] } : {}) };
+        if (result.bytesRead === info.size && result.bytesRead <= MAX_SKILL_BYTES) fingerprints.set(skill,createHash("sha256").update(body).digest("hex"));
+        source.skills.push(skill);
       } finally { await file.close(); }
     } catch (error) {
       if (!missing(error)) { found = true; source.diagnostics.push(`${path}：${reason(error)}`); }
