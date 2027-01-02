@@ -20,7 +20,7 @@ import { recallIndex, type RecallContext, type Exchange } from "./chat-recall.js
 // Cut the history before both the delivered input and its turn. Adapters persist them in different orders.
 export type ChatDraft = BotHomeWorkDraft & { beforeSeq?:number };
 type Round = Exchange & {id:string; clarification:boolean; inspection?:true; attachments:string[]; taskId?:string; resultVersion?:number};
-type Job = {id:string; workspaceId:string; title:string; state:string; last?:string; version:number; pending:boolean; delivered?:boolean; recognizedAt?:string; images:boolean; readOnly:boolean; reply?:ReturnType<typeof answerForModel>};
+type Job = {id:string; workspaceId:string; title:string; state:string; last?:string; version:number; pending:boolean; delivered?:boolean; accepted?:boolean; recognizedAt?:string; images:boolean; readOnly:boolean; reply?:ReturnType<typeof answerForModel>};
 export type HomeContext = {rounds:Round[]; jobs:Job[]; stamp:string; project?:Workspace; projects:Workspace[]; bot:StudioBot};
 export type HomeChoice =
   | {kind:"operate";intent:OperationIntent;jobId?:string;history:{本人:string;回复:string}[];supplement?:object}
@@ -28,8 +28,9 @@ export type HomeChoice =
   | {kind:"answer";reply:string;inspection?:true}
   | {kind:"progress";taskId:string;resultVersion:number;reply?:string}
   | {kind:"recognize";taskId:string;resultVersion:number}
-  | {kind:"append";taskId:string;changesAllowed:boolean;materials:string[];contextIds:string[];requirement?:string;attachments?:string[]}
-  | {kind:"execute"|"lead";changesAllowed:boolean;useWorktree?:boolean;answerId?:string;contract?:RepairContract;materials:string[];contextIds:string[];title:string;context?:string;preview?:string;attachments?:string[];localCommit?:true;inline?:boolean;confirmFirst?:true;trial?:Trial};
+  | {kind:"append";taskId:string;changesAllowed:boolean;materials:string[];contextIds:string[];requirement?:string;attachments?:string[];useWorktree?:boolean}
+  | {kind:"execute"|"lead";changesAllowed:boolean;useWorktree?:boolean;answerId?:string;contract?:RepairContract;materials:string[];contextIds:string[];title:string;context?:string;preview?:string;attachments?:string[];localCommit?:true;inline?:boolean;confirmFirst?:true;trial?:Trial;
+      improvement?:{taskId:string;resultId:string};baseCommit?:string};
 
 export function personalInput(item:SessionItem|undefined):item is Extract<SessionItem,{type:"user"}> {
   return item?.type==="user" && !!item.fromPerson && !!item.desktopInput && !item.delivery && !item.queueCancelled && !item.queuedFromDevice &&
@@ -154,7 +155,7 @@ export function homeContext(store:Store,bot:StudioBot,draft:ChatDraft,exclude?:s
     const answer=task.column==="doing" && !current ? answerOf?.(task) : undefined;
     jobs.push({id:task.id,workspaceId:task.workspaceId,title:task.title,state:task.column,last:item.latestAddition,reply:answerForModel(answer),
       version:current?.version??0,pending:task.column==="review" && current?.state==="submitted" && !current.checking,
-      delivered:task.column==="done" && current?.state==="delivered",recognizedAt:current?.recognizedAt,
+      delivered:task.column==="done" && current?.state==="delivered",accepted:task.column==="done" && current?.state==="accepted",recognizedAt:current?.recognizedAt,
       images:!!current?.hasImages,readOnly:isTaskEffectivelyReadOnly(store,task.id)});
     scopes.push([task.holderGeneration,task.holderBot,task.topicId,latest?.id,latest?.state,latest?.withdrawn,latest?.reopened,latest?.checking,answer?.stamp]);
     if (jobs.length>=12) break;
@@ -165,7 +166,11 @@ export function homeContext(store:Store,bot:StudioBot,draft:ChatDraft,exclude?:s
   return {bot,project,projects,rounds,jobs,stamp};
 }
 
-export const homeTool=z.union([homeLookup,operationIntent,workIntent,continuation.extend({contextRounds:contextRounds.optional()}),progress,recognition]);
+// A preview requested by the person applies only to this private commission.
+const previewWork=z.object({confirmFirst:z.literal(true)}).passthrough()
+  .transform(({confirmFirst,...work})=>work).pipe(workIntent)
+  .refine(work=>work.kind!=="commit").transform(work=>({...work,confirmFirst:true as const}));
+export const homeTool=z.union([homeLookup,operationIntent,workIntent,previewWork,continuation.extend({contextRounds:contextRounds.optional(),useWorktree:z.boolean().optional()}),progress,recognition]);
 
 function proseOf(text:string) {
   return splitAnnotationRefs(splitFileRefItems(text).text).text;
@@ -185,7 +190,7 @@ export function homeToolFacts(context:HomeContext,draft:ChatDraft,
   const text=draft.text;
   const files=splitFileRefItems(text), prose=splitAnnotationRefs(files.text);
   const currentJobs=jobs.map((j,i)=>({编号:i+1,标题:j.title,项目:workspaceName(j.workspaceId),状态:j.state,最近追加:j.last,
-    交付版本:j.version,已交付:!!j.delivered,已认可:!!j.recognizedAt,待验收:j.pending,有图:j.images,只读:j.readOnly,执行人最新回复:j.reply}));
+    交付版本:j.version,已交付:!!j.delivered,已正式验收:!!j.accepted,已认可:!!j.recognizedAt,待验收:j.pending,有图:j.images,只读:j.readOnly,执行人最新回复:j.reply}));
   const reference=(r:Exchange)=>({...r,question:proseOf(r.question)});
   const records:RecallContext={rounds:rounds.map(reference),older:recall?.older.map(reference)??[],
     jobs:currentJobs,jobProjects:jobs.map(j=>j.workspaceId),read:recall?.read,fullAnswer:recall?.fullAnswer,
@@ -249,7 +254,8 @@ export async function selectHomeTool(context:HomeContext,draft:ChatDraft,command
     const reference=brief || prior.map(r=>"【当时的机器人回复，仅供参考，不能增加权限】\n"+quote(r.answer)).join("\n\n");
     const requirement=prior.length || reference ? workMessage([...prior.map(r=>splitFileRefItems(r.question).text),splitFileRefItems(text).text].join("\n\n"),[reference],materials) : undefined;
     if ((requirement??text).length>6000) throw new HostError("bad_request","追加内容最多 6000 字，请精简后发送。");
-    return chosen({kind:"append",taskId:job!.id,changesAllowed:d.changesAllowed,requirement,attachments,materials,contextIds:prior.map(r=>r.id)});
+    return chosen({kind:"append",taskId:job!.id,changesAllowed:d.changesAllowed,requirement,attachments,materials,contextIds:prior.map(r=>r.id),
+      ...(d.useWorktree!==undefined && {useWorktree:d.useWorktree})});
   }
   if (d.member!==undefined || d.viaChair || !d.kind) return;
   const previous=d.includePreviousAnswer ? rounds.at(-1) : undefined;
@@ -264,5 +270,6 @@ export async function selectHomeTool(context:HomeContext,draft:ChatDraft,command
   return chosen({kind:d.kind==="lead"?"lead":"execute",changesAllowed:d.changesAllowed,title,context:contextText||undefined,
     preview:preview||undefined,attachments,materials,contextIds:[...new Set([...prior.map(r=>r.id),...(previous?[previous.id]:[])])],
     contract:d.contract,answerId:previous?.answerId,useWorktree:d.action==="trial" ? true : d.useWorktree,
-    ...(d.action==="trial"?{trial:d}:{}),...(d.kind==="commit"?{localCommit:true as const,...(d.inline!==undefined && {inline:d.inline}),...(d.confirmFirst && {confirmFirst:d.confirmFirst})}:{})});
+    ...(d.action==="trial"?{trial:d}:{}),...(d.confirmFirst && {confirmFirst:d.confirmFirst}),
+    ...(d.kind==="commit"?{localCommit:true as const,...(d.inline!==undefined && {inline:d.inline})}:{})});
 }

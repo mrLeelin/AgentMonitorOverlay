@@ -2,7 +2,6 @@ import { test, expect } from "@playwright/test";
 import { defaultScript, type MockScript } from "@amo-studio/testkit";
 import type { Session, Task, Topic, StudioBot, StudioSettings, BotRequest, ReleaseProgress, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { composerModel } from "../support/bot-composer.js";
 import { acceptMockResult, createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
 test("新建任务保留整条多人消息，失败后在原会话用相同收件人和编号重试",async()=>{
@@ -310,6 +309,12 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
     await page.getByRole("button",{name:"选择收件人 · Git小管理"}).click();
     await expect(input.locator(".bot-mention-chip")).toHaveCount(2);
     await input.fill("@公司Codex 修复 sample.txt 并验证，然后 @Git小管理 提交");
+    // Replacing the whole message deliberately discards the old recipients. Pick the actual
+    // recipients on this version before asserting that the collaboration is bound to them.
+    await expect(input.locator(".bot-mention-chip")).toHaveCount(0);
+    await page.getByRole("button",{name:"选择收件人 · 公司Codex"}).click();
+    await page.getByRole("button",{name:"选择收件人 · Git小管理"}).click();
+    await expect(input.locator(".bot-mention-chip")).toHaveCount(2);
     await expect(page.getByText(/发送后按顺序派卡/)).toHaveCount(0);
     await input.press("Enter");
     await expect(card).toContainText("仅本地提交",{timeout:15000});
@@ -347,7 +352,7 @@ test("原对话接力交付，手输和已绑定的指令均不并发分发",asy
 test("新任务与机器人新聊天的第一条接力指令只发到原会话",async()=>{
   let operation="";
   const stopReplies:string[]=[];
-  const studio=await launchStudio({mockScript:composerModel(()=>({action:"chat"}),req=>{
+  const studio=await launchStudio({mockScript:req=>{
     if (req.lastUserText.includes("只执行本步，交付后等待主控验收。") || req.lastUserText.startsWith("本次只读接力")) return {kind:"text",text:"正在核对启动流程。".repeat(18),chunks:80,delayMs:180};
     if (req.afterToolOutput) {
       if (operation && req.lastTool) stopReplies.push(req.lastTool.output);
@@ -360,7 +365,7 @@ test("新任务与机器人新聊天的第一条接力指令只发到原会话",
     if (!req.lastUserText.includes("先分析再复核")) return defaultScript(req);
     const jobs=[{bot:"排查员",instruction:"分析启动问题"},{bot:"复核员",instruction:"复核原因"}];
     return defaultScript({...req,lastUserText:`[[mcp: bot_collaborate ${JSON.stringify({jobs})}]]`});
-  })});
+  }});
   const {page}=studio;
   try {
     const ws=await project(studio,"ChatFirst");

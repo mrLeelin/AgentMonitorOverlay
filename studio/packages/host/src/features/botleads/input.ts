@@ -79,6 +79,10 @@ export function appointmentInput(value: unknown): BotLeadAppointmentInput {
   }
 }
 
+export function stopTreeInput(value:unknown) {
+  return termRef(obj(value).expectedTerm);
+}
+
 export function controlInput(value: unknown) {
   const body = obj(value);
   const operationId = id(body.operationId, "operationId");

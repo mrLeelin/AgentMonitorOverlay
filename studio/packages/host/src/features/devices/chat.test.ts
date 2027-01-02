@@ -1,3 +1,4 @@
+import { groupTool,groupCall } from "../bots/chat-tools.test-support.js";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -86,7 +87,7 @@ const cards=()=>new GroupWork(host,groupId).board(false).cards;
 
 it("binds a first-turn proposal to the selected device, model and roster, then starts exactly once after review",async()=>{
   const phone=await pair(),another=await pair();
-  const route=vi.spyOn(host.runtime,"replyOnly").mockResolvedValue(assignment);
+  const route=vi.spyOn(host.runtime,"replyOnly").mockImplementation(groupTool(assignment));
   const postId=await phone.post("按这套比例安排。");
   expect(route).toHaveBeenCalledTimes(1);
   const ask=route.mock.calls[0]![0];
@@ -116,9 +117,9 @@ it("binds a first-turn proposal to the selected device, model and roster, then s
 
 it("keeps adjacent answers for the same audience only and never delegates outside the manual selection",async()=>{
   const phone=await pair(),otherPhone=await pair();
-  const route=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce('{"action":"chat","reply":"要保留首页的大图吗？"}')
-    .mockResolvedValueOnce('{"action":"chat","reply":"我明白了。"}').mockResolvedValueOnce('{"action":"chat","reply":"新的问题。"}')
-    .mockResolvedValueOnce('{"action":"assign","kind":"execute","member":2,"changesAllowed":true}');
+  const route=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce("要保留首页的大图吗？")
+    .mockResolvedValueOnce("我明白了。").mockResolvedValueOnce("新的问题。")
+    .mockImplementationOnce(groupTool({"action":"assign","kind":"execute","member":2,"changesAllowed":true}));
   await phone.post("只是讨论开单，先别做。");
   await phone.post("对的。");
   expect(JSON.parse(route.mock.calls[1]![0].text).上下文).toContainEqual({本人:"只是讨论开单，先别做。",回复:"要保留首页的大图吗？"});
@@ -132,8 +133,8 @@ it("keeps adjacent answers for the same audience only and never delegates outsid
 
 it("refuses an obsolete preview after a new message, narrowed grants or regrant, and never inspects without source access",async()=>{
   const phone=await pair();
-  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment).mockResolvedValueOnce('{"action":"directories"}')
-    .mockResolvedValueOnce(assignment).mockResolvedValueOnce(assignment);
+  vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment)).mockImplementationOnce(groupTool({"action":"directories"}))
+    .mockImplementationOnce(groupTool(assignment)).mockImplementationOnce(groupTool(assignment));
   const postId=await phone.post("调一下画面。"),one=(await phone.work(postId)).groupPreview!;
   const later=await phone.post("先看目录。");
   expect(host.bots.posts(groupId).find(p=>p.id===later)?.coordination?.resolution).toBe("blocked");
@@ -210,8 +211,8 @@ it.each([false,true])("binds recovery of an undelivered first input to the exact
 
 it("previews a short answer to the selected employee's own proposal using the original exchange",async()=>{
   const phone=await pair();
-  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce('{"action":"chat","reply":"把首页排成三栏怎么样？"}')
-    .mockResolvedValueOnce('{"action":"delegate","kind":"execute","changesAllowed":true,"round":1,"member":1,"title":"调整首页"}');
+  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce("把首页排成三栏怎么样？")
+    .mockImplementationOnce(groupTool({"action":"delegate","kind":"execute","changesAllowed":true,"round":1,"member":1,"title":"调整首页"}));
   await phone.post("相册首页太拥挤。");
   const id=await phone.post("对，安排吧。");
   expect((await phone.read()).groupChat?.proposal).toBe(id);
@@ -230,7 +231,7 @@ it("freezes the original permission at card creation when the first delivery rec
     const work=factory(id,check);
     return {preview:raw=>work.preview(raw),submit:async raw=>({...await work.submit(raw),state:"carded"})};
   };
-  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment).mockResolvedValueOnce('{"action":"append","job":1,"changesAllowed":true}');
+  vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment)).mockImplementationOnce(groupTool({"action":"append","job":1,"changesAllowed":true}));
   const post=await phone.post("请完成首页。"),preview=(await phone.work(post)).groupPreview!;
   const first=(await phone.work(post,preview.token)).groupReceipt!;
   expect(first.state).toBe("carded");
@@ -242,7 +243,7 @@ it("freezes the original permission at card creation when the first delivery rec
 
 it.each(["revoke","authority","review"] as const)("keeps device review and delivery authority separate (%s)",async change=>{
   const phone=await pair(change==="review"?["create","send","dispatch"]:["create","send","dispatch","reviewWork"]);
-  const model=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment).mockResolvedValueOnce('{"action":"append","job":1,"changesAllowed":true}');
+  const model=vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment)).mockImplementationOnce(groupTool({"action":"append","job":1,"changesAllowed":true}));
   const original=await phone.post("请完成首页。");
   const {taskId}=(await phone.work(original,(await phone.work(original)).groupPreview!.token)).groupReceipt!;
   const session=host.store.listSessions({taskId})[0]!;
@@ -274,7 +275,7 @@ it.each(["revoke","authority","review"] as const)("keeps device review and deliv
 it.each(["doing","submitted","delivered"] as const)("continues the same authorized work, asking for a preview only before the initial delivery (%s)",async phase=>{
   const submitted=phase!=="doing";
   const phone=await pair(["create","send","dispatch","reviewWork"]);
-  const route=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment);
+  const route=vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment));
   const id=await phone.post("请完成首页。");
   const preview=(await phone.work(id)).groupPreview!;
   const {taskId}=(await phone.work(id,preview.token)).groupReceipt!;
@@ -291,7 +292,7 @@ it.each(["doing","submitted","delivered"] as const)("continues the same authoriz
     expect(focus?.reviewId).toBeUndefined();
     expect(await workflow()).toMatchObject({state:"delivered",reviewable:false});
     expect(host.requireTask(taskId).column).toBe("done");
-    route.mockResolvedValueOnce('{"action":"chat","reply":"这只是讨论。"}').mockResolvedValueOnce('{"action":"recognize","job":1,"version":1}');
+    route.mockResolvedValueOnce("这只是讨论。").mockImplementationOnce(groupTool({"action":"recognize","job":1,"version":1}));
     await phone.post("“这版可以”是个例子。");
     expect(JSON.parse(route.mock.calls[1]![0].text).近期交办[0]).toMatchObject({已交付:true,交付版本:1});
     expect((await workflow()).recognizedAt).toBeUndefined();
@@ -306,7 +307,7 @@ it.each(["doing","submitted","delivered"] as const)("continues the same authoriz
     expect(host.requireTask(taskId).column).toBe("done");
     await expect(phone.desk({type:"reviewDelivery",taskId,id:result.id,accept:true,text:"可以。"})).rejects.toThrow();
   }
-  route.mockResolvedValueOnce('{"action":"append","job":1,"changesAllowed":true,"request":"在原版本上修改。"}');
+  route.mockImplementationOnce(groupTool({"action":"append","job":1,"changesAllowed":true,"request":"在原版本上修改。"}));
   const more=await phone.post("右边再空一点。");
   const details=await phone.read();
   // Generic device sends still may not borrow the card's executor grant.
@@ -354,7 +355,7 @@ it.each(["doing","submitted","delivered"] as const)("continues the same authoriz
 
 it.each(["grant","version","other-device","execution"] as const)("rejects recognition without current authority over the delivered version (%s)",async change=>{
   const phone=await pair(change==="grant"?["create","send","dispatch"]:["create","send","dispatch","reviewWork"]);
-  const route=vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment);
+  const route=vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment));
   const original=await phone.post("请完成首页。");
   const {taskId}=(await phone.work(original,(await phone.work(original)).groupPreview!.token)).groupReceipt!;
   const session=host.store.listSessions({taskId})[0]!;
@@ -364,7 +365,7 @@ it.each(["grant","version","other-device","execution"] as const)("rejects recogn
   await vi.waitFor(()=>expect(host.orchestration.results(taskId).at(-1)?.state).toBe("delivered"),{timeout:6000});
   if(change==="execution")bumpTaskExecutionEpoch(host.store,taskId);
   const actor=change==="other-device" ? await pair(["create","send","dispatch","reviewWork"]) : phone;
-  route.mockResolvedValueOnce(JSON.stringify({action:"recognize",job:1,version:change==="version"?2:1}));
+  route.mockImplementationOnce(groupTool({action:"recognize",job:1,version:change==="version"?2:1}));
   const postId=await actor.post("这版可以。");
   expect(host.bots.posts(groupId).find(p=>p.id===postId)?.coordination?.resolution).toBe("blocked");
   const result=host.orchestration.results(taskId).at(-1)!;
@@ -377,10 +378,10 @@ it.each(["grant","version","other-device","execution"] as const)("rejects recogn
 
 it.each(["version","new-message","revoked"] as const)("rejects a device revision superseded before the final commit (%s)",async change=>{
   const phone=await pair(["create","send","dispatch","reviewWork"]);
-  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment)
-    .mockResolvedValueOnce('{"action":"chat","reply":"只是讨论，保留现状。"}')
-    .mockResolvedValueOnce('{"action":"append","job":1,"changesAllowed":true}')
-    .mockResolvedValueOnce('{"action":"acknowledge"}');
+  vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment))
+    .mockResolvedValueOnce("只是讨论，保留现状。")
+    .mockImplementationOnce(groupTool({"action":"append","job":1,"changesAllowed":true}))
+    .mockImplementationOnce(groupTool({"action":"acknowledge"}));
   const original=await phone.post("请完成首页。");
   const {taskId}=(await phone.work(original,(await phone.work(original)).groupPreview!.token)).groupReceipt!;
   const session=host.store.listSessions({taskId})[0]!;
@@ -444,7 +445,7 @@ it("invalidates a device decision if the pairing changes while the employee is t
 
 it("rechecks the grant after a confirmed lead worktree preparation before creating a card",async()=>{
   const phone=await pair();
-  vi.spyOn(host.runtime,"replyOnly").mockResolvedValue('{"action":"assign","member":1,"kind":"lead","changesAllowed":true,"title":"整理说明"}');
+  vi.spyOn(host.runtime,"replyOnly").mockImplementation(groupTool({"action":"assign","member":1,"kind":"lead","changesAllowed":true,"title":"整理说明"}));
   const postId=await phone.post("请你来带队。");
   const preview=(await phone.work(postId)).groupPreview!;
   expect(preview.action).toBe("lead");
@@ -463,7 +464,7 @@ it("rechecks the grant after a confirmed lead worktree preparation before creati
 
 it.each(["bot","generation","execution","session"] as const)("does not inherit a desktop change after device confirmation (%s)",async change=>{
   const phone=await pair();
-  vi.spyOn(host.runtime,"replyOnly").mockResolvedValueOnce(assignment).mockResolvedValueOnce('{"action":"append","job":1,"changesAllowed":true}');
+  vi.spyOn(host.runtime,"replyOnly").mockImplementationOnce(groupTool(assignment)).mockImplementationOnce(groupTool({"action":"append","job":1,"changesAllowed":true}));
   const id=await phone.post("请完成首页。"),prep=(await phone.work(id)).groupPreview!;
   const {taskId}=(await phone.work(id,prep.token)).groupReceipt!;
   const task=host.requireTask(taskId),session=host.store.listSessions({taskId})[0]!;
@@ -489,11 +490,11 @@ it.each(["device","desktop","replacement"] as const)("revalidates a held supplem
   const phone=await pair();
   const route=vi.spyOn(host.runtime,"replyOnly").mockImplementation(async args=>{
     const input=JSON.parse(args.text);
-    if(input.议题==="请完成首页。")return JSON.stringify({...JSON.parse(assignment),
+    if(input.议题==="请完成首页。")return groupCall(args,{...JSON.parse(assignment),
       member:input.可用团队.findIndex((p:{姓名:string})=>p.姓名===bot.name)+1});
-    if(input.议题==="把卡位对齐。")return '{"action":"append","job":1,"changesAllowed":true}';
-    if(input.议题==="暂时别加了。")return '{"action":"withdraw","job":1}';
-    return '{"action":"chat","reply":"这是另一个话题。"}';
+    if(input.议题==="把卡位对齐。")return groupCall(args,{"action":"append","job":1,"changesAllowed":true});
+    if(input.议题==="暂时别加了。")return groupCall(args,{"action":"withdraw","job":1});
+    return "这是另一个话题。";
   });
   let latest:string|null=null;
   const send=async(text:string)=>{

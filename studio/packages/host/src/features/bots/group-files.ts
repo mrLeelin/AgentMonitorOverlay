@@ -2,6 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { projectEntry } from "./group-directories.js";
+import { memoryCredential } from "../../core/memory-privacy.js";
 
 const generated = new Set(["dist","build","out","coverage","target","vendor","bin","artifacts","intermediate","saved"]);
 const sensitive = /(?:^|[._-])(?:env|private|secrets?|credentials?|auth|passwords?|tokens?|keystore|keys?|certs?|id_rsa|id_ed25519|kubeconfig|appsettings\.production)(?:[._-]|$)|\.(?:pem|pfx|p12|jks|kdbx|key|db|sqlite\d?)$/i;
@@ -22,6 +23,11 @@ export function readableSource(path:string) {
 
 export function safeText(text:string) {
   return !privateText.test(text) && !text.includes("\0");
+}
+
+/** Project evidence may be shown in a receipt and sent to an isolated tool turn. */
+export function safeEvidence(text:string) {
+  return safeText(text) && !memoryCredential.test(text);
 }
 
 export async function checkedRoot(path:string) {

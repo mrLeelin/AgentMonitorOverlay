@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { supportsIsolatedReply, topicWorkspaceIds, type GorillaChatGroup, type GorillaChatPolicy, type GorillaChatStatus, type GorillaProjectPermissions, type Workspace } from "@amo-studio/protocol";
+import { supportsIsolatedReply, topicWorkspaceIds, type GorillaChatGroup, type GorillaChatPolicy, type GorillaChatStatus, type GorillaProjectPermissions, type SessionItem, type Workspace } from "@amo-studio/protocol";
 import { z } from "zod";
 import { GORILLA_CHAT_CREDENTIAL as CREDENTIAL, PlatformFeature } from "../../platform-host.js";
 import { botChatSkill, botChatWhoami } from "../../core/bot-chat-skill.js";
@@ -15,6 +15,7 @@ import { groupAllowed, GroupError, resolveGroup } from "./chat-group.js";
 import { GroupSessions } from "./chat-watch.js";
 import { assignmentProposalSchema, canSuggest, columnLabel, GorillaChatActions, operationPreview, operationSchema, taskReference, taskSelection, taskSelectionSchema, TASK_RUN_TEXT_MAX, type ChatOperation, type TaskSelection } from "./chat-actions.js";
 import { parseDecision, searchCapability, selectedProject, type ChatDecision, type ProjectQuery } from "./chat-decision.js";
+import { continuationId, continuationText, runBinding, targetChanged, type Run } from "./chat-continuation.js";
 import { hash, hubPolicy, policyKey, readChatPolicy } from "./chat-policy.js";
 import { findRepoAttachment, findRepoFiles, inFileScope, makeRepoAttachment, namedFile, readRepoText, suppliedPath, validateRepoAttachment } from "./chat-files.js";
 import { readLog } from "../repository/git.js";
@@ -259,6 +260,10 @@ export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data"
     if (((receipt.ownerDm || config.policy?.audience === "owner") && receipt.actorKey !== hash(config.robot.ownerId)) ||
         (receipt.ownerDm && this.liveSession(config.ownerSessionId)?.id !== receipt.ownerSessionId)) {
       return "原申请人或私聊绑定已变化。请让原申请人重新发起。";
+    }
+    const action = receipt.action;
+    if (action && "kind" in action && action.kind === "task-run" && action.continuation) {
+      try { this.checkContinuation(receipt, action); } catch { return targetChanged().message; }
     }
   }
 
@@ -1002,13 +1007,76 @@ export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data"
     }
   }
 
-  private prepareTaskRun(policy: GorillaChatPolicy, intent: Extract<ChatDecision, { kind: "task-run" }>, sources: readonly string[]): ChatOperation | { refusal: string } {
+  private prepareTaskRun(policy: GorillaChatPolicy, intent: Extract<ChatDecision, { kind: "task-run" }>, sources: readonly string[],
+    receipt: Receipt, anchor: Receipt | undefined, incoming?: string): ChatOperation | { refusal: string } {
+    const earlier = anchor?.action;
+    if (intent.mode === "continue") {
+      if (!anchor || !earlier || !("kind" in earlier) || earlier.kind !== "task-run" || !earlier.origin ||
+          !incoming || incoming.length > TASK_RUN_TEXT_MAX || !incoming.includes(intent.text))
+        return { refusal: "请从同一对话引用本人已启动的原任务，补充原话限 4000 字。没有另建任务。" };
+      const target = selectedProject(policy, this.store.listWorkspaces(), intent.project ?? earlier.workspaceId);
+      if (!target.project || earlier.workspaceId !== target.project.id || target.scope.write["task-run"] !== "confirm" ||
+          (intent.title && intent.title !== earlier.title && intent.title !== earlier.origin.taskId)) return { refusal: targetChanged().message };
+      const bot = this.usablePolicy(policy);
+      const bound = runBinding(this.host, bot, earlier.origin.taskId, earlier.origin.sessionId);
+      const action: Run = { kind: "task-run", state: "pending", workspaceId: target.project.id, title: bound.title, text: incoming,
+        botId: bot.id, botName: bot.name, profileId: bot.profileId, permission: bot.permission, origin: earlier.origin,
+        continuation: { source: anchor.id, version: requestVersion(anchor), target: bound.target } };
+      this.checkContinuation(receipt, action);
+      return action;
+    }
+    const title = intent.title;
+    if (!title || (earlier && "kind" in earlier && earlier.kind === "task-run" && intent.mode !== "new"))
+      return { refusal: "请明确要继续原任务还是另开一项独立工作。本次没有创建任务。" };
     const target = selectedProject(policy, this.store.listWorkspaces(), intent.project);
     if (target.refusal !== undefined || target.scope.write["task-run"] !== "confirm") return { refusal: "这个项目未授予启动本地执行任务的权限，或项目名称不唯一。" };
     if (intent.text.length > TASK_RUN_TEXT_MAX) return { refusal: `本地执行任务的首条消息须为 1 到 ${TASK_RUN_TEXT_MAX} 字。` };
-    if (!sources.some((source) => source.includes(intent.title)) || !sources.some((source) => source.includes(intent.text))) return { refusal: "请提供任务标题和要执行的原文。" };
+    if (!sources.some((source) => source.includes(title)) || !sources.some((source) => source.includes(intent.text))) return { refusal: "请提供任务标题和要执行的原文。" };
     const bot = this.usablePolicy(policy);
-    return { kind: "task-run", state: "pending", workspaceId: target.project.id, title: intent.title, text: intent.text, botId: bot.id, botName: bot.name, profileId: bot.profileId, permission: bot.permission };
+    return { kind: "task-run", state: "pending", workspaceId: target.project.id, title, text: intent.text, botId: bot.id, botName: bot.name, profileId: bot.profileId, permission: bot.permission };
+  }
+
+  private checkContinuation(receipt: Receipt, action: Run) {
+    const config = this.config, policy = config?.policy, { continuation, origin } = action;
+    if (!config?.enabled || !policy || !this.chatEnabled() || !continuation || !origin || config.robot.id !== receipt.robotId ||
+        !this.matchesPolicy(config, receipt) || this.grant(policy, action, receipt) !== "confirm" || !actorTag(receipt) ||
+        ((receipt.ownerDm || policy.audience === "owner") && receipt.actorKey !== hash(config.robot.ownerId)) ||
+        (receipt.ownerDm && this.liveSession(config.ownerSessionId)?.id !== receipt.ownerSessionId)) throw targetChanged();
+    const key = this.receiptPrefix(config.robot.id) + hash(continuation.source);
+    const row = decode(this.store.getKv(key)?.value, receiptSchema);
+    const prior = row?.action;
+    if (!row?.sent || !row.actorKey || row.id !== continuation.source || row.policyKey !== receipt.policyKey ||
+        authorScope(row) !== authorScope(receipt) || !prior || !("kind" in prior) || prior.kind !== "task-run" ||
+        prior.state !== "approved" || prior.startedTaskId !== origin.taskId || prior.origin?.sessionId !== origin.sessionId ||
+        prior.origin.scope !== origin.scope || prior.botId !== action.botId || prior.workspaceId !== action.workspaceId ||
+        requestVersion(row) !== continuation.version || action.text !== receipt.question) throw targetChanged();
+    const bot = this.usablePolicy(policy);
+    if (bot.id !== action.botId || bot.profileId !== action.profileId || bot.permission !== action.permission) throw targetChanged();
+    const current = runBinding(this.host, bot, origin.taskId, origin.sessionId, continuationId(receipt.id));
+    if (current.origin.scope !== origin.scope || current.target !== continuation.target || current.title !== action.title) throw targetChanged();
+    return { sessionId: origin.sessionId, taskId: origin.taskId, text: continuationText(policy, action.text) };
+  }
+
+  /** Durable inbox messages keep the same approval and recipient through pauses, manual resends and Host restarts. */
+  validateContinuation(item: SessionItem) {
+    if (item.type !== "user" || item.delivery === "expired") return;
+    try {
+      const config = this.config;
+      if (!config) throw targetChanged();
+      const key = this.receiptPrefix(config.robot.id) + item.id.slice("gorilla-continue:".length);
+      const receipt = decode(this.store.getKv(key)?.value, receiptSchema), action = receipt?.action;
+      if (!receipt || !action || !("kind" in action) || action.kind !== "task-run" || action.state !== "approved" ||
+          item.id !== continuationId(receipt.id) || item.messagePurpose !== "work" || item.fromPerson || item.queuedFromDevice ||
+          item.images?.length || item.communication?.kind !== "relay" || item.communication.id !== item.id ||
+          receipt.submission?.version !== requestVersion({ ...receipt, action: { ...action, state: "pending", startedTaskId: undefined } }))
+        throw targetChanged();
+      const target = this.checkContinuation(receipt, action);
+      if (target.sessionId !== item.sessionId || item.text !== this.f.sessions.withContext(item.sessionId, target.text)) throw targetChanged();
+    } catch {
+      const error = targetChanged();
+      this.f.sessions.inbox.expire(item.id, error.message);
+      throw error;
+    }
   }
 
   private async prepareFileSend(policy: GorillaChatPolicy, intent: Extract<ChatDecision, { kind: "file-send" }>, sources: readonly string[], files?: Receipt["files"]): Promise<ChatOperation | { refusal: string }> {
@@ -1082,6 +1150,7 @@ export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data"
       return { source: index + 1, sameAuthor: !!row.actorKey && row.actorKey === receipt.actorKey, quoted: row === quoted, actor: row.actor, question: row.question, reply: row.reply,
         discussion: !!row.discussion, document: doc ? { project: this.store.getWorkspace(doc.workspaceId)?.name, path: doc.path, version: doc.version, kickoff: !!row.kickoff } : undefined,
         approved: visible?.kind, task: task && { project: this.store.getWorkspace(task.workspaceId)?.name, title: task.title },
+        ...(own && visible?.kind === "task-run" && visible.startedTaskId && visible.origin && { canContinue: true }),
         proposal: proposal && { project: this.store.getWorkspace(proposal.task.workspaceId)?.name, title: proposal.task.title, bot: proposal.botName },
         tasks: own ? row.tasks?.flatMap((item, index) => {
           const project = this.store.getWorkspace(item.workspaceId);
@@ -1160,7 +1229,7 @@ export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data"
     switch (intent.kind) {
       case "markdown-write": case "markdown-read": case "markdown-draft": case "bot-consult":
         return this.preparePlanning(policy, receipt, question, signal, intent, recent, quoted, sources, groupHistory);
-      case "task-run": return this.prepareTaskRun(policy, intent, sources);
+      case "task-run": return this.prepareTaskRun(policy, intent, sources, receipt, own, event.message.text?.trim());
       case "group-send": return this.prepareGroupSend(policy, intent, sources, token, signal);
       case "file-send": return this.prepareFileSend(policy, intent, sources, own?.files);
       default: return this.actions.prepare(policy, intent, sources, {
@@ -1342,6 +1411,31 @@ export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data"
   }
 
   private async startTask(key: string, receipt: Receipt, action: Extract<ChatOperation, { kind: "task-run" }>, policy: GorillaChatPolicy, signal: AbortSignal): Promise<Receipt> {
+    if (action.continuation) {
+      // A crash after staging the input can only replay this exact row. Never create a replacement task.
+      const messageId = continuationId(receipt.id);
+      const result = () => {
+        const item = this.store.getItem(messageId);
+        if (item?.type !== "user" || item.sessionId !== action.origin?.sessionId || item.delivery === "expired" || item.delivery === "unsent")
+          return { ...receipt, reply: "这次补充未确认送达，请在 Studio 核对原任务。没有另建任务。" };
+        return { ...receipt, action: { ...action, startedTaskId: action.origin.taskId },
+          reply: item.delivery ? "补充要求已在原执行会话排队。" : "补充要求已送达原执行会话。" };
+      };
+      if (this.store.getItem(messageId)) return result();
+      try {
+        const current = decode(this.store.getKv(key)?.value, receiptSchema);
+        if (!current || requestVersion(current) !== requestVersion(receipt)) throw targetChanged();
+        const target = this.checkContinuation(receipt, action);
+        signal.throwIfAborted();
+        await this.f.sessions.inbox.put(target.sessionId, target.text, undefined, messageId, {
+          purpose: "work", afterTurn: true, roleIncluded: true, queuedSkillText: "", communication: { kind: "relay" },
+        });
+        return result();
+      } catch {
+        signal.throwIfAborted();
+        return { ...receipt, reply: "原任务或续办授权已变化，请核对原会话的送达状态。没有另建任务。" };
+      }
+    }
     if (action.startedTaskId) return { ...receipt, reply: `执行任务已创建，编号 ${action.startedTaskId}。可在 Studio 查看启动状态。` };
     if (this.grant(policy, action, receipt) !== "confirm") return { ...receipt, reply: "本地执行授权已变更，任务没有启动。" };
     let recorded = receipt;
@@ -1350,10 +1444,18 @@ export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data"
       if (bot.id !== action.botId || bot.profileId !== action.profileId || bot.permission !== action.permission) throw new HostError("conflict", "处理 Bot 的模型渠道或权限已变更，请重新提交任务。");
       signal.throwIfAborted();
       const text = policy.rules ? `该任务从猩球办公发起。主人设置的禁止事项：${policy.rules}\n\n任务内容：\n${action.text}` : action.text;
-      const { task } = await this.f.tasks.createTask({ title: action.title, workspaceId: action.workspaceId, executorBotId: bot.id, firstSession: { profileId: bot.profileId, text } }, (created) => {
+      const { task, session } = await this.f.tasks.createTask({ title: action.title, workspaceId: action.workspaceId, executorBotId: bot.id, firstSession: { profileId: bot.profileId, text } }, (created) => {
         recorded = { ...receipt, action: { ...action, startedTaskId: created.id } };
         this.saveReceipt(key, recorded);
       });
+      if (session) {
+        // Existing receipts lacking this original binding cannot be upgraded by matching a later session's title.
+        try {
+          const { origin } = runBinding(this.host, bot, task.id, session.id);
+          recorded = { ...recorded, action: { ...action, startedTaskId: task.id, origin } };
+          this.saveReceipt(key, recorded);
+        } catch { /* A missing continuation capability does not undo the first dispatch. */ }
+      }
       return { ...recorded, reply: `Studio 已启动执行任务「${task.title}」，编号 ${task.id}。` };
     } catch (error) {
       signal.throwIfAborted();

@@ -27,11 +27,14 @@ test("bot chat can isolate read-only work or keep the source directory on each l
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     const input = page.getByRole("textbox", { name: "输入消息", exact: true });
     const dialog = page.locator(".bot-home-work-dialog");
-    const tree = dialog.getByRole("checkbox", { name: "创建独立工作树" });
+
     const cards = async () => (await snapshot(studio)).tasks.filter(t => t.holderBot?.id === bot.id);
     const send = async (text: string) => { await input.fill(text); await input.press("Enter"); };
     const verify = async (count: number, title: string, isolated: boolean) => {
-      await dialog.getByRole("button", { name: "创建并开始" }).click();
+      const receipt=page.locator(".turn-work-card").filter({hasText:title});
+      await expect(receipt).toContainText(isolated?"独立工作树":"原项目目录",{timeout:15000});
+      await expect(receipt).toContainText("SuperCards");
+      await expect(receipt).toContainText(title==="对决入场"?"负责带队":"负责执行");
       await expect(dialog).toHaveCount(0, { timeout: 15000 });
       await expect.poll(async () => (await cards()).length).toBe(count);
       const card = (await cards()).find(t => t.title.includes(title))!;
@@ -42,32 +45,28 @@ test("bot chat can isolate read-only work or keep the source directory on each l
       expect(readFileSync(join(dir, "sample.txt"), "utf8").trim().replaceAll("\r\n", "\n")).toBe(isolated ? "lark\ntern" : "本地未提交");
     };
     await send(reviewFolder);
-    await expect(tree).not.toBeChecked();
-    await tree.check();
-    await expect(dialog).toContainText("不包含未提交改动");
-    await expect(dialog).toContainText("只读审查");
-    await screenshot(app, "studio", "bot-home-isolated", page);
-    await verify(1, "目录结构", true);
+    await verify(1,"目录结构",false);
     await send(startup);
-    await expect(tree).not.toBeChecked();
-    await verify(2, "启动流程", false);
+    await verify(2,"启动流程",false);
     await send(inventory);
-    await expect(tree).toBeChecked();
-    await tree.uncheck();
-    await expect(dialog).toContainText("包含当前未提交的改动");
-    await dialog.getByRole("button", { name: "取消", exact: true }).click();
-    await expect(input).toHaveText("");
-    await expect(page.locator(".msg-user").filter({hasText:inventory})).toHaveCount(1);
+    await verify(3,"工程清单",true);
+    await page.getByTestId("scope-all").click();
+    await page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true}).click();
+    await verify(3,"目录结构",false);
+    await verify(3,"工程清单",true);
     await send(team);
-    await expect(tree).not.toBeChecked();
-    await tree.check();
-    await expect(dialog).toContainText("不包含未提交改动");
-    await verify(3, "对决入场", true);
+    await verify(4,"对决入场",false);
+    const lead=page.locator(".turn-work-card").filter({hasText:"对决入场"});
+    await expect(lead.getByRole("button",{name:"停止全部"})).toBeVisible();
+    await screenshot(app,"studio","private-lead-running",page);
+    await lead.getByRole("button",{name:"停止全部"}).click();
+    await expect(lead).toContainText("已暂停");
+    await screenshot(app,"studio","private-lead-paused",page);
     expect(readFileSync(join(ws.path, "sample.txt"), "utf8")).toBe("本地未提交");
   } finally { await studio.close(); }
 });
 
-test("bot home remembers independent work and leadership separately and prevents duplicate cards", async () => {
+test("bot home scopes independent work and leadership to one request and prevents duplicate cards", async () => {
   test.setTimeout(150_000);
   const denied = "在PrivateDesk项目修复支付按钮";
   const check = "在GuideBook项目排查目录缺页";
@@ -83,8 +82,9 @@ test("bot home remembers independent work and leadership separately and prevents
   const studio = await launchStudio({ mockScript: composerModel(({ 本人, 可用项目 }) => {
     visibleProjects = 可用项目.map(p => p.名称);
     if (本人 === denied) return assign(本人, "修复支付按钮", { project: 999 });
-    if (本人 === check) return assign(本人, "排查目录缺页", { project: 可用项目.find(p => p.名称 === "GuideBook")?.编号, changesAllowed: false });
-    return decisions.get(本人) ?? { action: "chat" };
+    if (本人 === check) return assign(本人, "排查目录缺页", { confirmFirst:true,project: 可用项目.find(p => p.名称 === "GuideBook")?.编号, changesAllowed: false });
+    const request=decisions.get(本人);
+    return !request ? {action:"chat"} : [ "请修复结算图标", "请开发一套完整的仓储系统" ].includes(本人) ? request : {...request,confirmFirst:true};
   }) });
   try {
     const { page, app } = studio;
@@ -206,7 +206,7 @@ test("bot home remembers independent work and leadership separately and prevents
     await expect(prompt).toContainText("下级按各自的权限执行");
     await shot("lead-first");
     await cancel(team, 3);
-    expect((await grants(alice)).map(g => g.kind)).toEqual(["execute", "execute"]);
+    expect(await grants(alice)).toEqual([]);
     await send(team);
     await confirm(true);
     await created(4, shop, true, "开发一套完整的商城系统");
@@ -234,19 +234,10 @@ test("bot home remembers independent work and leadership separately and prevents
     };
     const revoke = (ws: Workspace, kind: string) => page.getByRole("button", { name: "撤销授权 " + ws.name + " · " + kind, exact: true });
     await scope();
-    await expect(revoke(shop, "带队")).toBeVisible();
-    await revoke(shop, "独立开工").scrollIntoViewIfNeeded();
-    await shot("separate-grants");
-    await revoke(shop, "独立开工").click();
-    await expect(revoke(shop, "独立开工")).toHaveCount(0);
-    await close();
-    expect(await grants(alice)).toContainEqual({ workspaceId: shop.id, kind: "lead" });
-    await scope();
-    await expect(revoke(docs, "独立开工")).toBeVisible();
-    await expect(revoke(shop, "独立开工")).toHaveCount(0);
-    await revoke(shop, "带队").click();
     await expect(revoke(shop, "带队")).toHaveCount(0);
-    expect(await grants(alice)).toEqual([{ workspaceId: docs.id, kind: "execute" }]);
+    await expect(revoke(shop, "独立开工")).toHaveCount(0);
+    await expect(revoke(docs, "独立开工")).toHaveCount(0);
+    expect(await grants(alice)).toEqual([]);
     await close();
     await send(next);
     await expect(prompt.getByRole("button", { name: "创建并开始" })).toBeVisible();

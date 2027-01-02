@@ -95,6 +95,11 @@ export class ReleasePlans {
   constructor(private host:Host, private ops = {releaseCheckout, snapshot, executeGit, executeRelease}) {}
   private get store() { return this.host.store; }
   private all(): Run[] { return JSON.parse(this.store.getKv(key)?.value ?? "[]"); }
+  /** Several standalone steps in a direct relay represent one commission. Never group unrelated work by source chat. */
+  focusOperations() {
+    return this.all().flatMap(run => run.direct ? Object.values(run.cards).flatMap(taskId =>
+      taskId ? [{ taskId, operation: run.request.operation }] : []) : []);
+  }
   private save(run:Run) {
     const rows = this.all(), i = rows.findIndex(r=>r.request.operation === run.request.operation);
     if (i < 0) rows.push(run);

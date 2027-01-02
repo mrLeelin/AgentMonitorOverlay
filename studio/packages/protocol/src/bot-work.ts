@@ -122,6 +122,8 @@ export interface BotWorkCard {
   acceptedAt?: Timestamp;
   /** A single current independent execution, never a managed card or a follower. */
   executionSessionId?: Id;
+  /** Execution location chosen for a private commission, including pending lead startup. */
+  checkout?: "source" | "isolated";
   inactiveDays?: number;
   progress?: { accepted: number; total: number };
   checklist?: { completed: number; total: number; next?: string };

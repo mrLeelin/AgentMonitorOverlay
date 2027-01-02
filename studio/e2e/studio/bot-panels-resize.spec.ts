@@ -15,9 +15,39 @@ async function dragBy(page: Page, locator: ReturnType<Page["locator"]>, dx: numb
   await page.mouse.up();
 }
 
+test("private commission shows a compact receipt instead of a dialog at narrow widths",async()=>{
+  const studio=await launchStudio({taskSidebar:false,mockScript:composerModel(({本人})=>
+    assign(本人,"项目目录结构说明",{changesAllowed:false,useWorktree:false}),
+    ()=>({kind:"text",text:"正在阅读项目目录。".repeat(70),chunks:100,delayMs:200}))});
+  try {
+    const {page,app}=studio;
+    const ws=await project(studio,"AmoStudio");
+    const bot=await studio.api<StudioBot>("POST","/api/bots",{name:"项目助手",avatar:"mascot:A1",purpose:"整理项目文档",memory:"",
+      profileId:"codex-mock",model:"mock-model",effort:"medium",workspaceId:ws.id,enabled:true});
+    await studio.api("POST","/api/bots/"+bot.id+"/home",{});
+    await page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true}).click();
+    const input=page.getByRole("textbox",{name:"输入消息",exact:true});
+    await input.fill("在 AmoStudio 项目里，整理一份项目目录结构说明，仅读取文件。");
+    await input.press("Enter");
+    const card=page.getByRole("article",{name:"工作卡 · 项目目录结构说明"});
+    await expect(card).toContainText("原项目目录",{timeout:15000});
+    await expect(card.getByRole("button",{name:"停止执行"})).toBeVisible();
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
+    const win=await app.browserWindow(page);
+    await win.evaluate(main=>{main.setMinimumSize(320,280);main.setSize(700,526);});
+    await expect.poll(()=>page.evaluate(()=>innerWidth)).toBeLessThan(750);
+    await expect(page.getByRole("button",{name:"展开 Bot 侧栏"})).toBeVisible();
+    await card.scrollIntoViewIfNeeded();
+    await expect(card.getByRole("button",{name:"查看任务"})).toBeInViewport();
+    await card.getByRole("button",{name:"停止执行"}).click({trial:true});
+    expect(await card.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+    await screenshot(app,"studio","private-auto-narrow",page);
+  } finally {await studio.close();}
+});
+
 test("bot home confirmation keeps the chosen size and its actions within the window", async () => {
   const studio = await launchStudio({ taskSidebar: false, mockScript: composerModel(({ 本人 }) =>
-    assign(本人, "项目目录结构说明", { changesAllowed: false, useWorktree: false })) });
+    ({...assign(本人, "项目目录结构说明", { changesAllowed: false, useWorktree: false }),confirmFirst:true})) });
   try {
     const { page, app } = studio;
     const ws = await project(studio, "AmoStudio");
@@ -48,7 +78,7 @@ test("bot home confirmation keeps the chosen size and its actions within the win
     });
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(750);
     expect(await dialog.locator("blockquote").evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
-    await screenshot(app, "studio", "bot-home-confirm-dark", page);
+    await screenshot(app, "studio", "bot-home-requested-preview", page);
     const projectPath = dialog.locator(".bot-home-project code");
     await expect(projectPath).toBeHidden();
     await button("完整路径").click();

@@ -80,7 +80,7 @@ export interface Task {
   /** Snapshot-only. Points to the actual submitted version in the existing review flow. */
   commissionedReview?: { resultId: Id; sessionId: Id };
   /** Host projection for local deliveries only. A board gesture must name the version it saw. */
-  finalDelivery?: { mode: "delivery" | "strict" | "auto"; pendingId?: Id; reopenedId?: Id; manual?: true; delivered?: true; checking?: true; adoptionPending?:true; recognizedAt?:Timestamp };
+  finalDelivery?: { mode: "delivery" | "strict" | "auto"; pendingId?: Id; deliveredId?: Id; reopenedId?: Id; manual?: true; delivered?: true; checking?: true; adoptionPending?:true; recognizedAt?:Timestamp };
   /** Explicit local opt-in for an otherwise conversational task. */
   personalReview?: true;
   /** A separate commissioning entry exists. Always resolve the live destination before navigating. */

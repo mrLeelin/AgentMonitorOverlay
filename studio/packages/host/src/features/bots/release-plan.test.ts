@@ -105,6 +105,9 @@ it("hands verified evidence back to the original bot, then reuses the affected c
   const final=await submit(second,"已补充风险");
   await control("accept",final);
   expect((await status()).stages.map(s=>s.status)).toEqual(["已验收","已验收"]);
+  expect(plan.focusOperations()).toEqual(expect.arrayContaining([
+    {taskId:first,operation:r.operation}, {taskId:second,operation:r.operation},
+  ]));
   expect(store.listTasks()).toHaveLength(before+2);
 },45000);
 

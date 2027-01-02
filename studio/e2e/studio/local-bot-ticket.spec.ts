@@ -157,7 +157,7 @@ test("Bot opens a local ticket using the real composer and starts a filed ticket
 
 test("Bot slash, manual drafting, original messages and excerpts keep the commissioning chat", async () => {
   const own = studio = await launchStudio({ mockScript: composerModel(({ 本人 }) =>
-    本人 === "修复窗口尺寸，并保留现场截图。" ? assign(本人, "修复窗口尺寸") : { action: "chat" }) });
+    本人 === "修复窗口尺寸，并保留现场截图。" ? {...assign(本人, "修复窗口尺寸",{changesAllowed:false}),confirmFirst:true} : { action: "chat" }) });
   const workspace = await project(own, "convert-ticket-fixture");
   const bot = await createBot(own, workspace, "转单机器人");
   const { page } = own;
@@ -208,7 +208,7 @@ test("Bot slash, manual drafting, original messages and excerpts keep the commis
   await chat.press("Enter");
   await dialog.getByRole("button", { name: "上一步" }).click();
   await fileTicket("斜杠指令开单");
-  // A direct instruction first offers to start ordinary work. Cancelling must leave the chat available.
+  // An explicitly requested preview offers to start ordinary work. Cancelling must leave the chat available.
   const originalTasks = (await snapshot(own)).tasks.map(task => task.id).sort();
   await chat.fill("修复窗口尺寸，并保留现场截图。");
   await chat.press("Enter");

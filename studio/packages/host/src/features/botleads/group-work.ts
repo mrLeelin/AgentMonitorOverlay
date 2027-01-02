@@ -1,4 +1,4 @@
-import { botCanSeeProject, groupApprovalRounds, groupSendDecision, GROUP_WORK_TEXT_MAX, quoteBotReference, splitRoleUpdate, supportsLeadRuntime, taskManagement, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX,
+import { botCanSeeProject, groupApprovalRounds, groupSendDecision, latestGroupTopic, type GroupPrompt, GROUP_WORK_TEXT_MAX, quoteBotReference, splitRoleUpdate, supportsLeadRuntime, taskManagement, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX,
   type BotGroup, type GroupWorkBoard, type GroupWorkCard, type GroupWorkDraft, type GroupWorkPreview, type GroupWorkReceipt,
   type GroupWorkSource, type GroupWorkTarget, type Id, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
@@ -157,6 +157,24 @@ export class GroupWork {
         read.includes(bot.id),write.includes(bot.id),project.path,project.allowedBotIds,executionPolicyRevision(this.host.store)]);
       return [bot.id,{purpose,read:read.includes(bot.id),write:write.includes(bot.id),mode:access[bot.id],stamp}];
     }));
+  }
+
+  /** Match the latest actionable conversation, even before it has a task. No approval token leaves this view. */
+  focusPrompt(): GroupPrompt[] {
+    const posts = this.host.bots.posts(this.group.id);
+    const root = latestGroupTopic(posts), c = root?.coordination;
+    if (!root || !c || c.stopped || c.issue || root.scope?.invite) return [];
+    const summary = posts.find(p => p.coordination?.rootId === root.id && p.coordination.stage === "summary");
+    const base = { groupId: this.group.id, postId: root.id, device: c.device };
+    if (c.commitApproval && !summary?.replies.some(r => r.status === "completed" && r.result?.trim()))
+      return [{ ...base, kind: "approval", version: fingerprint(c.commitApproval) }];
+    if (!this.group.policy || !root.scope?.workspaceId || !summary ||
+      this.links.some(l => l.sources.some(s => s.postId === root.id || s.postId === summary.id))) return [];
+    const project = this.host.store.getWorkspace(root.scope.workspaceId);
+    if (!project || project.archivedAt) return [];
+    const leads = this.autoLeads(project, Object.fromEntries(this.eligible(project).map(b => [b.id, this.access(project,b)])));
+    const draft = groupSendDecision(posts, this.group.policy, leads, c.device);
+    return draft ? [{ ...base, kind: "start", version: fingerprint(draft) }] : [];
   }
 
   private checkAutoStart(d: GroupWorkDraft, project: Workspace) {

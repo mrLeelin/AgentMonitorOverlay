@@ -6,21 +6,21 @@ import { launchStudio, screenshot } from "../support/studio.js";
 import { project as fixtureProject } from "../support/bot-lead-local.js";
 import { assign, composerModel } from "../support/bot-composer.js";
 
-test("new bot requires explicit separate permission and resumes work after completion with commissioned review turned off", async () => {
+test("requested previews authorize one job and resumes work after completion with commissioned review turned off", async () => {
   const draft = "请修复登录按钮，使用原项目目录";
   const team = "请开发一套完整的商城系统";
   const checkout = "请修复结算图标";
   const studio = await launchStudio({ mockScript: composerModel(({ 本人 }) => {
-    if (本人 === draft) return assign(本人, "修复登录按钮", { useWorktree: false });
-    if (本人 === team) return assign(本人, "开发一套完整的商城系统", { kind: "lead" });
-    if (本人 === checkout) return assign(本人, "修复结算图标", { useWorktree: false });
+    if (本人 === draft) return {...assign(本人, "修复登录按钮", { useWorktree: false }),confirmFirst:true};
+    if (本人 === team) return {...assign(本人, "开发一套完整的商城系统", { kind: "lead" }),confirmFirst:true};
+    if (本人 === checkout) return {...assign(本人, "修复结算图标", { useWorktree: false }),confirmFirst:true};
     return { action: "chat" };
   }) });
   const { app, page } = studio;
   try {
     const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("ShopStudio") });
     const bot = await studio.api<StudioBot>("POST", "/api/bots", {
-      name: "商城开发助手", purpose: "开发商城并修复问题", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
+      name: "商城开发助手", purpose: "开发商城并修复问题", executionMode:"standard", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
     });
     await studio.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
     const tasks = async () => (await studio.api<StateSnapshot>("GET", "/api/state")).tasks.filter(t => t.workspaceId === ws.id && !t.botId && !t.archivedAt);
@@ -48,7 +48,8 @@ test("new bot requires explicit separate permission and resumes work after compl
     await expect(confirm).toContainText(ws.name);
     await screenshot(app, "studio", "bot-home-first", page);
     await confirm.getByText("取消", { exact: true }).click();
-    await expect(input).toHaveText(draft);
+    await expect(input).toHaveText("");
+    await expect(page.getByTestId("msg-user").filter({hasText:draft})).toHaveCount(1);
     expect(await tasks()).toHaveLength(0);
     await send(draft);
     await expect(confirm.getByText(/由它带队分工/)).toHaveCount(0);
@@ -75,8 +76,6 @@ test("new bot requires explicit separate permission and resumes work after compl
     await page.getByRole("button", { name: "机器人设置", exact: true }).click();
     await page.getByRole("button", { name: "工作范围与自主工作" }).click();
     const revoke = page.getByRole("button", { name: /撤销授权 .*独立开工/ });
-    await expect(revoke).toHaveCount(1);
-    await revoke.click();
     await expect(revoke).toHaveCount(0);
     await page.keyboard.press("Escape");
     if (await page.getByTestId("bot-action").isVisible()) await page.keyboard.press("Escape");
@@ -132,7 +131,7 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
   try {
     const ws = await fixtureProject(studio, "ShopStudio");
     const bot = await studio.api<StudioBot>("POST", "/api/bots", {
-      name: "商城开发助手", purpose: "开发商城并修复问题", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
+      name: "商城开发助手", purpose: "开发商城并修复问题", executionMode:"standard", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
     });
     await studio.api("POST", `/api/bots/${bot.id}/home`, {});
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
@@ -140,7 +139,8 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
     const cards = async () => (await studio.api<StateSnapshot>("GET", "/api/state")).tasks.filter(t => t.holderBot?.id === bot.id);
     await input.fill("请开发商城页面");
     await input.press("Enter");
-    await page.getByRole("button", { name: "创建并开始" }).click();
+    await expect(page.locator(".turn-work-card")).toHaveCount(1,{timeout:15000});
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     await expect(input).toHaveText("");
     const hint = page.locator(".bot-home-work-hint");
     for (const draft of additions) {
@@ -148,7 +148,10 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
       await expect(hint).toHaveCount(0);
       await input.press("Enter");
       await expect(input).toHaveText("");
-      await expect(page.getByTestId("bot-conversation-reply").filter({ hasText: draft })).toContainText("开发商城页面");
+      const source = page.getByTestId("msg-user").filter({ hasText: draft });
+      await expect(source).toHaveCount(1);
+      const itemId = await source.getAttribute("data-item-id");
+      await expect(page.locator('[data-testid="bot-conversation-reply"][data-source-item="'+itemId+'"]')).toContainText("开发商城页面");
       expect(await cards()).toHaveLength(1);
     }
     await input.fill("请修复背包图标");
@@ -157,8 +160,8 @@ test("home chat continues the adjacent task and asks before routing ambiguous ch
     await expect(input).toHaveText("");
     await input.fill("把界面改漂亮点");
     await input.press("Enter");
-    const reply = page.getByTestId("bot-conversation-reply").filter({ hasText: "把界面改漂亮点" });
-    await expect(reply).toContainText(unclear);
+    await expect(page.getByTestId("msg-user").filter({hasText:"把界面改漂亮点"})).toHaveCount(1);
+    await expect(page.getByTestId("msg-agent").last()).toContainText(unclear);
     await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     await expect(page.locator(".toast")).toHaveCount(0, { timeout: 20_000 });
     await screenshot(app, "studio", "bot-home-select-original", page);
@@ -190,7 +193,8 @@ test("chat work card distinguishes unconfirmed delivery from a running session a
     const request = "在 AmoStudio 项目里，整理一份项目目录结构说明，仅读取文件。";
     await input.fill(request);
     await input.press("Enter");
-    await page.getByRole("button", { name: "创建并开始" }).click();
+    await expect(page.locator(".turn-work-card")).toHaveCount(1,{timeout:15000});
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     const card = page.locator(".turn-work-card");
     const action = (name: string) => card.getByRole("button", { name, exact: true });
     const status = card.locator(".turn-work-status");
@@ -208,10 +212,8 @@ test("chat work card distinguishes unconfirmed delivery from a running session a
     expect(await overflow()).toBe(0);
     expect(await card.locator(".employee-actions").evaluate(el => new Set(Array.from(el.querySelectorAll("button"), b => b.offsetTop)).size)).toBe(2);
     await card.screenshot({ path: "screenshots/studio/chat-work-narrow.png" });
-    await action("停止执行").click();
-    await expect(card).toContainText("保留任务");
+    await expect(card).toContainText("原项目目录");
     expect(await overflow()).toBe(0);
-    await action("取消").click();
     await card.evaluate(el => { el.style.removeProperty("max-width"); });
     checked = true;
     const retry = page.waitForRequest("**" + path + "/work/retry");
@@ -232,20 +234,21 @@ test("stopping from the bot chat retains the card and never reports an interrupt
   try {
     const ws = await fixtureProject(studio,"Login");
     const bot = await studio.api<StudioBot>("POST", "/api/bots", {
-      name: "登录界面助手", purpose: "处理登录报错", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
+      name: "登录界面助手", purpose: "处理登录报错", executionMode:"standard", memory: "", profileId: "codex-mock", workspaceId: ws.id, enabled: true,
     });
     await studio.api("POST", `/api/bots/${bot.id}/home`, {});
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
     const input = page.getByRole("textbox", { name: "输入消息", exact: true });
     await input.fill("请修复登录按钮");
     await input.press("Enter");
-    await page.getByRole("button", { name: "创建并开始" }).click();
+    await expect(page.locator(".turn-work-card")).toHaveCount(1,{timeout:15000});
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     const card = page.locator(".turn-work-card").filter({ hasText: "登录按钮" });
+    await expect(card).toContainText("独立工作树");
+    await screenshot(app, "studio", "private-running", page);
     await card.getByRole("button", { name: "停止执行" }).click();
-    await expect(card).toContainText("保留任务");
-    await screenshot(app, "studio", "bot-stop-assignment", page);
-    await card.getByRole("button", { name: "确认", exact: true }).click();
     await expect(card).toContainText("已中断", { timeout: 12000 });
+    await screenshot(app,"studio","private-stopped",page);
     // Wait beyond the Host's 4s settle timer so a transient idle state cannot mask a false receipt.
     await page.waitForTimeout(4500);
     await expect(card).toContainText("已中断");

@@ -21,6 +21,7 @@ export function botLeadsRoutes(host: HostService): Route[] {
     route("GET /api/tasks/:id/bot-lead", ({ params }) => host.botLeads.taskView(params.id)),
     route("GET /api/tasks/:id/bot-lead/terms/:termId", ({ params }) => host.botLeads.term(params.id, params.termId)),
     route("POST /api/tasks/:id/bot-lead/control", ({ params, body }) => host.botLeads.control(params.id, body)),
+    route("POST /api/tasks/:id/bot-lead/stop-tree", ({ params, body }) => host.botLeads.stopTree(params.id!,body)),
     route("POST /api/tasks/:id/bot-lead/legacy-bindings", ({ params, body }) => host.botLeads.bindLegacy(params.id, body)),
     // 换持卡人 on execution cards (Bot 持卡 step 2); lead cards keep the lead handover above.
     route("GET /api/tasks/:id/holder", ({ params }) => host.botLeads.holders.view(params.id)),

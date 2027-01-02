@@ -15,7 +15,7 @@ import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
 import { HOLDER_SWITCH_PREFIX } from "./holder-switch.js";
 import { ROUTE_DECLINE_KEY } from "./task-dispatch-route.js";
 import { WORKSPACE_ALLOWED_BOTS_KEY } from "./workspace-bots.js";
-import { BOT_COMMISSION_PREFIX, COLLABORATION_NOTICE_PREFIX } from "./kv-keys.js";
+import { BOT_COMMISSION_PREFIX, COLLABORATION_NOTICE_PREFIX, BOT_OPERATION_PREFIX, CHAT_COMMIT_PREFIX } from "./kv-keys.js";
 
 // Bot 持卡 step 1 (2026-12-11): the holder comes from the executor record (non-lead cards) or the lead's current term.
 // A term is current while ended_at IS NULL; studio_bot_lead_current_task keeps that to one row per task, so the join
@@ -532,12 +532,24 @@ export class Store extends DocumentStore {
 
   // Permanent deletion (数据管理, 2026-10-14)
 
-  /**
-   * Messages (items) of the deleted sessions and attachment ids from those messages and the deleted filed tasks.
-   */
+  /** A receipt belongs to its originating conversation. Avoid loading tool logs or screenshots for a purge preview. */
+  chatReceipts(sessionIds:readonly Id[],taskIds:readonly Id[],workspaceIds:readonly Id[],groupId?:Id) {
+    if (!sessionIds.length && !taskIds.length && !workspaceIds.length && !groupId) return [];
+    const query=this.db.prepare(`SELECT key,json_extract(value,'$.imageId') AS imageId FROM kv
+      WHERE key>=? AND key<? AND (json_extract(value,'$.origin.id')=? OR
+        json_extract(value,'$.origin.sessionId') IN (SELECT value FROM json_each(?)) OR
+        json_extract(value,'$.jobId') IN (SELECT value FROM json_each(?)) OR
+        json_extract(value,'$.workspaceId') IN (SELECT value FROM json_each(?)))`);
+    return [BOT_OPERATION_PREFIX,CHAT_COMMIT_PREFIX].flatMap(p=>query.all(p,p+"\uffff",groupId??null,
+      JSON.stringify(sessionIds),JSON.stringify(taskIds),JSON.stringify(workspaceIds)));
+  }
+
+  /** Messages of the deleted sessions and attachment ids from those messages, local receipts and deleted filed tasks. */
   countItems(sessionIds: readonly Id[], taskIds: readonly Id[] = [], workspaceIds: readonly Id[] = []): { items: number; attachmentIds: string[] } {
     let items = 0;
     const attachments = new Set<string>();
+    for (const {imageId} of this.chatReceipts(sessionIds,taskIds,workspaceIds))
+      if (typeof imageId==="string") attachments.add(imageId);
     for (const id of workspaceIds) {
       const visual = this.getKv("visual.project:" + id)?.value;
       if (visual) for (const match of visual.matchAll(ATTACHMENT_ID)) attachments.add(match[0]);
@@ -580,6 +592,8 @@ export class Store extends DocumentStore {
       // reject a dangling manager before removing any records, rather than rely on a foreign-key error midway.
       const retained = this.listTasks().find((task) => !tasks.has(task.id) && task.managerTaskId && tasks.has(task.managerTaskId));
       if (retained) throw new Error(`任务「${retained.title || retained.id}」仍归要删除的主控管理，请先转交或解除归属（含已归档任务）`);
+      // Operation details can include screenshots and source excerpts. Keep them no longer than their chat.
+      for (const {key} of this.chatReceipts(ids.sessionIds,ids.taskIds,ids.workspaceIds)) this.deleteKv(String(key));
       each(sessions, "DELETE FROM items WHERE session_id = ?");
       each(sessions, "DELETE FROM annotations WHERE session_id = ?");
       each(sessions, "DELETE FROM decisions WHERE session_id = ?");

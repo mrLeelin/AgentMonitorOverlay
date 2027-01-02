@@ -5,7 +5,7 @@ import { PendingWork } from "../../core/lifecycle.js";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { checkingDelivery, reopenedCompletion, type ModelPrefs, type TaskWorktreeTarget } from "@amo-studio/protocol";
+import { activeWorkSession, managementRoot, checkingDelivery, reopenedCompletion, type ModelPrefs, type TaskWorktreeTarget } from "@amo-studio/protocol";
 import { botWorkLoads, independentBotReview, inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type BotTopicProposal, type Id, type Session, type SessionOptions, type Task, type TaskHolderView, TASK_PLAN_EXECUTION_PERMISSIONS } from "@amo-studio/protocol";
 import { activeManagementTerm, appointmentRequired, assertManagementSession, assertDistinctLeadChain, GROUP_WORK_INPUT, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { DispatchQueue } from "../../core/dispatch-queue.js";
@@ -23,7 +23,7 @@ import { taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
 import { botsEnabled, isBotTask, taskExecutor } from "../botdata/data.js";
-import { appointmentInput, controlInput, uiAppointmentInput } from "./input.js";
+import { appointmentInput, controlInput, stopTreeInput, uiAppointmentInput } from "./input.js";
 import { LegacyLeadTrees } from "./legacy.js";
 import { HolderSwitches } from "./holder.js";
 import { holderSwitch, retiredHolderSession } from "../../store/holder-switch.js";
@@ -190,7 +190,7 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     const latest = policy && (task.column === "review" || task.column === "done") ? this.f.tasks.latestDelivery(task.id) : undefined;
     if (policy) {
       task = { ...task, finalDelivery: { mode: policy.mode,
-        ...(latest?.state === "delivered" ? { delivered: true } : {}),
+        ...(latest?.state === "delivered" ? { delivered: true, deliveredId: latest.id } : {}),
         ...(latest?.state === "delivered" && latest.botDelivery?.status==="pending" && {adoptionPending:true}),
         ...(latest?.state === "delivered" && latest.recognizedAt && {recognizedAt:latest.recognizedAt}),
         ...(latest?.state === "submitted" && !latest.managerTaskId && task.column === "review" ? checkingDelivery(latest) ? { checking: true as const } : { pendingId: latest.id } : {}),
@@ -526,6 +526,48 @@ export class BotLeadsFeature extends Feature<"attachments" | "bots" | "canvases"
     });
     this.schedule(true);
     return receipt;
+  }
+
+  /** Stop only this management tree. A topic, a dependency or a previous appointment is not ownership. */
+  async stopTree(taskId:Id,raw:unknown) {
+    const expected=stopTreeInput(raw);
+    const root=this.requireTask(taskId);
+    this.assertScope(root);
+    const term=this.expected(taskId,expected);
+    if (root.managerTaskId || !root.lead || term.state!=="active" || term.source.kind==="plane")
+      throw new HostError("conflict","请从当前本机总主控停止任务。");
+    const tasks=this.store.listTasks(), byId=new Map(tasks.map(t=>[t.id,t]));
+    const owned=tasks.filter(t=>managementRoot(id=>byId.get(id),t.id)?.id===taskId && t.column!=="done");
+    if (!owned.some(task=>task.id===taskId)) throw new HostError("conflict","任务已经结束。");
+    const ids=owned.map(t=>t.id);
+    const sessions=this.store.sessionsForTasks(ids).filter(activeWorkSession);
+    // Fence pending starts and queued messages before interrupting any runtime.
+    this.host.transaction(()=>{
+      for (const task of owned) {
+        const current=task.lead && this.currentTerm(task.id);
+        if (current && current.state==="active") {
+          this.records.setRunState(current.termId,"paused","用户已停止本次任务及下辖工作。");
+          this.changed(task.id);
+        }
+      }
+      for (const session of sessions) this.f.sessions.inbox.pause(session.id);
+    });
+    const remaining=new Set<Id>();
+    await Promise.all(sessions.map(async session=>{
+      if (session.writer!=="workbench") {
+        remaining.add(session.taskId!);
+        return;
+      }
+      if (!inTurn(session.status) && session.status!=="awaiting-review" && !this.runtime.hasPendingDispatch?.(session.id) &&
+          !this.f.sessions.inbox.isDispatching(session.id) && !session.wake?.loop && !session.wake?.limit && session.goal?.status!=="active") return;
+      try { await this.f.sessions.interrupt(session.id); }
+      catch { remaining.add(session.taskId!); }
+    }));
+    for (const id of ids) if (this.f.tasks.hasStartingSession(id)) remaining.add(id);
+    for (const session of this.store.sessionsForTasks(ids).filter(activeWorkSession))
+      if (inTurn(session.status) || session.status==="awaiting-review" || !this.f.sessions.inbox.isPaused(session.id) ||
+          this.runtime.hasPendingDispatch?.(session.id) || this.f.sessions.inbox.isDispatching(session.id)) remaining.add(session.taskId!);
+    return {paused:ids.filter(id=>!remaining.has(id)),remaining:[...remaining]};
   }
 
   control(taskId: Id, raw: unknown, planeJobId?: Id): BotLeadTaskView {

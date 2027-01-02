@@ -188,16 +188,6 @@ export interface MockModelRequest {
 
 export type MockScript = (req: MockModelRequest) => MockReply;
 
-/** The default model keeps private messages in chat. Tests of work actions provide their own decisions. */
-export function mockPersonalDecision(text: string) {
-  if (!text.startsWith("{")) return;
-  try {
-    const input = JSON.parse(text);
-    if (input.单聊意图 === true && typeof input.本人 === "string" && Array.isArray(input.上下文))
-      return { kind: "text" as const, text: '{"action":"chat"}' };
-  } catch { /* A normal chat message may start with a brace. */ }
-}
-
 /**
  * Default script. Directives in the user text let tests pick behaviour:
  * - `[[shell: <command>]]` → call the shell tool once, then reply `MOCK-DONE`
@@ -221,8 +211,6 @@ export function mockPersonalDecision(text: string) {
  * - anything else → `MOCK: <user text>`, plus ` [images: N]` when the message carried images
  */
 export const defaultScript: MockScript = (req) => {
-  const decision = mockPersonalDecision(req.lastUserText);
-  if (decision) return decision;
   const retry = /\[\[retry(?::(\d+))?\]\]/.exec(req.lastUserText);
   if (retry && !req.afterToolOutput && req.attempt < Number(retry[1] ?? 2)) return { kind: "disconnect" };
   const view = /\[\[view-image:\s*([^\]]+)\]\]/.exec(req.lastUserText);

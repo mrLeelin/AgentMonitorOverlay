@@ -21,6 +21,8 @@ export const SESSION_WORKTREE_SWITCH_PREFIX = "sessions.worktree-switch:";
 export const SESSION_GIT_BASE_PREFIX = "sessions.git-base:";
 export const COLLABORATION_NOTICE_PREFIX = "bots.collaboration-notice:";
 export const GROUP_COLLABORATION_PREFIX = "group-collaboration:";
+export const BOT_OPERATION_PREFIX = "bots.operation:";
+export const CHAT_COMMIT_PREFIX = "chat.git-receipt:";
 
 export const KV_KEYS: readonly KvKey[] = [
   { key: "external.plugin:", scope: "module", owner: "plugins/external/manager.ts", what: "外部插件本机安装、授权、设置、工作区数据和上一版快照" },
@@ -176,6 +178,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.items:", scope: "bot", owner: "features/bots/items.ts", what: "Bot 用 bot_item_add / bot_item_set 记的事项（交付或要用户决定的事），结束的留两周，随 Bot 删除" },
   { key: "bots.lessonHistory:", scope: "bot", owner: "features/botdata/lessons.ts", what: "经验冲突处理前的规则、来源和选择，随机器人删除" },
   { key: "bots.work:", scope: "bot", owner: "features/bots/work.ts", what: "按机器人记录跟进条件、通知和独立工作来源，任务进度读取原卡" },
+  { key: BOT_OPERATION_PREFIX, scope: "operation", owner: "features/bots/operation-record.ts", what: "聊天内操作的实际回执与截图引用，清理原会话、团队、工作或项目时一同清理" },
+  { key: CHAT_COMMIT_PREFIX, scope: "operation", owner: "features/bots/chat-commit.ts", what: "聊天内本地 Git 提交的防重记录和已核实的提交号" },
   { key: "bots.groupWork:", scope: "bot", owner: "features/botleads/group-work.ts", what: "按团队记录本人选定的来源和交办回执，删除团队时清除关联，任务保留" },
   { key: GROUP_COLLABORATION_PREFIX, scope: "task", owner: "features/botleads/group-work.ts", what: "从群聊方案确认的新主控的协作方式和有限复验授权" },
   { key: "bots.commission:", scope: "task", owner: "features/bots/work.ts", what: "机器人独立交办。1 为正式验收，chat 为仅在对话中交付" },

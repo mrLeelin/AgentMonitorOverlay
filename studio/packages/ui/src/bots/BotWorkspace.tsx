@@ -128,6 +128,21 @@ export function BotWorkspace({ bot, context, selectedSession, children }: {
   const jobs = usePlaneJobs(link, bot.id, teamTasksEnabled && expanded && tab === "home");
   const [items, reloadItems] = useBotItems(link, bot.id);
   const work = useBotWork(link, bot.id, online !== false);
+  // At this width the sidebar floats over the chat. Collapse it once on arrival or
+  // when entering the narrow layout, while still allowing the person to reopen it.
+  const receipt=work.board?.cards.find(c=>c.checkout && c.sourceSessionId===activeSession?.id)?.taskId;
+  useEffect(()=>{
+    if (!workspaceEl || !receipt) return;
+    let narrow=false;
+    const observer=new ResizeObserver(([entry])=>{
+      if (!entry || !entry.contentRect.width) return;
+      const overlay=entry.contentRect.width<=500;
+      if (overlay && !narrow && !workspaceEl.querySelector(".bot-workspace-panel:focus-within")) expand(false);
+      narrow=overlay;
+    });
+    observer.observe(workspaceEl);
+    return ()=>observer.disconnect();
+  },[workspaceEl,receipt]);
   const activity = workStatus(work.board);
   const listOpen = tab === "chats" || tab === "home" || !!activeSession && activeSession !== home;
   const [sidebar, setSidebar] = useLiveResource<BotSidebarData>({

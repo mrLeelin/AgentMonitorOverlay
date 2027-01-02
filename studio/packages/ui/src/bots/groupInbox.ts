@@ -116,13 +116,14 @@ export function useGroupInbox(link: HostLink) {
     const deliveryAt = deliveries.find(r => r.kind === "group" && r.id === g.id)?.createdAt;
     const messageAt = g.latestMessageAt ?? "";
     if (!deliveryAt && !manual.has("group:" + g.id) && messageAt <= (seen.groups[g.id] ?? seen.since)) return [];
-    return [{...g, deliveryAt, activityAt: deliveryAt && deliveryAt > messageAt ? deliveryAt : messageAt}];
+    const unreadChat = manual.has("group:" + g.id) || messageAt > (seen.groups[g.id] ?? seen.since);
+    return [{...g, unreadChat, deliveryAt, activityAt: deliveryAt && deliveryAt > messageAt ? deliveryAt : messageAt}];
   }).sort((a, b) => b.activityAt.localeCompare(a.activityAt));
   function clear(group: GroupActivity) {
     if (group.latestMessageAt) markSeen(group.id, group.latestMessageAt);
     if (manual.has("group:" + group.id)) manual.toggle("group:" + group.id);
   }
-  return { groups, unread, manual, clear, botDeliveries, markDeliveries };
+  return { groups, unread, manual, clear, botDeliveries, deliveries, markDeliveries };
 }
 
 // Reuse the shell's show-only command. The workbench owns navigation, including closing any open dialog.

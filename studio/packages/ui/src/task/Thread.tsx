@@ -1,4 +1,4 @@
-import { acceptsBotMessages, sessionRoutingMention, splitFileRefItems } from "@amo-studio/protocol";
+import { acceptsBotMessages, sessionRoutingMention } from "@amo-studio/protocol";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { draftRoutingPicks, readComposerDraft, writeSessionDraft } from "./sessionDraft.js";
 import { pausedLead, ResumeLeadButton } from "./ResumeLead.js";
@@ -38,7 +38,7 @@ import { MessageQueue } from "./MessageQueue.js";
 import { historyText } from "./historyText.js";
 import { inputHistory, rememberInput, repeatedReferences, type BotRouting } from "./inputHistory.js";
 import { QUICK_COMMIT, recalledPicks, splitMentionRefs, type MentionPick } from "../attach/mentions.js";
-import { RecipientNotice, recipientSendKey, resolveBotMentions, sendBotRequests, useBotRecipients, useMentionQuestion } from "../attach/useBotRecipients.js";
+import { RecipientNotice, recipientSendKey, sendBotRequests, useBotRecipients } from "../attach/useBotRecipients.js";
 import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
 import { useChatCollaboration } from "../bots/ReleasePlan.js";
 import { AttachLink } from "../attach/MessageAttachments.js";
@@ -303,7 +303,7 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
     onJump(id);
   };
 
-  const botSend = useRef<{ key: string; id: string; resolved?: boolean } | undefined>(undefined);
+  const botSend = useRef<{ key: string; id: string } | undefined>(undefined);
   const botInFlight = useRef(false);
   const [sendingBot, setSendingBot] = useState(false);
   const botReply = useBotReplyDraft(link, sessionId, localTicketBot, bots);
@@ -359,7 +359,8 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const assignment = useAssignWork(() => input.current?.focus());
   const assignWork = assignment.action;
   const ticketActions = localTicketBot && !botBlock && session?.writer === "workbench" ? [...(assignWork ? [assignWork] : []), ...mentions.actions] : mentions.actions;
-  const goal = useSessionGoal(link, session);
+  // 机器人聊天不提供目标操作。Claude 的目标查询会在会话里实际发送一条本地命令。
+  const goal = useSessionGoal(link, session, !botChat);
   const settings = useSettings(link);
   const { choices } = useSessionChoices(link, session, profile);
   const canGoal = !!goal?.supported && !botChat && !leadReadOnly && session?.writer === "workbench";
@@ -626,10 +627,6 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const commitConflict = committing && (!!botTargets.recipients.length || !!botReply.current || assignment.active);
   const commitNotice = "快速提交只适用于当前会话。请将它和给机器人的消息分开发送，两项选择都已保留。";
   const address = JSON.stringify([sessionId, botTargets.picked, botTargets.delegated, botTargets.recipients, assignment.active, committing]);
-  const latestAddress = useRef(address);
-  latestAddress.current = address;
-  const recipientQuestion = useMentionQuestion({ link, draft, address, picked: botTargets.picked, field: input, sending: sendingBot, images: attach.images,
-    source: { sourceSessionId: sessionId ?? undefined, recipients: botTargets.recipients, delegated: botTargets.delegated } });
   const preview = useAssignmentPreview(sessionId, botTargets, draft, attach.images, mentions.preview, onError,
     [address, assignment.target, assignment.readOnly, assignment.useWorktree, session?.workspaceId, task?.topicId, goalMode, isRevising, referring, remote]);
   function canPreviewAssignment() {
@@ -719,26 +716,10 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
   const dispatchCount = !botReply.current && botTargets.recipients.length && canPreviewAssignment() &&
     (assignment.active || !canGoal || goalCommand(draft) === null)
     ? botTargets.recipients.length : 0;
-  const personalMessage=(()=>{
-    if (localTicketBot && !attachHold) {
-      try { return resourceMessage(mentions.preview(draft),attach.images); }
-      catch { return; } // A stale inline token is handled by the normal send validation.
-    }
-  })();
   const homeWork = useHomeWorkComposer({
-    link, bot: localTicketBot, sessionId, text: personalMessage?.text??"", visibleText: personalMessage ? splitFileRefItems(personalMessage.text).text : draft, attachments:personalMessage?.ids,
-    eligible: !committing && !botReply.current && !goalMode && !isRevising && !assignment.active && !preview.prepared && !referring &&
-      !botTargets.recipients.length && !mentions.routing(draft).length,
-    disabled: !canOpenTicket || !!remote || session?.writer !== "workbench",
-    profiles, focusDraft: () => input.current?.focus(), onError, onOriginal: leadDirectory?.onTask,
-    onSent: () => {
-      if (currentComposer.current?.id !== sessionId || currentComposer.current.text !== draft) return;
-      if (sessionId) rememberInput(sessionId, draft, picks, { at: Date.now(), sent: draft.trim() });
-      if (personalMessage) attach.reset();
-      mentions.clearPicks();
-      setDraft("");
-      jumpToEnd();
-    },
+    link, bot: localTicketBot, sessionId, profiles,
+    disabled: !!remote || session?.writer !== "workbench",
+    focusDraft: () => input.current?.focus(), onOriginal: leadDirectory?.onTask,
   });
 
   async function send(action: "send" | "opposite" | "now" = "send") {
@@ -820,22 +801,13 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       const attemptKey = "amo.botSend:" + sessionId;
       const saved = readStoredJson(attemptKey) as Partial<NonNullable<typeof botSend.current>> | undefined;
       if (botSend.current?.key !== key) botSend.current = saved?.key === key && typeof saved.id === "string"
-        ? { key, id: saved.id, resolved: saved.resolved === true } : { key, id: crypto.randomUUID() };
+        ? { key, id: saved.id } : { key, id: crypto.randomUUID() };
       const attempt = botSend.current;
       botInFlight.current = true;
       setSendingBot(true);
       try {
         const { id } = attempt;
         const body = { id, sourceSessionId: sessionId, text: message.text, ...(message.ids.length ? { attachments: message.ids } : {}) };
-        if (!attach.empty && !attempt.resolved) {
-          const result = await resolveBotMentions(link, { ...body, recipients, delegated, ...recipientQuestion.binding });
-          if (currentComposer.current?.id !== sessionId || currentComposer.current.text !== draft) return;
-          if (latestAddress.current !== address) return onError?.("收件人或投递方式已经变化，原消息尚未发送。");
-          const action = recipientQuestion.receive(result);
-          if (action === "clarify") return;
-          if (action === "preview") return previewAssignment();
-          attempt.resolved = true;
-        }
         writeStoredJson(attemptKey, attempt);
         if (delegated && recipients.length > 1) await call(link, "POST /api/bot-mentions", {}, { ...body, recipients });
         else if (delegated) await call(link, "POST /api/bots/:id/mentions", { id: recipients[0]!.botId }, { ...body, destination: recipients[0]!.destination });
@@ -875,7 +847,6 @@ export function Thread({ link, onShowParticipants, bots, botsEnabled, botBlock, 
       if (!(await runInputCommand(command.command, command.args, draft))) setDraft((d) => (d.trim() ? d : text));
       return;
     }
-    if (await homeWork.intercept()) return;
     // Clear at once so the next message can be typed while this one is on its way; put it back if sending failed
     // (and nothing new was typed meanwhile). Clearing after the request would wipe what was typed in between.
     const content = text ? mentions.expand(text) : "";
@@ -1076,7 +1047,7 @@ ${d}` : restored));
             </button>
           ))}
           <div className="thread-inner">
-            {emptyBot && !deliveryCards?.length && !conversationItems.some((item) => item.type === "user" || item.type === "agent" || item.id.startsWith("bot-assignment:") || item.type === "notice" && item.key === "bot-memory") && <div className="bot-workspace-chat-welcome"><BotChatEmpty bot={emptyBot} /></div>}
+            {emptyBot && !deliveryCards?.length && !conversationItems.some((item) => item.type === "user" || item.type === "agent" || item.id.startsWith("bot-assignment:") || item.type === "notice" && (item.botConversation || item.key === "bot-memory")) && <div className="bot-workspace-chat-welcome"><BotChatEmpty bot={emptyBot} /></div>}
             {!session && leadReadOnly && <div className="thread-empty">主控会话会在任命或恢复后创建。可以先查看专题和交付记录。</div>}
             {!session && !leadReadOnly && (emptyAction ? (
               <div className="thread-empty-stage">{emptyAction}</div>
@@ -1254,10 +1225,9 @@ ${d}` : restored));
               <button type="button" className="link-btn" onClick={mentions.restoreRecipients}>使用上次的收件人</button></div>}
             {!isRevising && !goalMode && canMentionBot && <RecipientNotice text={draft} bots={availableBots} bound={botTargets.input.botMentions} pick={mentions.dropBot?.pick} disabled={!canSend || sendingBot} plain={() => void send()} />}
             {dispatchCount > 1 && !assignment.active && !preview.prepared && botTargets.preview}
-            {recipientQuestion.notice}
             {preview.notice(previewAssignment)}
             {canOpenTicket && localTicketBot && !botTargets.recipients.length && !goalMode && !isRevising && !preview.prepared && <DispatchBar bot={localTicketBot} assignment={assignment} />}
-            {!botTargets.input.botMentions.length && homeWork.hint}
+            {homeWork.hint}
             {homeWork.dialog}
             {botReply.field}
             <div className="chat-input">

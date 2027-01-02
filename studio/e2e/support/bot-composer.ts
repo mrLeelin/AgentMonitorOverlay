@@ -22,6 +22,6 @@ export function composerModel(decide: (conversation: Conversation) => object, re
   });
 }
 
-export function assign(evidence: string, title: string, options: { kind?: "execute" | "lead"; changesAllowed?: boolean; useWorktree?: boolean; project?: number } = {}) {
+export function assign(evidence: string, title: string, options: { kind?: "execute" | "lead"; confirmFirst?:true; changesAllowed?: boolean; useWorktree?: boolean; project?: number } = {}) {
   return { action: "assign", kind: "execute", changesAllowed: true, title, evidence, ...options };
 }

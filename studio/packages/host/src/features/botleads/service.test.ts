@@ -1070,6 +1070,55 @@ it("cancels a pending upgrade before handoff and leaves the original session wri
   expect(host.botLeads.currentTerm(task.id)).toBeNull();
 });
 
+it("interrupts a running worker through the root and holds subsequent inbox work",async()=>{
+  const {taskId,topicId}=host.botLeads.appoint(newRoot());
+  await settled("appoint");
+  const term=host.botLeads.currentTerm(taskId)!;
+  const worker=host.tasks.createTaskRecord({title:"执行",topicId,workspaceId:workspace.id,managerTaskId:taskId});
+  const session=await host.tasks.addSession(worker.id,{profileId:"local"});
+  await host.sessions.sendMessage(session.id,"核对项目 [[slow]]",[],[],{fromPerson:true});
+  await vi.waitFor(()=>expect(store.getSession(session.id)?.status).toBe("running"));
+  const server=servers.fakes.get("local")!;
+  const threadId=store.getSession(session.id)!.runtimeRef!;
+  const turnId=server.threads.get(threadId)!.activeTurn!.id;
+  const result=await host.botLeads.stopTree(taskId,{expectedTerm:term});
+  expect(result.paused).toContain(taskId);
+  expect(server.calls.filter(c=>c.method==="turn/interrupt").map(c=>c.params)).toContainEqual({threadId,turnId});
+  await vi.waitFor(()=>expect(store.getSession(session.id)?.status).toBe("idle"));
+  expect(store.findItems(session.id,"turn").at(-1)).toMatchObject({turnId,state:"interrupted"});
+  expect(host.sessions.inbox.isPaused(session.id)).toBe(true);
+  await host.sessions.inbox.put(session.id,"排队的核对要求");
+  expect(host.sessions.inbox.held(session.id)).toHaveLength(1);
+  expect(server.threads.get(threadId)!.activeTurn).toBeFalsy();
+});
+
+it("stops the current lead and nested workers without interrupting a neighboring root",async()=>{
+  const {taskId,topicId}=host.botLeads.appoint(newRoot());
+  await host.botLeads.flush();
+  const term=host.botLeads.currentTerm(taskId)!;
+  const expectedTerm={termId:term.termId,generation:term.generation};
+  const middle=store.createTask({title:"中控",lead:true,workspaceId:workspace.id,topicId,managerTaskId:taskId});
+  const worker=store.createTask({title:"执行",workspaceId:workspace.id,topicId,managerTaskId:middle.id});
+  const other=store.createTask({title:"同专题",workspaceId:workspace.id,topicId});
+  const session=(id:string)=>store.createSession({taskId:id,topicId:null,parentId:null,kind:"main",runtime:"codex",profileId:"local",
+    workspaceId:workspace.id,title:"",status:"running",writer:"workbench",runtimeRef:null});
+  const child=session(worker.id), neighbor=session(other.id);
+  await expect(host.botLeads.stopTree(taskId,{expectedTerm:{...expectedTerm,generation:term.generation+1}})).rejects.toThrow("任期");
+  expect(host.sessions.inbox.isPaused(child.id)).toBe(false);
+  const interrupt=vi.spyOn(host.sessions,"interrupt").mockImplementation(async id=>{
+    if (id===child.id) throw Error("interrupt failed");
+  });
+  const result=await api<{remaining:string[]}>("POST","/api/tasks/"+taskId+"/bot-lead/stop-tree",{expectedTerm});
+  expect(result.status).toBe(200);
+  expect(result.data.remaining).toContain(worker.id);
+  expect(interrupt).toHaveBeenCalledWith(child.id);
+  expect(interrupt).not.toHaveBeenCalledWith(neighbor.id);
+  expect(host.sessions.inbox.isPaused(neighbor.id)).toBe(false);
+  expect(host.sessions.inbox.isPaused(child.id)).toBe(true);
+  expect(host.sessions.inbox.isPaused(term.sessionId!)).toBe(true);
+  expect(host.botLeads.currentTerm(taskId)?.runState).toBe("paused");
+});
+
 it("queues independent continuation messages for the chosen term and pauses before delivery", async () => {
   const receipt = host.botLeads.appoint(newRoot());
   await host.botLeads.flush();

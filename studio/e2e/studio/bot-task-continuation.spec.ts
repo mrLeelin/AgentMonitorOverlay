@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 import { Store } from "../../packages/host/dist/store/store.js";
-import type { BotWorkStartReceipt, Session, TaskResult } from "@amo-studio/protocol";
+import type { BotWorkBoard, Session, TaskResult } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { createBot, firstSession, items, project, snapshot, submitMessage } from "../support/bot-lead-local.js";
 import { composerModel } from "../support/bot-composer.js";
@@ -121,9 +121,8 @@ test("continuing a delivery opens its current submitting session even when anoth
   } finally { await studio.close(); }
 });
 
-test("reopening a formally accepted version requires confirmation and retains the prior delivery", async () => {
+test("a private improvement preserves the accepted version and links the new work", async () => {
   const title = "整理一份项目目录结构说明，仅读取文件";
-  const first = "刚才的目录结构说明，再补充一下每个目录的具体用途，仅读取文件。";
   const text = "继续之前的「" + title + "」任务，补充每个目录的具体用途。";
   const decisions: string[] = [];
   const studio = await launchStudio({ taskSidebar: false, mockScript: composerModel(({ 本人, 近期交办 }) => {
@@ -157,41 +156,22 @@ test("reopening a formally accepted version requires confirmation and retains th
     await page.keyboard.press("Escape");
     await expect(inbox).toHaveAttribute("data-tone", "seen");
     const input = page.getByRole("textbox", { name: "输入消息", exact: true });
-    const endpoint = "/api/bots/" + bot.id + "/home-work/dispatch";
-    const sent: { body: Record<string, unknown>; status: number }[] = [];
-    await page.route("**" + endpoint, async route => {
-      const body = route.request().postDataJSON();
-      const response = await route.fetch();
-      sent.push({ body, status: response.status() });
-      // Lose only the HTTP response. The confirmation dialog must recover the committed operation's receipt.
-      await route.abort();
-    });
-    await input.fill(first);
-    await input.press("Enter");
-    const modal = page.locator(".bot-home-work-dialog");
-    await expect(modal.locator(".bot-home-targets button")).toContainText(title);
-    await modal.getByText("取消", { exact: true }).click();
-    await expect(input).toHaveText(first);
-    expect((await snapshot(studio)).tasks.find(t => t.id === taskId)?.column).toBe("done");
     await input.fill(text);
     await input.press("Enter");
-    await expect(modal.locator(".bot-home-targets button").filter({ hasText: title })).toHaveAttribute("aria-pressed","true");
-    await expect(modal.getByRole("searchbox")).toHaveCount(0);
-    expect(sent).toHaveLength(0);
-    await screenshot(app, "studio", "rc-1230/reopen", page);
-    await modal.getByText("确认重开并发送").click();
-    await expect.poll(() => sent.map(entry => entry.status)).toEqual([200]);
-    const body = sent[0]!.body;
-    expect(body).toMatchObject({ action: "append", taskId, reopenResultId: result.id, confirm: true, text });
-    await expect(modal).toHaveCount(0, { timeout: 15_000 });
-    await expect(input).toHaveText("");
-    expect(await studio.api<BotWorkStartReceipt>("POST", endpoint, body)).toMatchObject({ taskId, repeated: true });
-    expect(decisions).toEqual([first, text]);
-    await expect.poll(async () => (await items(studio, worker.id)).filter(i => i.type === "user" && i.text.includes(text)).length).toBe(1);
-    expect((await items(studio, worker.id)).some(i => i.type === "user" && i.text.includes(first))).toBe(false);
-    await expect(page.locator(".turn-work-card")).toContainText("补充每个目录的具体用途");
-    await expect(page.getByTestId("delivery-chat-history")).toHaveCount(1);
-    expect(result.taskId).toBe(taskId);
+    const next=page.getByRole("article",{name:"工作卡 · 改进 · "+title});
+    await expect(next).toContainText("前置交付",{timeout:15000});
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
+    expect(decisions).toEqual([text]);
+    const jobs=await studio.api<BotWorkBoard>("GET","/api/bots/"+bot.id+"/work");
+    const card=jobs.cards.find(c=>c.prerequisite?.taskId===taskId)!;
+    expect(card.prerequisite).toMatchObject({resultId:result.id,current:true});
+    expect(card.taskId).not.toBe(taskId);
+    expect((await snapshot(studio)).tasks.find(t=>t.id===taskId)?.column).toBe("done");
+    expect((await items(studio,worker.id)).some(i=>i.type==="user" && i.text.includes(text))).toBe(false);
+    const assigned=await firstSession(studio,card.taskId);
+    expect(assigned.options.permission).toBe("read-only");
+    await expect.poll(async()=>(await items(studio,assigned.id)).filter(i=>i.type==="user" && i.text.includes(text)).length).toBe(1);
+    await screenshot(app,"studio","private-improvement",page);
   } finally { await studio.close(); }
 });
 

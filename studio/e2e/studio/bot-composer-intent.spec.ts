@@ -15,7 +15,7 @@ for (const temporary of [false, true]) test((temporary ? "临时聊天" : "主�
   const interpreted: string[] = [];
   const studio = await launchStudio({ taskSidebar: false, mockScript: composerModel(({ 本人 }) => {
     interpreted.push(本人);
-    return 本人 === instruction ? assign(本人, "首页三列布局") : { action: "chat" };
+    return 本人 === instruction ? {...assign(本人, "首页三列布局"),confirmFirst:true} : { action: "chat" };
   }) });
   const { app, api, page } = studio;
   try {
@@ -132,7 +132,7 @@ test("相同短回复随上文改变含义，模型返回异常时保留原话�
     previous.push(last);
     if (last !== proposal && previous.length===1) return { action: "chat" };
     if (previous.length === 2) return { action: "unknown" };
-    return { action: "approve", round: 上下文.findIndex(r=>r.回复===proposal)+1, kind: "execute", changesAllowed: true, evidence: phrase };
+    return { action: "approve", round: 上下文.findIndex(r=>r.回复===proposal)+1, kind: "execute", changesAllowed: true, confirmFirst:true, evidence: phrase };
   }, ({ lastUserText }) => ({ kind: "text", text: lastUserText.includes(explain) ? discuss : lastUserText.includes(request) ? proposal : "先介绍按钮的位置和作用。" })) });
   const { page, api } = studio;
   try {

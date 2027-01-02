@@ -168,16 +168,6 @@ export interface BotSidebarData {
 
 export type BotDestination = "home" | "new" | { sessionId: Id };
 export interface BotRecipient { botId: Id; destination: BotDestination }
-export interface BotMentionResolve {
-  id:Id; sourceSessionId?:Id; sourceBotId?:Id;
-  text:string; attachments?:Id[]; recipients:BotRecipient[]; delegated:boolean;
-  /** Stable editor selection, independent of the delivery id and individual clarification replies. */
-  draftId?:Id;
-  clarificationId?:Id;
-  dismiss?:boolean;
-}
-export type BotMentionDecision = {action:"message"|"preview"} | {action:"clarify";question:string;clarificationId:Id} | {action:"expired"|"dismissed"};
-
 /** "handoff" only appears on records from before 2026-12-11, when Bots could still hand work to each other in chat. */
 export type BotPeerKind = "question" | "handoff";
 export type BotPeerReplyStage = "accepted" | "progress" | "completed";
@@ -296,10 +286,13 @@ export interface BotGroupPost {
     includeContextReplies?:true;
     /** Only the paired device that originated this turn can confirm its proposed work. */
     device?: true;
-    resolution?: "directories" | "inspection" | "blocked" | "withdrawn" | "assign" | "approve" | "dispatch" | "progress" | "append" | "recognize" | "revision"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
+    resolution?: "directories" | "inspection" | "operation" | "blocked" | "withdrawn" | "assign" | "approve" | "dispatch" | "progress" | "append" | "recognize" | "revision"; rule?: GroupPolicy["mode"]; priorId?: Id | null;
     progressRootId?:Id; clarification?: true; supplementStartId?:Id;
     /** Relative to the original commission. Zero means no delivery existed at the time of the reply. */
     resultVersion?:number; hasReply?:true; request?:string;
+    commitApproval?:{token:string;preview:string;kind?:"edit"|"run";botId?:Id};
+    projectEvidence?:true;
+    operation?:{id:Id;image?:true;taskId?:Id};
     /** A pending assignment keeps the chair's chosen acceptance checks until the person confirms. */
     contract?:"repair"|"archive-repair";
     /** A confirmed plan may never be reassigned just because the roster or its display order changed. */
@@ -515,6 +508,7 @@ export interface BotRemovalPreview {
 }
 
 export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes, PracticeRoutes, ReleaseDelegationRoutes, ExperienceRoutes {
+  "GET /api/bot-operations/:id/detail": {req:void;res:{detail:string;image?:string}};
   /** Proposals filed in one Bot chat, newest first; open ones past their time read as expired. */
   "GET /api/sessions/:id/bot-topic-proposals": { req: void; res: BotTopicProposal[] };
   /** accept builds the topic and appoints the Bot as its root lead (same proposal: the same topic); decline sets it aside. */
@@ -539,7 +533,6 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "GET /api/bot-skills/shared": { req: void; res: BotSkillRef[] };
   "PUT /api/bot-skills/shared": { req: { skills: BotSkillRef[] }; res: BotSkillRef[] };
   "POST /api/bot-skills/catalog": { req: { profileId?: Id; workspaceId?: Id | null }; res: BotSkillCatalog };
-  "POST /api/bot-mentions/resolve": { req: BotMentionResolve; res: BotMentionDecision };
   "POST /api/bot-mentions": { req: { id: Id; sourceSessionId: Id; text: string; recipients: BotRecipient[]; attachments?:Id[] }; res: { ok: true } };
   "POST /api/bots/:id/mentions": { req: BotRouteInput & { sourceSessionId: Id }; res: { ok: true } };
   "GET /api/bots": { req: void; res: StudioBot[] };
@@ -582,6 +575,7 @@ export interface BotRoutes extends BotWorkRoutes, GroupWorkRoutes, OutcomeRoutes
   "POST /api/bot-groups/:id/posts": { req: GroupPostInput; res: BotGroupPost };
   "POST /api/bot-groups/:id/posts/:postId/revoke": { req: void; res: { ok: true } };
   "POST /api/bot-groups/:id/posts/:postId/stop-coordination": { req: void; res: { ok: true } };
+  "POST /api/bot-groups/:id/posts/:postId/commit-approval": {req:{token:string;allow:boolean};res:{ok:true}};
   "POST /api/bot-groups/:id/posts/:postId/replies/:botId/stop": { req: void; res: { ok: true } };
   "POST /api/bot-requests/:id/worker": { req: void | { operationId: Id }; res: { task: Task; session: Session | null; receipt?: Extract<BotLeadOperationReceipt, { action: "worker" }> } };
 }

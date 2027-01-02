@@ -51,12 +51,10 @@ for (const mode of ["group","personal","plan"] as const) test(mode+" short trial
       await page.getByRole("button",{name:/确认开工 · AlbumPreviewFixture/}).click();
     }
     if (!group) {
-      const confirm=page.getByRole("dialog",{name:"确认创建任务？"});
-      await expect(confirm).toContainText("本次只试做",{timeout:15000});
-      await expect(confirm).toContainText("卡册 · 视觉效果图");
-      await expect(confirm.getByRole("checkbox",{name:"创建独立工作树"})).toBeDisabled();
-      await screenshot(app,"studio","tmp-trial-personal-confirm",page);
-      await confirm.getByRole("button",{name:"创建并开始"}).click();
+      const receipt=page.getByRole("article",{name:"工作卡 · 卡册 · 视觉效果图"});
+      await expect(receipt).toContainText("独立工作树",{timeout:15000});
+      await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
+      await screenshot(app,"studio","private-trial",page);
     }
     await expect.poll(async()=>(await cards()).length,{timeout:15000}).toBe(1);
     const [card]=await cards();

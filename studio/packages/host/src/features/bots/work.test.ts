@@ -2152,6 +2152,22 @@ it("keeps a 2409-character commission with its image across a failed start, a re
   expect(spy).toHaveBeenCalledTimes(1);
 });
 
+it("preserves an unconfirmed first input on both the initial response and repeat", async () => {
+  const { bot, store, host, project, work } = fixture();
+  const start = host.tasks.startSession.bind(host.tasks);
+  vi.spyOn(host.tasks, "startSession").mockImplementationOnce(async (...args) => {
+    const session = await start(...args);
+    store.db.prepare("DELETE FROM items WHERE session_id = ?").run(session.id);
+    store.updateSession(session.id, {status:"running"});
+    return session;
+  });
+  const req = { workspaceId:project.id, operationId:"uncertain", title:"核对回执", text:"原始委托" };
+  const first = await work.start(bot.id,req);
+  expect(first).toMatchObject({repeated:false,state:"unknown",status:expect.stringContaining("暂不补发")});
+  expect(await work.start(bot.id,req)).toMatchObject({repeated:true,taskId:first.taskId,state:"unknown"});
+  expect(host.tasks.startSession).toHaveBeenCalledTimes(1);
+});
+
 it("does not resend after a lost receipt and never files two cards for concurrent requests", async () => {
   const { bot, store, project, work } = fixture();
   const req = { workspaceId: project.id, operationId: "once", title: "原卡送达", text: "完整要求" };

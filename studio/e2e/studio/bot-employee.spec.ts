@@ -551,7 +551,7 @@ test("a real local home turn can discover and follow by name, then assign while 
     const target = await gitProject(studio, "Jellybean");
     projectId = target.id;
     const homeProject = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("HomeProject") });
-    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "助理小青", purpose: "跟进项目", memory: "", profileId: "codex-mock", workspaceId: homeProject.id, enabled: true,
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "助理小青", purpose: "跟进项目", executionMode:"standard", memory: "", profileId: "codex-mock", workspaceId: homeProject.id, enabled: true,
       preferences: { directWork: true, inactiveDays: 7, allowGroupAsk: true, notifications: { approval: false, completed: false, failed: false } } });
     original = (await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "背包联调", workspaceId: projectId, column: "doing" })).task.id;
     await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
@@ -574,10 +574,9 @@ test("a real local home turn can discover and follow by name, then assign while 
     expect(await cards()).toMatchObject([{ taskId: original, follow: { state: "watching" } }]);
     await input.fill(request);
     await page.getByRole("button", { name: "发送", exact: true }).click();
-    const confirmation = page.getByRole("dialog", { name: "确认创建任务？" });
-    await expect(confirmation).toContainText("Jellybean");
-    await expect(confirmation).toContainText(request);
-    await confirmation.getByRole("button", { name: "创建并开始" }).click();
+    await expect(page.locator(".turn-work-card")).toContainText("Jellybean",{timeout:15000});
+    await expect(page.locator(".turn-work-card")).toContainText("独立工作树");
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     await expect.poll(async () => (await cards()).filter(c => c.origin === "assigned").length).toBe(1);
     const assigned = (await cards()).filter(c => c.origin === "assigned");
     expect(assigned).toHaveLength(1);

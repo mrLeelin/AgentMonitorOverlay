@@ -35,7 +35,7 @@ test("stopping a delivered message keeps the input and never turns a quoted tool
 
 test("Claude desktop conversation can authorize only its own completed proposal",async()=>{
   const prompt="卡册改成宽屏怎么样？",proposal="卡册用宽屏三栏，保留右侧详情。",go="行，按这个改。";
-  const intent={action:"approve",round:1,kind:"execute",changesAllowed:true};
+  const intent={action:"approve",round:1,kind:"execute",changesAllowed:true,confirmFirst:true};
   let sawProposal=false,verified=false;
   const studio=await launchStudio({taskSidebar:false,claudeMockScript:claudeChatScript(
     text=>text.includes(go),facts=>{
@@ -46,7 +46,7 @@ test("Claude desktop conversation can authorize only its own completed proposal"
   const {api,page}=studio;
   try {
     const ws=await project(studio,"ClaudeFixture");
-    const bot=await api<StudioBot>("POST","/api/bots",{name:"小舟",purpose:"界面设计",profileId:"claude-mock",memory:"",enabled:true,workspaceId:ws.id});
+    const bot=await api<StudioBot>("POST","/api/bots",{name:"小舟",purpose:"界面设计",executionMode:"standard",profileId:"claude-mock",memory:"",enabled:true,workspaceId:ws.id});
     const home=await api<Session>("POST","/api/bots/"+bot.id+"/home",{});
     await page.getByTestId("bots-nav").getByRole("button",{name:bot.name,exact:true}).click();
     const field=page.getByRole("textbox",{name:"输入消息",exact:true});
@@ -101,7 +101,7 @@ test("a worker that stopped after a promise continues on its original card and f
     const field=page.getByRole("textbox",{name:"输入消息",exact:true});
     await field.fill(goal);
     await field.press("Enter");
-    await page.getByRole("button",{name:"创建并开始"}).click();
+    await expect(page.locator(".turn-work-card")).toHaveCount(1,{timeout:15000});
     const cards=async()=>(await api<BotWorkBoard>("GET",path+"/work")).cards;
     await expect.poll(async()=>(await cards()).length).toBe(1);
     const taskId=(await cards())[0]!.taskId;
@@ -120,7 +120,7 @@ test("a worker that stopped after a promise continues on its original card and f
   } finally {await studio.close();}
 });
 
-test("first work in a temporary chat has its own confirmation and a single recipient",async()=>{
+test("first work in a temporary chat starts directly and a single recipient",async()=>{
   const goal="麻烦你给卡册加一个按稀有度排序的入口。";
   const job={action:"assign",kind:"execute",changesAllowed:true};
   const studio=await launchStudio({taskSidebar:false,mockScript:chatScript(
@@ -137,20 +137,12 @@ test("first work in a temporary chat has its own confirmation and a single recip
     const input=page.getByRole("textbox",{name:"聊天消息",exact:true});
     await input.fill(goal);
     await input.press("Enter");
-    const dialog=page.getByRole("dialog",{name:"确认创建任务？"});
-    await expect(dialog).toContainText("只授权本次工作",{timeout:15000});
-    await dialog.getByRole("button",{name:"取消",exact:true}).click();
-    expect(await chats()).toHaveLength(2);
-    const current=page.getByRole("textbox",{name:"输入消息",exact:true});
-    await expect(current).toHaveText("");
-    await current.fill(goal);
-    await current.press("Enter");
-    await dialog.getByRole("button",{name:"创建并开始"}).click({timeout:10000});
+    await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
     await expect(page.locator(".turn-work-card")).toHaveCount(1,{timeout:15000});
     const sessions=await chats();
     expect(sessions).toHaveLength(2);
     const temp=sessions.find(s=>s.id!==home.id)!;
-    expect((await items(studio,temp.id)).filter(i=>i.type==="user" && i.text===goal)).toHaveLength(2);
+    expect((await items(studio,temp.id)).filter(i=>i.type==="user" && i.text===goal)).toHaveLength(1);
     expect(await api("GET",path+"/home-work/grants")).toEqual([]);
     const {cards}=await api<BotWorkBoard>("GET",path+"/work");
     expect(cards).toMatchObject([{sourceSessionId:temp.id}]);
@@ -232,11 +224,9 @@ for(const room of ["personal","group"] as const) test(room+" conversation takes 
     if (home) await expect.poll(async()=>(await snapshot(studio)).sessions.find(s=>s.id===home.id)?.status).toBe("idle");
     await send(go);
     if (!group) {
-      const confirm=page.getByRole("dialog",{name:"确认创建任务？"});
-      await expect(confirm).toContainText(proposal,{timeout:15000});
-      await expect(confirm).toContainText(go);
-      await screenshot(app,"studio","tmp-chat-first-permission",page);
-      await confirm.getByRole("button",{name:"创建并开始"}).click();
+      await expect(page.locator(".turn-work-card")).toContainText("独立工作树",{timeout:15000});
+      await expect(page.locator(".bot-home-work-dialog")).toHaveCount(0);
+      await screenshot(app,"studio","private-project-receipt",page);
     }
     await expect.poll(async()=>(await cards()).length,{timeout:20000}).toBe(1);
     const taskId=(await cards())[0]!.taskId;

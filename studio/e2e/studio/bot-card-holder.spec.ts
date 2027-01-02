@@ -323,7 +323,6 @@ test("a Bot's 开专题提案 shows under its reply, and 同意 builds the topic
   studio = await launchStudio({ mockScript: (req) => {
     if (req.afterToolOutput) return { kind: "text", text: "提案写好了，你看要不要开。" };
     const text = req.lastUserText;
-    if (text.includes('"单聊意图":true')) return { kind: "text", text: JSON.stringify({ action: "chat" }) };
     const second = text.includes("【第二个提案】");
     if (!text.includes("【开专题】") && !second) return { kind: "text", text: "好的。" };
     return defaultScript({ ...req, lastUserText: `[[mcp: bot_topic_propose ${JSON.stringify({

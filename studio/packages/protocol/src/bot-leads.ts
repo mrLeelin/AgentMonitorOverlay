@@ -146,5 +146,6 @@ export interface BotLeadRoutes {
   "GET /api/tasks/:id/bot-lead": { req: void; res: BotLeadTaskView };
   "GET /api/tasks/:id/bot-lead/terms/:termId": { req: void; res: BotLeadTerm };
   "POST /api/tasks/:id/bot-lead/control": { req: BotLeadControlInput; res: BotLeadTaskView };
+  "POST /api/tasks/:id/bot-lead/stop-tree": { req: {expectedTerm:BotLeadTermRef}; res: {paused:Id[]; remaining:Id[]} };
   "POST /api/tasks/:id/bot-lead/legacy-bindings": { req: BotLeadLegacyBindingsInput; res: BotLeadTaskView[] };
 }

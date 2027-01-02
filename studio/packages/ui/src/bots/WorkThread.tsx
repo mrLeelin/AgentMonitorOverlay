@@ -75,13 +75,20 @@ export function WorkControls({ card, details, inChat }: { card: BotWorkCard; det
   const target = direct?.id ?? control?.termId;
   useEffect(() => { setConfirming(false); setError(""); }, [target, control?.runState, card.runningSince]);
   if (!details.enabled || !task || task.archivedAt || finished(card) || !target) return null;
-  if (control ? card.activity === "idle" : direct?.status !== "running") return null;
-  const label = control ? control.runState === "paused" ? "恢复主控" : "暂停主控" : "停止执行";
+  const stopTree=!!(control && card.checkout && !task.managerTaskId && control.runState!=="paused");
+  if (control ? !stopTree && card.activity === "idle" : direct?.status !== "running") return null;
+  const label = stopTree ? "停止全部" : control ? control.runState === "paused" ? "恢复主控" : "暂停主控" : "停止执行";
   async function send() {
-    if (busy || !confirming) return;
+    if (busy || !confirming && !quickStop) return;
     setBusy(true); setError("");
     try {
-      if (control) {
+      if (control && stopTree) {
+        const result=await call(link,"POST /api/tasks/:id/bot-lead/stop-tree",{id:card.taskId},{
+          expectedTerm:{termId:control.termId,generation:control.generation},
+        });
+        const titles=result.remaining.map(id=>tasks.find(t=>t.id===id)?.title??id);
+        showToast({text:`已暂停 ${result.paused.length} 项，保留已有改动。${titles.length ? "尚未确认停止的任务有 "+titles.join("、") : ""}`,error:!!titles.length});
+      } else if (control) {
         await call(link, "POST /api/tasks/:id/bot-lead/control", { id: card.taskId }, {
           action: control.runState === "paused" ? "resume" : "pause", operationId: crypto.randomUUID(),
           expectedTerm: { termId: control.termId, generation: control.generation },
@@ -97,14 +104,17 @@ export function WorkControls({ card, details, inChat }: { card: BotWorkCard; det
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
   }
-  const Icon = control ? control.runState === "paused" ? CirclePlay : CirclePause : CircleStop;
+  const quickStop=!!(inChat && card.checkout && (direct || stopTree));
+  const Icon = control && !stopTree ? control.runState === "paused" ? CirclePlay : CirclePause : CircleStop;
   return <div className="employee-controls" data-confirming={confirming || undefined} data-stop={!!direct || undefined}>
-    {!confirming ? <button type="button" className="link-btn" onClick={() => setConfirming(true)}>{inChat && <Icon aria-hidden="true" size={14}/>}{label}</button> : <>
+    {!confirming ? <button type="button" className="link-btn" disabled={busy}
+      title={stopTree ? "停止这项工作及其下辖任务，保留已有改动" : undefined}
+      onClick={() => quickStop ? void send() : setConfirming(true)}>{inChat && <Icon aria-hidden="true" size={14}/>}{busy ? "正在处理…" : label}</button> : <>
       <span>{control ? `确认${label}？` : `会话「${direct?.title || card.title}」将停止当前回合，保留任务和已有改动。已发生的外部操作需要另行处理。`}</span>
       <button type="button" className="link-btn" disabled={busy} onClick={() => void send()}>确认</button>
       <button type="button" className="link-btn" disabled={busy} onClick={() => { setConfirming(false); setError(""); }}>取消</button>
-      {error && <span className="form-error" role="alert">{error}</span>}
     </>}
+    {error && <span className="form-error" role="alert">{error}</span>}
   </div>;
 }
 
@@ -269,10 +279,13 @@ export function TurnWork({ inputs }: { inputs: readonly SessionItem[] }) {
       <div className="turn-work-info">
         <small><span><FolderClosed size={14} aria-hidden="true"/>{card.project}</span>
           <span>{card.roles.includes("lead") ? "负责带队" : card.roles.includes("execute") ? "负责执行" : roleText(card) || "提醒"}</span>
+          {card.checkout && <span>{card.checkout==="isolated" ? "独立工作树" : "原项目目录"}</span>}
           <RunClock card={card} />
         </small>
         <OriginalWork inChat card={card} details={details} />
       </div>
+      {card.prerequisite && <p>前置交付 · <button type="button" className="link-btn" onClick={()=>details.open(card.prerequisite!.taskId)}>{card.prerequisite.title}</button>
+        {!card.prerequisite.current && " · 验收依据已变化"}</p>}
       {source?.type==="notice" && source.latestAddition && <p className="turn-work-request"><b>最新追加　</b>{source.latestAddition}</p>}
       {ownsBotWork(card) && card.activity === "running" && card.plan?.current && <p>正在做「{card.plan.current}」</p>}
       {!card.progress && <WorkProgress card={card} />}

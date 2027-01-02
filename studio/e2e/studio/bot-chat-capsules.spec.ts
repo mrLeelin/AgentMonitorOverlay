@@ -1,3 +1,4 @@
+import { chatScript,commission } from "../support/chat-tools.js";
 import { defaultScript } from "@amo-studio/testkit";
 import { expect, test } from "@playwright/test";
 import type { BotHomeWorkPreview, DeliveryTimelineEntry, Session, SessionItem, TaskResult } from "@amo-studio/protocol";
@@ -63,8 +64,7 @@ test("temporary chat header archives only the displayed conversation and allows 
 });
 
 test("bot chat keeps the original delivery in the transcript and a separate inbox across drafts and conversations", async () => {
-  const studio = await launchStudio({ taskSidebar: false, mockScript:r=>r.lastUserText.includes('"单聊意图":true') && JSON.parse(r.lastUserText).本人==="请开发一套完整的商城系统"
-    ? {kind:"text",text:'{"action":"assign","kind":"lead","changesAllowed":true}'} : defaultScript(r) });
+  const studio = await launchStudio({ taskSidebar: false, mockScript:chatScript(s=>s.includes("请开发一套完整的商城系统"),()=>({action:"assign",kind:"lead",changesAllowed:true}),defaultScript) });
   try {
     const { app, page } = studio;
     const workspace = await project(studio, "桌面工具");
@@ -73,9 +73,7 @@ test("bot chat keeps the original delivery in the transcript and a separate inbo
     const chats = () => studio.api<Session[]>("GET", path + "/chats");
     const home = await studio.api<Session>("POST", path + "/home", {});
     const input = { operationId: "capsules-work", sessionId: home.id, workspaceId: workspace.id, text: "请开发一套完整的商城系统" };
-    const preview = await studio.api<BotHomeWorkPreview>("POST", path + "/home-work/resolve", input);
-    expect(preview.kind).toBe("lead");
-    const { taskId } = await studio.api<{ taskId: string }>("POST", path + "/home-work/dispatch", { ...input, conversationId:preview.conversationId, action: "lead", revision: preview.revision, confirm: true });
+    const taskId=await commission(studio,bot.id,home.id,input.text,"lead");
     const lead = await firstSession(studio, taskId);
     await expect.poll(async () => (await snapshot(studio)).sessions.find(s => s.id === lead.id)?.status, { timeout: 30000 }).toBe("idle");
     await studio.api("PATCH", "/api/tasks/" + taskId + "/workflow/delivery-mode", { mode: "strict" });
